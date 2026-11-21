@@ -3,9 +3,9 @@ info:
   title: FCMatch API
   version: 0.1.0
   description: |
-    Contrato objetivo de identidad de Fase 1 (RF-01 a RF-06).
-    Etapa 1: solo health está implementado. Las operaciones marcadas planned
-    documentan entregas posteriores y todavía responden 404 en la API ejecutable.
+    Contrato de identidad de Fase 1 (RF-01 a RF-06).
+    Las operaciones de identidad, perfiles y health de este contrato están implementadas.
+    El estado por operación se indica mediante x-implementation-status.
     Web Cliente y móvil en navegador usan access en memoria y refresh en cookie
     HttpOnly. Android/iOS y almacenamiento seguro nativo se validarán en Fase 11.
     Políticas y trazabilidad: docs/fase-1-identidad.md del repositorio Backend.
