@@ -1,2 +1,16 @@
+# Match Prettier's LF policy for the text formats checked in this repository.
+*.ts text eol=lf
+*.mjs text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+
+# Keep excluded/generated inputs under their existing checkout policy.
+package-lock.json !text !eol
+src/shared/api/** !text !eol
+AGENTS.md !text !eol
+docs/DERCAS.md !text !eol
+
 # Preserve reviewed third-party skill bytes for SHA256 checks on every platform.
 .opencode/skills/** -text -whitespace
