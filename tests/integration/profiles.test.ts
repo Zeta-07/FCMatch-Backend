@@ -233,6 +233,27 @@ after(async () => {
   await new Promise<void>((resolve) => smtp.close(() => resolve()));
   await pool.end();
 });
+function assertHttpStatus(response: request.Response, expected: number) {
+  // Failure diagnostics are deliberately limited to status/rate-limit metadata.
+  // Never print cookies, access tokens, request bodies or SMTP messages.
+  assert.equal(
+    response.status,
+    expected,
+    JSON.stringify({
+      expected,
+      status: response.status,
+      code: response.body.error?.code,
+      retryDetail: response.body.error?.details?.[0]?.retryAfter,
+      retryAfter: response.headers['retry-after'],
+      rateLimit: response.headers['ratelimit'],
+      rateLimitPolicy:
+        String(response.headers['ratelimit-policy'] ?? '').replace(
+          /;\s*pk=:[^:]*:/g,
+          '',
+        ) || undefined,
+    }),
+  );
+}
 async function fixture(target = app) {
   const seed = randomUUID().replaceAll('-', '');
   const email = `${seed}@fcmatch.test`;
@@ -272,7 +293,7 @@ async function fixture(target = app) {
       .set('X-CSRF-Token', proof)
       .send({ email, password }),
   );
-  assert.equal(login.status, 200);
+  assertHttpStatus(login, 200);
   const call = (
     method: 'get' | 'patch' | 'post' | 'put' | 'delete',
     path: string,
@@ -1029,14 +1050,14 @@ test('CSRF real: el cookie jar envía contexto a /users y mantiene refresh restr
     .set('Origin', identity.webOrigin)
     .set('X-CSRF-Token', bootstrap.body.csrfToken)
     .send({ email: f.user.email, password });
-  assert.equal(login.status, 200);
+  assertHttpStatus(login, 200);
   const edit = await agent
     .patch('/api/v1/users/me')
     .set('Origin', identity.webOrigin)
     .set('X-CSRF-Token', login.body.csrfToken)
     .set('Authorization', `Bearer ${login.body.accessToken}`)
     .send({ leagueName: 'Cookie jar real' });
-  assert.equal(edit.status, 200);
+  assertHttpStatus(edit, 200);
 });
 
 test('avatares reales: publicación tardía tras reserva vencida reconstruye compensación', async () => {
