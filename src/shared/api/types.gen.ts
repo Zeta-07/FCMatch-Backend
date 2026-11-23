@@ -5,6 +5,50 @@ export type ClientOptions = {
 };
 
 /**
+ * Destino tipado; nunca una URL. El recurso comprueba sus permisos actuales al abrirse.
+ */
+export type NotificationTarget = {
+    kind: 'match';
+    id: string;
+} | {
+    kind: 'tournament';
+    id: string;
+    section: 'overview' | 'matches';
+} | {
+    kind: 'friend_request';
+    id: string;
+} | {
+    kind: 'tournament_invitation';
+    id: string;
+};
+
+export type Notification = {
+    id: string;
+    type: 'match_created' | 'result_reported' | 'result_confirmed' | 'match_disputed' | 'round_started' | 'phase_started' | 'friend_request' | 'tournament_invitation';
+    target: NotificationTarget;
+    readAt: string | null;
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type NotificationsPage = {
+    items: Array<Notification>;
+    nextCursor: string | null;
+};
+
+export type UnreadNotificationCount = {
+    unreadCount: number;
+};
+
+export type NotificationsUpdated = {
+    updatedCount: number;
+};
+
+export type NotificationsDeleted = {
+    deletedCount: number;
+};
+
+/**
  * Trim y minúsculas; sin eliminar puntos ni etiquetas + del proveedor.
  */
 export type Email = string;
@@ -265,6 +309,13 @@ export type CsrfBootstrapOrigin = string;
  * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
  */
 export type BrowserOrigin = string;
+
+/**
+ * Sin cuerpo o JSON vacío; no se admiten campos ni parámetros query. Máximo 1 KiB.
+ */
+export type EmptyNotificationMutation = {
+    [key: string]: never;
+};
 
 export type Email2 = EmailRequest;
 
@@ -1110,3 +1161,293 @@ export type GetPublicProfileResponses = {
 };
 
 export type GetPublicProfileResponse = GetPublicProfileResponses[keyof GetPublicProfileResponses];
+
+export type ListMyNotificationsData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: {
+        limit?: number;
+        filter?: 'all' | 'read' | 'unread';
+        cursor?: string;
+    };
+    url: '/notifications';
+};
+
+export type ListMyNotificationsErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type ListMyNotificationsError = ListMyNotificationsErrors[keyof ListMyNotificationsErrors];
+
+export type ListMyNotificationsResponses = {
+    /**
+     * Página privada; elimina lógicamente leídas y no las vuelve a mostrar.
+     */
+    200: NotificationsPage;
+};
+
+export type ListMyNotificationsResponse = ListMyNotificationsResponses[keyof ListMyNotificationsResponses];
+
+export type GetMyUnreadNotificationCountData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/notifications/unread-count';
+};
+
+export type GetMyUnreadNotificationCountErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type GetMyUnreadNotificationCountError = GetMyUnreadNotificationCountErrors[keyof GetMyUnreadNotificationCountErrors];
+
+export type GetMyUnreadNotificationCountResponses = {
+    /**
+     * Contador global del destinatario.
+     */
+    200: UnreadNotificationCount;
+};
+
+export type GetMyUnreadNotificationCountResponse = GetMyUnreadNotificationCountResponses[keyof GetMyUnreadNotificationCountResponses];
+
+export type MarkMyNotificationReadData = {
+    /**
+     * Sin cuerpo o JSON vacío; no se admiten campos ni parámetros query. Máximo 1 KiB.
+     */
+    body?: EmptyNotificationMutation;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/notifications/{id}/read';
+};
+
+export type MarkMyNotificationReadErrors = {
+    /**
+     * INVALID_JSON; cuerpo JSON malformado.
+     */
+    400: ApiError;
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; notificación ajena, inexistente o eliminada, sin distinguirlas.
+     */
+    404: ApiError;
+    /**
+     * PAYLOAD_TOO_LARGE; archivo o petición demasiado grandes.
+     */
+    413: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; un cuerpo opcional debe enviarse como application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type MarkMyNotificationReadError = MarkMyNotificationReadErrors[keyof MarkMyNotificationReadErrors];
+
+export type MarkMyNotificationReadResponses = {
+    /**
+     * Notificación propia leída, incluso si ya lo estaba.
+     */
+    200: Notification;
+};
+
+export type MarkMyNotificationReadResponse = MarkMyNotificationReadResponses[keyof MarkMyNotificationReadResponses];
+
+export type MarkAllMyNotificationsReadData = {
+    /**
+     * Sin cuerpo o JSON vacío; no se admiten campos ni parámetros query. Máximo 1 KiB.
+     */
+    body?: EmptyNotificationMutation;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/notifications/read-all';
+};
+
+export type MarkAllMyNotificationsReadErrors = {
+    /**
+     * INVALID_JSON; cuerpo JSON malformado.
+     */
+    400: ApiError;
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * PAYLOAD_TOO_LARGE; archivo o petición demasiado grandes.
+     */
+    413: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; un cuerpo opcional debe enviarse como application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type MarkAllMyNotificationsReadError = MarkAllMyNotificationsReadErrors[keyof MarkAllMyNotificationsReadErrors];
+
+export type MarkAllMyNotificationsReadResponses = {
+    /**
+     * Número de notificaciones modificadas; cero al repetir sin novedades.
+     */
+    200: NotificationsUpdated;
+};
+
+export type MarkAllMyNotificationsReadResponse = MarkAllMyNotificationsReadResponses[keyof MarkAllMyNotificationsReadResponses];
+
+export type DeleteMyReadNotificationsData = {
+    /**
+     * Sin cuerpo o JSON vacío; no se admiten campos ni parámetros query. Máximo 1 KiB.
+     */
+    body?: EmptyNotificationMutation;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/notifications/read';
+};
+
+export type DeleteMyReadNotificationsErrors = {
+    /**
+     * INVALID_JSON; cuerpo JSON malformado.
+     */
+    400: ApiError;
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * PAYLOAD_TOO_LARGE; archivo o petición demasiado grandes.
+     */
+    413: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; un cuerpo opcional debe enviarse como application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type DeleteMyReadNotificationsError = DeleteMyReadNotificationsErrors[keyof DeleteMyReadNotificationsErrors];
+
+export type DeleteMyReadNotificationsResponses = {
+    /**
+     * Número de notificaciones eliminadas de la bandeja.
+     */
+    200: NotificationsDeleted;
+};
+
+export type DeleteMyReadNotificationsResponse = DeleteMyReadNotificationsResponses[keyof DeleteMyReadNotificationsResponses];
