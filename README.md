@@ -1,5 +1,7 @@
 # FCMatch Backend
 
+> Estado vigente: Fase 1 aprobada funcional y visualmente; [cierre local y límites de validación](docs/cierre-fase-1-2026-11-28.md). Solo commits locales autorizados, sin publicación; Fase 2 permanece aislada. Los apartados iniciales siguientes conservan sus fotografías históricas.
+
 ## Fase 1 — Etapa 5: perfiles, búsqueda y avatares
 
 Etapas 1–4 aprobadas; Etapa 5 añade perfiles/búsqueda, cambio de correo con SMTP local y avatares S3 reales; [informe y límites](docs/fase-1-etapa-5-verificacion.md). El propietario autorizó publicación en `feature/fase-1-identidad` tras checks satisfactorios y actualización de los PR #5. Sin fusiones, force push, interfaces o Etapa 6.
