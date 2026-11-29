@@ -1,5 +1,7 @@
 # Skills de OpenCode — preparación posterior a Fase 0
 
+> **Publicación autorizada y verificada — 29/11/2026:** el objeto `4e5a63d65e172558a18370ec6d12d2564fa8523f` ya es público: índice/policy/guía y 121 originales HTTP200, hashes/versiones iguales a Git; nueve skills cargadas con OpenCode 2.2.6 en perfil/caché independientes, sin fuentes privadas. [Expediente de publicación y cierre formal](publicacion-fase-1-2026-11-29.md). El registro local del 28/11 siguiente se conserva como historia. Los consumidores mantienen el SHA exacto; la integración sigue las puertas de CI/PR, sin iniciar Fase 2.
+
 > **Estado de cierre de Fase 1 (28/11/2026):** el catálogo local aprobado contiene **nueve skills y 121 archivos**. Se añadieron `frontend-design`, `heuristic-evaluation` y `design-md`, con originales/licencias/revisiones/hash conservados; [informe de incorporación](skills-design-installation-2026-11-25.md). El registro del 09/11 siguiente se conserva como fotografía histórica de las seis iniciales. La autorización actual permite commits locales, **no publicación**. Los consumidores deben fijar el SHA real del commit de catálogo y publicarse solo después de comprobar sus recursos HTTP; un commit local o la carga privada del workspace no demuestra disponibilidad pública.
 
 Fecha: 09/11/2026. OpenCode comprobado: **v2.2.6**. El propietario aprobó la instalación y su publicación en los tres repositorios. No se inicia Fase 1.

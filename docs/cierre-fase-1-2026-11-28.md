@@ -1,5 +1,7 @@
 # Cierre local de Fase 1 — 28/11/2026
 
+> **Publicación e integración autorizadas — 29/11/2026:** el estado y las puertas de cierre formal se registran en [el expediente de publicación](publicacion-fase-1-2026-11-29.md). Las restricciones de publicación de las secciones históricas siguientes quedan contextualizadas por esa autorización nueva; no se borran los resultados originales.
+
 ## Seguimiento autorizado de la reserva — 29/11/2026
 
 Se confirma una carrera exclusivamente del arnés Frontend: el listener asíncrono de login/refresh no estaba unido a la navegación. La corrección autorizada espera solicitudes, cuerpo y captura antes de navegar, conserva los errores como fallos y no cambia la API, las aserciones de escenarios, dependencias ni Fase 2. La prueba afectada pasa **1/1** y la regresión completa **376/376**: 175 Web, 171 móvil, 24 Admin y 3+3 reales; cero fallos, omitidos, flaky o reintentos. Web/móvil pasan lint, formatos, tipos y build. **Reserva resuelta y verificada.** Detalle: `FCMatch-Frontend/docs/correccion-captura-respuesta-2026-11-29.md`. El registro inicial siguiente conserva el fallo del 28/11 y sus resultados; no se reescribe retrospectivamente. Publicación aún no autorizada y mismo orden catálogo → comprobación HTTP independiente → consumidores.

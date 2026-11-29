@@ -1,6 +1,6 @@
 # FCMatch Backend
 
-> Estado vigente: Fase 1 aprobada funcional y visualmente; [cierre local y límites de validación](docs/cierre-fase-1-2026-11-28.md). Solo commits locales autorizados, sin publicación; Fase 2 permanece aislada. Los apartados iniciales siguientes conservan sus fotografías históricas.
+> Estado vigente: Fase 1 aprobada funcional y visualmente; publicación e integración autorizadas con CI satisfactorio. [Expediente de cierre formal](docs/publicacion-fase-1-2026-11-29.md), [historia y límites](docs/cierre-fase-1-2026-11-28.md). Catálogo público y carga independiente verificados; Fase 2 permanece aislada. Los apartados iniciales siguientes conservan sus fotografías históricas.
 
 ## Fase 1 — Etapa 5: perfiles, búsqueda y avatares
 
