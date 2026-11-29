@@ -148,6 +148,32 @@
         "references/vulnerable-packages.md",
         "LICENSE"
       ]
+    },
+    {
+      "name": "frontend-design",
+      "version": "6960849cf10301d0bd90c7850c534fcb29ba3c9dc0dcd7006512a318d50862be",
+      "files": [
+        "LICENSE.txt",
+        "SKILL.md"
+      ]
+    },
+    {
+      "name": "heuristic-evaluation",
+      "version": "5762c28c72608c3289fc64c6d3988d26e717f8b8d27b6e920ecc954b25ea338f",
+      "files": [
+        "LICENSE",
+        "SKILL.md"
+      ]
+    },
+    {
+      "name": "design-md",
+      "version": "379144242d1a3481bad348fc623ce643a3e63df7b8aaaa06fd538ef6e15e1282",
+      "files": [
+        "LICENSE",
+        "README.md",
+        "SKILL.md",
+        "examples/DESIGN.md"
+      ]
     }
   ]
 }

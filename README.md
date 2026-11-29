@@ -49,7 +49,7 @@ Avatares: **SeaweedFS 4.53 local real**, gratuito y mantenido, sin tarjeta/Docke
 
 ## MCP
 
-Las seis skills OpenCode aprobadas se mantienen en un [catálogo compartido y portable](docs/skills-opencode.md), con una sola copia en este repositorio. Frontend y AdminWeb lo consumen por HTTPS desde una revisión Git fijada. Verificación: `npm run skills:check`.
+Las nueve skills OpenCode aprobadas se mantienen en un [catálogo compartido y portable](docs/skills-opencode.md), con una sola copia en este repositorio (121 archivos originales verificados). Frontend y AdminWeb lo consumen por HTTPS desde una revisión Git fijada. La ampliación local de seis a nueve no acredita disponibilidad pública: debe publicarse primero el commit del catálogo y solo después sus consumidores. Verificación local de integridad: `npm run skills:check`.
 
 `opencode.json` registra Google Stitch usando `STITCH_API_KEY`; Engram está instalado globalmente para OpenCode. No hay claves en estos archivos. Reinicia OpenCode tras cambiar configuración y comprueba `opencode mcp list`.
 
