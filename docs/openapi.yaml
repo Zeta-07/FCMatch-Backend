@@ -173,8 +173,12 @@ paths:
       x-implementation-status: implemented
       summary: Iniciar sesión con correo verificado
       description: |
-        Cuenta inexistente, contraseña incorrecta, correo sin verificar o bloqueo
-        temporal comparten 401 y mensaje genérico. El límite por IP devuelve 429.
+        Cuenta inexistente, contraseña incorrecta o bloqueo temporal comparten
+        401 UNAUTHENTICATED y mensaje genérico, sin revelar existencia de cuenta.
+        Solo tras comprobar contraseña válida, usuario vigente y ausencia de bloqueo,
+        un correo pendiente devuelve 401 EMAIL_VERIFICATION_REQUIRED sin crear sesión
+        ni entregar tokens. El cliente puede ofrecer entonces reenviar la verificación.
+        El límite por IP devuelve 429; el cómputo de intentos y bloqueos se conserva.
         El refresh se entrega exclusivamente por cookie HttpOnly; nunca en JSON.
       security:
         - BrowserCsrf: []

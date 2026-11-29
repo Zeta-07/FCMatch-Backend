@@ -337,7 +337,7 @@ test('sesiones reales: login verificado, JWT en memoria, cookie privada y refres
     await f.close();
   }
 });
-test('sesiones reales: inexistente, contraseña incorrecta y correo sin verificar comparten 401', async () => {
+test('sesiones reales: solo credenciales válidas distinguen correo pendiente, sin enumerar ni crear sesión', async () => {
   const f = await fixture();
   try {
     const user = await f.user();
@@ -345,7 +345,7 @@ test('sesiones reales: inexistente, contraseña incorrecta y correo sin verifica
     const bodies = [];
     for (const body of [
       { email: user.email, password: 'Contraseña incorrecta' },
-      { email: unverified.email, password: unverified.password },
+      { email: unverified.email, password: 'Contraseña incorrecta' },
       { email: f.missingEmail(), password: user.password },
     ]) {
       const result = await f.browser.post('login', body);
@@ -355,6 +355,23 @@ test('sesiones reales: inexistente, contraseña incorrecta y correo sin verifica
     }
     assert.deepEqual(bodies[0], bodies[1]);
     assert.deepEqual(bodies[1], bodies[2]);
+    assert.equal(bodies[0].error.code, 'UNAUTHENTICATED');
+    for (const browser of [
+      f.browser,
+      new Browser(f.app, f.config.mobileOrigin, 'mobile_browser'),
+    ]) {
+      await browser.bootstrap();
+      const pending = await browser.post('login', {
+        email: unverified.email,
+        password: unverified.password,
+      });
+      assert.equal(pending.status, 401);
+      assert.equal(pending.body.error.code, 'EMAIL_VERIFICATION_REQUIRED');
+      assert.equal(pending.headers['set-cookie'], undefined);
+      assert.equal(pending.body.accessToken, undefined);
+      assert.equal(pending.body.refreshToken, undefined);
+      assert.equal(browser.access, '');
+    }
     assert.equal(
       (
         await pool.query(
