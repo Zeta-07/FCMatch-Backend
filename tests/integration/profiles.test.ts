@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { before, after, test } from 'node:test';
+import { before, after, beforeEach, test } from 'node:test';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import request from 'supertest';
@@ -74,6 +74,7 @@ let real: NonNullable<ReturnType<typeof createAvatarStorage>>;
 let profiles: ProfilesService;
 let app: ReturnType<typeof createApp>;
 let numericApp: ReturnType<typeof createApp>;
+let createTestApp: () => ReturnType<typeof createApp>;
 let passwords: Awaited<ReturnType<typeof createPasswordCrypto>>;
 before(async () => {
   assert.ok(
@@ -176,16 +177,19 @@ before(async () => {
       'email-change',
     ),
   );
-  app = createApp(
-    { ...base, CORS_ORIGINS: [identity.webOrigin, identity.mobileOrigin] },
-    pool,
-    { service: registration, config: identity, sessions, profiles },
-  );
-  numericApp = createApp(
-    { ...base, CORS_ORIGINS: [identity.webOrigin, identity.mobileOrigin] },
-    pool,
-    { service: registration, config: identity, sessions, profiles },
-  );
+  createTestApp = () =>
+    createApp(
+      { ...base, CORS_ORIGINS: [identity.webOrigin, identity.mobileOrigin] },
+      pool,
+      { service: registration, config: identity, sessions, profiles },
+    );
+});
+beforeEach(() => {
+  // Match the already-validated Phase 2 harness: independent scenarios have
+  // independent HTTP middleware, while every request/user within a scenario
+  // still shares the real application and durable security services.
+  app = createTestApp();
+  numericApp = createTestApp();
 });
 after(async () => {
   failStorage = '';
