@@ -1,5 +1,13 @@
 # Decisiones técnicas — Fase 0
 
+## Fase 2 — Actualización compatible y validación aislada — 29/11/2026
+
+Se actualizan el lock estable compatible, Node LTS mínimo 26.13.1 y npm 12.2.3, sin añadir dependencias, skills o workflows. TypeScript 7.0.2 queda excluido explícitamente: `typescript-eslint@8.74.0` exige `>=4.8.4 <6.1.0` y Angular 22.3.0 exige `>=6.0 <6.1`; se conserva 6.0.3, no un downgrade. Los demás paquetes directos no presentan actualizaciones pendientes compatibles al verificar el registro.
+
+El API original de raíz conserva una DLL de sharp cargada: `npm update` primero excede timeout y luego falla EBUSY. No se detiene el proceso ni se valida con una instalación parcial. El propietario autoriza una copia temporal fiel de los archivos versionados candidatos y lock; 250/250 SHA-256 coinciden antes y después de la validación final. En esa copia, Node 26.13.1/npm 12.2.3 ejecutan `npm ci --ignore-scripts`, tipos, ESLint, Prettier, build, contrato, 69/69 unitarias y 82/82 integración; cero fallos/omitidas/canceladas y auditoría completa cero. Dos generaciones consecutivas producen tipos idénticos. Incluye fixture reproducible de aceptación sin endpoints auxiliares, guardada en `scripts/notifications-browser-fixture.mjs` y documentada en `docs/notifications-browser-fixture.md`.
+
+La configuración de pruebas se carga en memoria desde el entorno aislado, con guardas PostgreSQL 5544/base exacta `_test` y S3/filer 28333/28888. La raíz conserva fuentes y lock aprobados; su `node_modules` parcial no es ejecutable de referencia. El API de revisión se ejecuta desde la copia validada, sin interrumpir 3000. Evidencia y diferencias de los resultados históricos: `docs/fase-2-notificaciones-backend.md`.
+
 ## Login: confirmar credenciales antes de ofrecer verificación — 28/11/2026
 
 Por corrección expresa del propietario, `SessionsService.login` distingue correo pendiente solo después de verificar la contraseña contra el snapshot y volver a comprobar, bajo bloqueo de fila, usuario y hash vigentes. Con credenciales válidas, sin bloqueo temporal y correo sin verificar responde HTTP401 `EMAIL_VERIFICATION_REQUIRED`, sin sesión, access ni refresh. El resultado se comunica después de confirmar la transacción para conservar los contadores de intentos existentes. Cuenta inexistente, contraseña errónea, usuario eliminado, hash modificado concurrentemente y bloqueo siguen devolviendo el mismo HTTP401 `UNAUTHENTICATED`. No cambia Argon2, retraso mínimo del controlador, límites por IP/identidad, CSRF ni mecanismos de refresh.
@@ -29,6 +37,7 @@ El propietario aprueba incorporar únicamente `frontend-design` de Anthropic, `h
 La revisión específica de S7-D-001 confirma la retirada oficial del aviso y cinco auditorías completas sin avisos (26/11 UTC, 25/11 local), sin alterar los diez manifiestos/locks. Informe: `docs/revision-s7-d-001-2026-11-25.md`. Se propone cierre por retirada, no por parche; **S7-D-001 sigue abierto/alta, pendiente del propietario, sin renovar la excepción del 24/11**. La evidencia histórica fallida siguiente se conserva como historial, no como resultado de las auditorías nuevas. No hay conformidad técnica integral ni cierre de fases.
 
 Frontend documenta diagnóstico de contraseñas sin correcciones y tres direcciones visuales pendientes de selección. AdminWeb conserva exclusivamente su base actual. No se modifica código funcional, interfaz, API, migración, dependencia o workflow; sin generación/subida Stitch, commits, push, PR ni fusiones. Referencias cruzadas: `FCMatch-Frontend/docs/decisiones.md` y `FCMatch-AdminWeb/docs/decisiones.md`.
+
 ## Antecedentes de Fase 2 — estado histórico del 22/11/2026
 
 Las referencias siguientes a Fase 1 pendiente y S7-D-001 abierto describen exclusivamente el 22/11. Prevalecen los cierres posteriores de Fase 1 y `docs/cierre-s7-d-001-2026-11-26.md`; no se reabren al conservar este historial.
