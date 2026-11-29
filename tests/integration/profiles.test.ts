@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { before, after, test } from 'node:test';
+import { before, after, beforeEach, test } from 'node:test';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import request from 'supertest';
@@ -21,6 +21,7 @@ import { ProfilesRepository } from '../../src/modules/users/repository/profiles.
 import {
   RegistrationService,
   abuseDigest,
+  tokenDigest,
 } from '../../src/modules/users/service/registration.js';
 import { SessionsService } from '../../src/modules/users/service/sessions.js';
 import { ProfilesService } from '../../src/modules/users/service/profiles.js';
@@ -73,6 +74,7 @@ let real: NonNullable<ReturnType<typeof createAvatarStorage>>;
 let profiles: ProfilesService;
 let app: ReturnType<typeof createApp>;
 let numericApp: ReturnType<typeof createApp>;
+let createTestApp: () => ReturnType<typeof createApp>;
 let passwords: Awaited<ReturnType<typeof createPasswordCrypto>>;
 before(async () => {
   assert.ok(
@@ -175,16 +177,19 @@ before(async () => {
       'email-change',
     ),
   );
-  app = createApp(
-    { ...base, CORS_ORIGINS: [identity.webOrigin, identity.mobileOrigin] },
-    pool,
-    { service: registration, config: identity, sessions, profiles },
-  );
-  numericApp = createApp(
-    { ...base, CORS_ORIGINS: [identity.webOrigin, identity.mobileOrigin] },
-    pool,
-    { service: registration, config: identity, sessions, profiles },
-  );
+  createTestApp = () =>
+    createApp(
+      { ...base, CORS_ORIGINS: [identity.webOrigin, identity.mobileOrigin] },
+      pool,
+      { service: registration, config: identity, sessions, profiles },
+    );
+});
+beforeEach(() => {
+  // Match the already-validated Phase 2 harness: independent scenarios have
+  // independent HTTP middleware, while every request/user within a scenario
+  // still shares the real application and durable security services.
+  app = createTestApp();
+  numericApp = createTestApp();
 });
 after(async () => {
   failStorage = '';
@@ -395,6 +400,98 @@ test('perfiles reales: propio/público, privacidad, edición y publicId inmutabl
   );
   assert.equal((await request(app).get('/api/v1/users/me')).status, 401);
 });
+test('S7-C: perfil y avatar ajenos rechazan rutas y asignación de titular sin mutaciones', async () => {
+  const caller = await fixture();
+  const target = await fixture();
+  const callerBefore = (await caller.call('get', '/users/me')).body;
+  const targetBefore = (await target.call('get', '/users/me')).body;
+  for (const method of ['patch', 'put', 'delete'] as const) {
+    const path =
+      method === 'patch'
+        ? `/users/${target.user.publicId}`
+        : `/users/${target.user.publicId}/avatar`;
+    assert.equal((await caller.call(method, path)).status, 404);
+  }
+  for (const forbidden of [
+    { id: target.user.id },
+    { userId: target.user.id },
+    { publicId: target.user.publicId },
+    { email: target.user.email },
+    { password_hash: 'not-an-allowed-field' },
+    { role: 'admin' },
+    { avatar_key: 'avatars/not-client-controlled.png' },
+  ]) {
+    assert.equal(
+      (
+        await caller.call('patch', '/users/me', {
+          leagueName: 'No debe guardarse',
+          ...forbidden,
+        })
+      ).status,
+      422,
+    );
+  }
+  assert.equal(
+    (
+      await caller.call('patch', `/users/me?userId=${target.user.id}`, {
+        leagueName: 'Tampoco debe guardarse',
+      })
+    ).status,
+    422,
+  );
+  assert.deepEqual((await caller.call('get', '/users/me')).body, callerBefore);
+  assert.deepEqual((await target.call('get', '/users/me')).body, targetBefore);
+});
+
+test('S7-C: cambio de correo rechaza tokens vencidos, revocados y de otra finalidad sin efectos', async () => {
+  const f = await fixture();
+  const email = destination();
+  const expired = randomBytes(32).toString('base64url');
+  const revoked = randomBytes(32).toString('base64url');
+  const wrongPurpose = randomBytes(32).toString('base64url');
+  await pool.query(
+    `INSERT INTO fcmatch.action_tokens (user_id,purpose,new_email,token_hash,created_at,updated_at,expires_at,revoked_at)
+     VALUES ($1,'email_change',$2,$3,CURRENT_TIMESTAMP - interval '31 minutes',CURRENT_TIMESTAMP - interval '31 minutes',CURRENT_TIMESTAMP - interval '1 minute',NULL),
+     ($1,'email_change',$2,$4,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP + interval '30 minutes',CURRENT_TIMESTAMP),
+     ($1,'verify_email',NULL,$5,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP + interval '1 hour',NULL)`,
+    [
+      f.user.id,
+      email,
+      tokenDigest(expired),
+      tokenDigest(revoked),
+      tokenDigest(wrongPurpose),
+    ],
+  );
+  const results: unknown[] = [];
+  for (const value of [
+    expired,
+    revoked,
+    wrongPurpose,
+    randomBytes(32).toString('base64url'),
+  ]) {
+    const response = await f.call('post', '/users/me/email-change/confirm', {
+      token: value,
+    });
+    assert.equal(response.status, 400);
+    results.push(response.body);
+  }
+  assert.ok(
+    results.every(
+      (body) => JSON.stringify(body) === JSON.stringify(results[0]),
+    ),
+  );
+  assert.equal((await f.call('get', '/users/me')).body.email, f.user.email);
+  assert.equal(
+    (
+      await pool.query(
+        'SELECT count(*)::int AS consumed FROM fcmatch.action_tokens WHERE user_id=$1 AND used_at IS NOT NULL',
+        [f.user.id],
+      )
+    ).rows[0].consumed,
+    0,
+  );
+});
+
 test('ID numérico real: negociación, enlaces UUID, privacidad, búsqueda exacta y autorización', async () => {
   const app = numericApp;
   const f = await fixture(app);

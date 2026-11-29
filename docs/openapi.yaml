@@ -3,9 +3,9 @@ info:
   title: FCMatch API
   version: 0.1.0
   description: |
-    Contrato objetivo de identidad de Fase 1 (RF-01 a RF-06).
-    Etapa 1: solo health está implementado. Las operaciones marcadas planned
-    documentan entregas posteriores y todavía responden 404 en la API ejecutable.
+    Contrato de identidad de Fase 1 (RF-01 a RF-06).
+    Las operaciones de identidad, perfiles y health de este contrato están implementadas.
+    El estado por operación se indica mediante x-implementation-status.
     Web Cliente y móvil en navegador usan access en memoria y refresh en cookie
     HttpOnly. Android/iOS y almacenamiento seguro nativo se validarán en Fase 11.
     Políticas y trazabilidad: docs/fase-1-identidad.md del repositorio Backend.
@@ -173,8 +173,12 @@ paths:
       x-implementation-status: implemented
       summary: Iniciar sesión con correo verificado
       description: |
-        Cuenta inexistente, contraseña incorrecta, correo sin verificar o bloqueo
-        temporal comparten 401 y mensaje genérico. El límite por IP devuelve 429.
+        Cuenta inexistente, contraseña incorrecta o bloqueo temporal comparten
+        401 UNAUTHENTICATED y mensaje genérico, sin revelar existencia de cuenta.
+        Solo tras comprobar contraseña válida, usuario vigente y ausencia de bloqueo,
+        un correo pendiente devuelve 401 EMAIL_VERIFICATION_REQUIRED sin crear sesión
+        ni entregar tokens. El cliente puede ofrecer entonces reenviar la verificación.
+        El límite por IP devuelve 429; el cómputo de intentos y bloqueos se conserva.
         El refresh se entrega exclusivamente por cookie HttpOnly; nunca en JSON.
       security:
         - BrowserCsrf: []

@@ -155,7 +155,12 @@ export class SessionsService {
           failures + 1,
           failures + 1 >= 10,
         );
-        return undefined;
+        return correct &&
+          user &&
+          user.password_hash === snapshot?.password_hash &&
+          !user.email_verified_at
+          ? ('verification_required' as const)
+          : undefined;
       }
       await this.repo.loginResult(client, key, 0, false);
       return this.repo.root(
@@ -168,6 +173,12 @@ export class SessionsService {
         device,
       );
     });
+    if (root === 'verification_required')
+      throw new ApiError(
+        401,
+        'EMAIL_VERIFICATION_REQUIRED',
+        'Verifica tu correo para iniciar sesión.',
+      );
     if (!root) throw unauthenticated();
     return this.grant(root, refresh, context);
   }

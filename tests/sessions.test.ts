@@ -16,6 +16,11 @@ import {
 import { createPasswordCrypto } from '../src/modules/users/service/password.js';
 import { loadSessionSecret } from '../src/shared/config/sessions.js';
 import type { IdentityConfig } from '../src/shared/config/identity.js';
+import type { PoolClient } from 'pg';
+import type { SessionsRepository } from '../src/modules/users/repository/sessions.js';
+import type { RegistrationService } from '../src/modules/users/service/registration.js';
+import { SessionsService } from '../src/modules/users/service/sessions.js';
+import { ApiError } from '../src/shared/errors/api-error.js';
 
 const secret = randomBytes(32).toString('hex');
 const context: BrowserContext = {
@@ -23,6 +28,89 @@ const context: BrowserContext = {
   client: 'web',
   csrfFamily: randomUUID(),
 };
+
+for (const scenario of [
+  'missing',
+  'incorrect',
+  'unverifiedIncorrect',
+  'deleted',
+  'changed',
+  'blocked',
+  'pending',
+]) {
+  test(`login: confirmación de correo solo después de comprobar credenciales vigentes (${scenario})`, async () => {
+    const now = new Date();
+    const id = randomUUID();
+    const snapshot =
+      scenario === 'missing' ? undefined : { id, password_hash: 'snapshot' };
+    const current = ['missing', 'deleted'].includes(scenario)
+      ? undefined
+      : {
+          id,
+          password_hash: scenario === 'changed' ? 'changed' : 'snapshot',
+          email_verified_at: scenario === 'incorrect' ? now : null,
+        };
+    let createsSession = false;
+    let recordedFailures = 0;
+    // Only login's repository contract is exercised; SQL is covered by integration.
+    const repository = {
+      transaction: async <T>(work: (client: PoolClient) => Promise<T>) =>
+        work({} as PoolClient),
+      bucket: async () => ({ now, window_started_at: now, attempts: 0 }),
+      credentials: async () => snapshot,
+      loginBucket: async () => ({
+        now,
+        window_started_at: now,
+        attempts: 2,
+        locked_until:
+          scenario === 'blocked' ? new Date(now.getTime() + 60000) : null,
+      }),
+      lockedUser: async () => current,
+      incrementBucket: async () => {},
+      loginResult: async (
+        _client: unknown,
+        _key: unknown,
+        failures: number,
+      ) => {
+        recordedFailures = failures;
+      },
+      root: async () => {
+        createsSession = true;
+        throw new Error('No debe crear sesión.');
+      },
+    } as unknown as SessionsRepository;
+    const service = new SessionsService(
+      repository,
+      {
+        hash: async () => 'unused',
+        verify: async () =>
+          !['missing', 'incorrect', 'unverifiedIncorrect'].includes(scenario),
+      },
+      new AccessTokens(secret, 'fcmatch-test'),
+      secret,
+      {} as RegistrationService,
+      async () => {},
+    );
+    await assert.rejects(
+      service.login(
+        'cuenta@fcmatch.test',
+        'Contraseña sintética',
+        '127.0.0.1',
+        context,
+        'Prueba',
+      ),
+      (error: unknown) =>
+        error instanceof ApiError &&
+        error.status === 401 &&
+        error.code ===
+          (scenario === 'pending'
+            ? 'EMAIL_VERIFICATION_REQUIRED'
+            : 'UNAUTHENTICATED'),
+    );
+    assert.equal(createsSession, false);
+    assert.equal(recordedFailures, scenario === 'blocked' ? 0 : 3);
+  });
+}
 test('sesiones DTO: strict, Unicode, sin refresh en JSON ni destinos arbitrarios', () => {
   assert.equal(
     parseDto(loginSchema, { email: ' A@FCMATCH.test ', password: '🏆' }).email,

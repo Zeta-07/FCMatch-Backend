@@ -1,5 +1,7 @@
 # FCMatch Backend
 
+> Estado vigente: Fase 1 aprobada funcional y visualmente; publicación e integración autorizadas con CI satisfactorio. [Expediente de cierre formal](docs/publicacion-fase-1-2026-11-29.md), [historia y límites](docs/cierre-fase-1-2026-11-28.md). Catálogo público y carga independiente verificados; Fase 2 permanece aislada. Los apartados iniciales siguientes conservan sus fotografías históricas.
+
 ## Fase 1 — Etapa 5: perfiles, búsqueda y avatares
 
 Etapas 1–4 aprobadas; Etapa 5 añade perfiles/búsqueda, cambio de correo con SMTP local y avatares S3 reales; [informe y límites](docs/fase-1-etapa-5-verificacion.md). El propietario autorizó publicación en `feature/fase-1-identidad` tras checks satisfactorios y actualización de los PR #5. Sin fusiones, force push, interfaces o Etapa 6.
@@ -49,7 +51,7 @@ Avatares: **SeaweedFS 4.53 local real**, gratuito y mantenido, sin tarjeta/Docke
 
 ## MCP
 
-Las seis skills OpenCode aprobadas se mantienen en un [catálogo compartido y portable](docs/skills-opencode.md), con una sola copia en este repositorio. Frontend y AdminWeb lo consumen por HTTPS desde una revisión Git fijada. Verificación: `npm run skills:check`.
+Las nueve skills OpenCode aprobadas se mantienen en un [catálogo compartido y portable](docs/skills-opencode.md), con una sola copia en este repositorio (121 archivos originales verificados). Frontend y AdminWeb lo consumen por HTTPS desde una revisión Git fijada. La ampliación local de seis a nueve no acredita disponibilidad pública: debe publicarse primero el commit del catálogo y solo después sus consumidores. Verificación local de integridad: `npm run skills:check`.
 
 `opencode.json` registra Google Stitch usando `STITCH_API_KEY`; Engram está instalado globalmente para OpenCode. No hay claves en estos archivos. Reinicia OpenCode tras cambiar configuración y comprueba `opencode mcp list`.
 
