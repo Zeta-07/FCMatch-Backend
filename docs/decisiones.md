@@ -1,5 +1,35 @@
 # Decisiones técnicas — Fase 0
 
+## Login: confirmar credenciales antes de ofrecer verificación — 28/11/2026
+
+Por corrección expresa del propietario, `SessionsService.login` distingue correo pendiente solo después de verificar la contraseña contra el snapshot y volver a comprobar, bajo bloqueo de fila, usuario y hash vigentes. Con credenciales válidas, sin bloqueo temporal y correo sin verificar responde HTTP401 `EMAIL_VERIFICATION_REQUIRED`, sin sesión, access ni refresh. El resultado se comunica después de confirmar la transacción para conservar los contadores de intentos existentes. Cuenta inexistente, contraseña errónea, usuario eliminado, hash modificado concurrentemente y bloqueo siguen devolviendo el mismo HTTP401 `UNAUTHENTICATED`. No cambia Argon2, retraso mínimo del controlador, límites por IP/identidad, CSRF ni mecanismos de refresh.
+
+El contrato OpenAPI documenta el código específico, sin cambiar esquemas, campos o modelos. Los clientes solo presentan el estado confirmado; nunca infieren que un 401 genérico signifique cuenta sin verificar. Este comportamiento sustituye el criterio anterior que agrupaba correo pendiente con los otros rechazos, exclusivamente cuando se ha demostrado conocimiento de la contraseña. La corrección no modifica el worktree de Fase 2 ni añade funcionalidades de otras fases.
+
+## Renovación visual autorizada de clientes — 28/11/2026
+
+El propietario aprueba las ocho referencias Arena Elite y autoriza su implementación en Web/móvil de Fase 1 y estructura existente de AdminWeb, sin notificaciones UI ni funciones de Fase 10. Sistema común documentado en `FCMatch-Frontend/DESIGN.md` y su copia AdminWeb; decisiones de distribución/tokens en los respectivos repositorios. La lógica, contrato, reglas, permisos, migraciones y dependencias del Backend no cambian. El Backend funcional de Fase 2 y las nueve skills se preservan.
+
+S7-D-001 continúa cerrado por retirada oficial, no por parche. La nueva validación visual no reescribe auditorías ni excepciones anteriores, no declara fases cerradas y no autoriza publicación o integración. Las pruebas reales usan únicamente la base aislada y fixtures existentes; no se incluyen datos ficticios de las maquetas como funcionalidad ni se alteran datos de desarrollo para aparentar estadísticas.
+
+## Aislamiento del arnés de integración — 28/11/2026
+
+Durante la regresión completa reaparecen cuatro HTTP429 en el arnés original de perfiles (69/73; los cuatro pasan aislados). Se reutiliza exclusivamente en `tests/integration/profiles.test.ts` la fábrica de aplicación por escenario con `beforeEach` ya validada en Fase 2: los escenarios independientes no comparten middleware HTTP, pero todos los usuarios, peticiones concurrentes y cookie jars de un escenario conservan la misma aplicación real y los mismos servicios persistentes. Sin reinicio de cuotas dentro del escenario, suplantación de IP, esperas, reintentos, modificación de límites ni cambios productivos. No se modifica el árbol de Fase 2. Resultados y límites se registran en el informe de implementación de Frontend.
+
+## Cierre autorizado S7-D-001 y revisión local — 26/11/2026
+
+El propietario aprueba la revisión coordinada anterior y autoriza cerrar **S7-D-001 por retirada oficial del aviso, no por parche ni actualización**. Registro vigente: `docs/cierre-s7-d-001-2026-11-26.md`. Las auditorías fallidas, severidad alta original y excepción anterior se conservan como antecedentes sin renovación. Las menciones anteriores a «abierto/alta» describen su fecha histórica. No se declara cerrada Fase 1 ni completada Fase 2.
+
+Se autorizan las correcciones de contraseña exclusivamente en Web/móvil con regresiones, sin nuevos campos AdminWeb ni cambios de API. Se mantienen nueve skills, dependencias/locks/workflows y el Backend funcional de Fase 2. La exploración Stitch queda bloqueada antes de crear/subir/generar: el proyecto previo es público y no se pudieron garantizar privacidad efectiva y ausencia de costes adicionales. Véanse los informes del 26/11 en Frontend. Sin commits, publicación o integración.
+
+## Revisión autorizada de seguridad y skills de diseño — 25/11/2026
+
+El propietario aprueba incorporar únicamente `frontend-design` de Anthropic, `heuristic-evaluation` y `design-md`, con sus revisiones exactas y originales conservados. El catálogo canónico pasa de seis a nueve skills mediante instalación incremental verificada; no se incorporan dependencias npm, scripts externos, hooks, agentes instalados, permisos o servicios. Fuentes, licencias, hashes y pruebas se registran en `docs/skills-design-installation-2026-11-25.md`. La carga se verifica en el workspace y los tres clientes mediante una fuente local privada; los consumidores publicados conservan su SHA remoto anterior y no reciben esta ampliación hasta una publicación expresamente autorizada.
+
+La revisión específica de S7-D-001 confirma la retirada oficial del aviso y cinco auditorías completas sin avisos (26/11 UTC, 25/11 local), sin alterar los diez manifiestos/locks. Informe: `docs/revision-s7-d-001-2026-11-25.md`. Se propone cierre por retirada, no por parche; **S7-D-001 sigue abierto/alta, pendiente del propietario, sin renovar la excepción del 24/11**. La evidencia histórica fallida siguiente se conserva como historial, no como resultado de las auditorías nuevas. No hay conformidad técnica integral ni cierre de fases.
+
+Frontend documenta diagnóstico de contraseñas sin correcciones y tres direcciones visuales pendientes de selección. AdminWeb conserva exclusivamente su base actual. No se modifica código funcional, interfaz, API, migración, dependencia o workflow; sin generación/subida Stitch, commits, push, PR ni fusiones. Referencias cruzadas: `FCMatch-Frontend/docs/decisiones.md` y `FCMatch-AdminWeb/docs/decisiones.md`.
+
 **Aceptación del propietario — 21/11/2026:** las verificaciones locales de los Bloques A–E quedan aceptadas en sus respectivos alcances, incluida la corrección mínima LF/OpenAPI. S7-D-001 continúa abierto, con severidad alta; las auditorías completas permanecen fallidas. La revisión de la excepción está prevista para el 24/11/2026, sin renovación automática. No existe conformidad técnica completa ni se autoriza publicación, integración o cierre definitivo de la Fase 1. Los estados y resultados anteriores se conservan como historial. La autorización posterior se limita a las notas documentales y los ocho commits locales en `feature/etapa-7-validacion`, sin push, PR, fusiones ni modificaciones de `main` o `develop`.
 
 ## Corrección mínima S7-E-001/S7-E-002 — LF y descripción OpenAPI (21/11/2026)
