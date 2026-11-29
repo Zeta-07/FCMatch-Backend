@@ -1,5 +1,9 @@
 # Skills de OpenCode — preparación posterior a Fase 0
 
+> **Publicación autorizada y verificada — 29/11/2026:** el objeto `4e5a63d65e172558a18370ec6d12d2564fa8523f` ya es público: índice/policy/guía y 121 originales HTTP200, hashes/versiones iguales a Git; nueve skills cargadas con OpenCode 2.2.6 en perfil/caché independientes, sin fuentes privadas. [Expediente de publicación y cierre formal](publicacion-fase-1-2026-11-29.md). El registro local del 28/11 siguiente se conserva como historia. Los consumidores mantienen el SHA exacto; la integración sigue las puertas de CI/PR, sin iniciar Fase 2.
+
+> **Estado de cierre de Fase 1 (28/11/2026):** el catálogo local aprobado contiene **nueve skills y 121 archivos**. Se añadieron `frontend-design`, `heuristic-evaluation` y `design-md`, con originales/licencias/revisiones/hash conservados; [informe de incorporación](skills-design-installation-2026-11-25.md). El registro del 09/11 siguiente se conserva como fotografía histórica de las seis iniciales. La autorización actual permite commits locales, **no publicación**. Los consumidores deben fijar el SHA real del commit de catálogo y publicarse solo después de comprobar sus recursos HTTP; un commit local o la carga privada del workspace no demuestra disponibilidad pública.
+
 Fecha: 09/11/2026. OpenCode comprobado: **v2.2.6**. El propietario aprobó la instalación y su publicación en los tres repositorios. No se inicia Fase 1.
 
 ## Contexto y alcance
@@ -21,7 +25,7 @@ No se cambian dependencias npm, código de negocio, bases de datos, permisos de 
 
 **Existentes conservadas:** `generate-design`, `manage-design-system` y `upload-to-stitch`, desde `google-labs-code/stitch-skills`, sin reinstalarlas ni modificarlas. OpenCode ofrece además skills integradas (`opencode`, `report` y, en el catálogo API de este entorno, `browser`); tampoco se duplicaron.
 
-**Catálogo publicado:** seis skills en una única copia canónica en `FCMatch-Backend/.opencode/skills/`. Las tres de Stitch ya instaladas se conservan localmente y no se incluyen en esta publicación. Un clon aislado recibe las seis aprobadas, además de las skills integradas en OpenCode; no necesita las tres locales de Stitch para cargar el catálogo.
+**Fotografía publicada inicial:** seis skills en una única copia canónica en `FCMatch-Backend/.opencode/skills/`. Las tres de Stitch ya instaladas se conservan localmente y no se incluyen en esa publicación. El catálogo local vigente incorpora además las tres skills de diseño indicadas arriba; las nueve solo estarán disponibles para un clon independiente cuando se publique el commit fijado y se verifiquen sus recursos.
 
 ### Candidatas descartadas
 
@@ -58,7 +62,7 @@ El repositorio Backend aloja el catálogo como infraestructura de desarrollo, no
 
 - **Backend:** descubrimiento nativo de `.opencode/skills` y `instructions: ["docs/skills-policy.md"]`.
 - **Frontend y AdminWeb:** `skills` apunta a `https://raw.githubusercontent.com/Zeta-07/FCMatch-Backend/<commit-fijado>/.opencode/skills/`; `instructions` apunta a `docs/skills-policy.md` de la misma revisión. El SHA completo se guarda en cada `opencode.json`. No se usan rutas del equipo, rutas a repositorios hermanos, tokens en URL ni una rama flotante.
-- `.opencode/skills/index.json` enumera las seis skills, su versión derivada de hashes y los 113 archivos completos. Los destinos son relativos y del mismo origen. OpenCode los almacena en su caché, no en los repositorios consumidores.
+- `.opencode/skills/index.json` vigente enumera las nueve skills, su versión derivada de hashes y los 121 archivos completos. Los destinos son relativos y del mismo origen. OpenCode los almacena en su caché, no en los repositorios consumidores.
 - Los tres repositorios son públicos. La descarga no requiere credenciales GitHub; Stitch continúa usando su propia variable de entorno. En otros equipos se requiere OpenCode V2 y acceso HTTPS a GitHub para la primera descarga. No se promete una descarga nueva sin red ni acceso a un repositorio privado sin autenticación.
 
 Para actualizar: revisar una nueva versión, actualizar originales y lock, ejecutar `node scripts/manage-opencode-skills.mjs --catalog` y `npm run skills:check`, publicar Backend y cambiar **explícitamente** el SHA del catálogo en los consumidores mediante PR. No hace falta un cuarto repositorio ni instalar paquetes. No se distribuye configuración personal/global de OpenCode o Engram.
@@ -97,7 +101,7 @@ opencode api get "/api/skill?location[directory]=$directory"
 
 Desde cada cliente: `npx --no-install playwright cli --help`. Para usar Chromium sin Chrome, pasar un `--config` temporal como en la verificación; no crear un perfil persistente ni instalar navegadores globales automáticamente.
 
-Clonar el repositorio ya aporta los archivos revisados; no hace falta volver a instalarlos. Para preparar una nueva selección desde upstream: `node scripts/manage-opencode-skills.mjs --stage <directorio-nuevo>`. Tras revisión, `--install-reviewed <directorio-revisado>` solo admite destinos inexistentes; después generar el catálogo con `--catalog`. **No ejecutar install sobre esta instalación existente.** El script es una utilidad de instalación/verificación, no una skill personalizada.
+Clonar el repositorio ya aporta los archivos revisados; no hace falta volver a instalarlos. Para preparar una ampliación desde upstream: `node scripts/manage-opencode-skills.mjs --stage <directorio-nuevo>` selecciona únicamente fuentes aún no instaladas. Tras revisión, `--install-reviewed <directorio-revisado>` verifica íntegramente lo existente y lo nuevo, rechaza sobrescribir cualquier skill y actualiza solo el lock/catálogo común al incorporar la selección completa. **No reinstalar las nueve ya presentes ni ejecutar ejemplos de terceros.** Esta tarea de cierre no instala nada. El script es una utilidad de instalación/verificación, no una skill personalizada.
 
 ## Referencias
 

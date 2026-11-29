@@ -34,5 +34,23 @@
     "repository": "github/awesome-copilot",
     "commit": "e45ee935ed0b57992ad7b4e07dbea5cb534786f0",
     "directory": "skills/security-review"
+  },
+  {
+    "id": "frontend-design",
+    "repository": "anthropics/skills",
+    "commit": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",
+    "directory": "skills/frontend-design"
+  },
+  {
+    "id": "heuristic-evaluation",
+    "repository": "owl-listener/designer-skills",
+    "commit": "9a6930cf84a822eb458624bd11c61aac5bbdf224",
+    "directory": "prototyping-testing/skills/heuristic-evaluation"
+  },
+  {
+    "id": "design-md",
+    "repository": "google-labs-code/stitch-skills",
+    "commit": "75f4696f162000fb69fca6a31489b5b21d47a506",
+    "directory": "plugins/stitch-utilities/skills/design-md"
   }
 ]
