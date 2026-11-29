@@ -93,13 +93,17 @@ before(async () => {
     log: () => {},
   });
   const credentials = JSON.parse(
-    await readFile('.local/storage/credentials.json', 'utf8'),
+    await readFile(
+      process.env.TEST_STORAGE_CREDENTIALS_FILE ??
+        '.local/storage/credentials.json',
+      'utf8',
+    ),
   );
   real = createAvatarStorage(
     loadConfig({
       ...process.env,
       STORAGE_PROVIDER: 's3-local',
-      S3_ENDPOINT: 'http://127.0.0.1:8333',
+      S3_ENDPOINT: process.env.S3_ENDPOINT || 'http://127.0.0.1:8333',
       S3_BUCKET: 'fcmatch-test-avatars',
       S3_ACCESS_KEY_ID: credentials.test.accessKey,
       S3_SECRET_ACCESS_KEY: credentials.test.secretKey,
