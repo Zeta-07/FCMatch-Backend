@@ -14,6 +14,8 @@ Contrato: `docs/openapi.yaml`; modelos: `src/shared/api/`. Sin creación públic
 
 Revisión local: API **http://localhost:3002**, PostgreSQL aislado **5544**, S3/filer **28333/28888**. API ejecutada desde copia fiel validada con instalación propia, no desde el `node_modules` parcial de raíz bloqueado por la DLL del API original. Correo de cuentas Fase 1: SMTP de revisión **1026**, visor **http://localhost:8026** (solo memoria, 15 minutos/máximo 40, sin persistencia). No se interrumpen servicios originales ni se generan notificaciones ficticias para revisión.
 
+**Recuperación del 30/11 tras interrupción:** servicios Fase 2 restaurados y comprobados; PostgreSQL completó recuperación WAL nativa sobre el clúster existente, sin recreación ni migraciones. Los 250 archivos de la copia coinciden con el inventario de `56abdf8`. La instalación raíz ya pasa `npm ls --all` y carga sharp/Argon2: no se reinstaló nada; por continuidad se mantiene el API en la copia validada. Health vigente: `http://localhost:3002/api/v1/health`. Solo se repitieron comprobaciones acotadas de integridad/conexión, no las suites acreditadas. Detalles en el informe de Fase 2.
+
 ## Fotografías históricas de Fase 1
 
 > Estado de Fase 1 en su cierre: aprobada funcional y visualmente; publicación e integración autorizadas con CI satisfactorio. [Expediente de cierre formal](docs/publicacion-fase-1-2026-11-29.md), [historia y límites](docs/cierre-fase-1-2026-11-28.md). Catálogo público y carga independiente verificados; Fase 2 permanecía aislada entonces. Las versiones, contadores, limitaciones y apartados siguientes son fotografías históricas, no el estado vigente de arriba.
