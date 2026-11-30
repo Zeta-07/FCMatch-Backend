@@ -14,6 +14,8 @@ import type { ProfilesService } from './modules/users/service/profiles.js';
 import { profilesRoutes } from './modules/users/routes/profiles.js';
 import type { NotificationsService } from './modules/notifications/service/notifications.js';
 import { notificationsRoutes } from './modules/notifications/routes/notifications.js';
+import type { TournamentsService } from './modules/tournaments/service/tournaments.js';
+import { tournamentsRoutes } from './modules/tournaments/routes/tournaments.js';
 
 // Una única API; cada módulo se habilita mediante composición explícita.
 export function createApp(
@@ -25,15 +27,19 @@ export function createApp(
     sessions?: SessionsService;
     profiles?: ProfilesService;
     notifications?: NotificationsService;
+    tournaments?: TournamentsService;
   },
 ) {
   const app = express();
   app.disable('x-powered-by');
-  app.use(['/api/v1/auth', '/api/v1/notifications'], (_req, res, next) => {
-    res.set('Cache-Control', 'no-store');
-    res.set('Referrer-Policy', 'no-referrer');
-    next();
-  });
+  app.use(
+    ['/api/v1/auth', '/api/v1/notifications', '/api/v1/tournaments'],
+    (_req, res, next) => {
+      res.set('Cache-Control', 'no-store');
+      res.set('Referrer-Policy', 'no-referrer');
+      next();
+    },
+  );
   app.use(helmet());
   app.use(
     cors({
@@ -79,6 +85,15 @@ export function createApp(
       '/api/v1/notifications',
       notificationsRoutes(
         identity.notifications,
+        identity.sessions,
+        identity.config,
+      ),
+    );
+  if (identity?.tournaments && identity.sessions)
+    app.use(
+      '/api/v1/tournaments',
+      tournamentsRoutes(
+        identity.tournaments,
         identity.sessions,
         identity.config,
       ),

@@ -39,3 +39,35 @@ Servicio y repositorio separados, autorización mediante `SessionsService.author
 Configuración incompleta produce borrador; válida abre automáticamente, sin comprobar la fecha informativa. Insignias incorporadas `generic`, `shield`, `trophy`, con genérica por defecto; no se añade un servicio nuevo de imágenes ni URLs arbitrarias. El formato puede cambiar antes del inicio si la configuración resultante y los cupos siguen siendo válidos. Un organizador/colaborador puede dejar de jugar conservando su función; un participante retirado puede reinscribirse antes del inicio si hay cupo. Expulsión/descalificación no se eluden reinscribiéndose. Transferencia solo a miembro activo participante o colaborador; revoca inmediatamente las facultades exclusivas del organizador anterior. Operaciones con efectos competitivos siguen pendientes.
 
 Verificación de esta etapa: migración Up e idempotencia en BD aislada, health PostgreSQL/UTC y SMTP existentes **2/2 correctas**, build y ESLint de producción correctos. Baseline de preservación fuera de Git: 2499 archivos de PostgreSQL/almacenamiento persistentes, sin arrancarlos. La aceptación de negocio y la regresión completa se ejecutan al integrar la API.
+
+Checkpoint de persistencia y dominio: `fa93f23` (`feat: persistir torneos y centralizar reglas de inscripcion`).
+
+## API lista para consumidores
+
+Todas las rutas tienen prefijo `/api/v1`; respuestas directas de torneo/miembro y páginas `{ items, page, limit, total }`. Código de ingreso de 32 caracteres base64url. `joinLink` es una ruta relativa del futuro cliente, no una operación HTTP de inscripción. Los estados/formatos internos se presentan en español en el Frontend posterior, sin calcular reglas allí.
+
+| Operación                                             | Acceso y comportamiento                                                                                                     |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `GET/POST /tournaments`                               | Mis torneos paginados / crear borrador o abierto (201).                                                                     |
+| `GET /tournaments/join/:code`                         | Vista de confirmación pública por código, sin inscripción.                                                                  |
+| `GET /tournaments/spectate/:code`                     | Metadatos públicos de espectador; sin contenido competitivo ficticio.                                                       |
+| `GET/PATCH /tournaments/:id`                          | Lectura de miembros; configuración solo organizador antes del inicio.                                                       |
+| `GET /tournaments/:id/members`                        | Miembros paginados con identidad pública y capacidades separadas; sin correo.                                               |
+| `POST /tournaments/:id/join`                          | `{ code }`; devuelve `outcome: joined` y miembro, o `spectator` sin crear inscripción si está lleno. Repetición no duplica. |
+| `PUT /tournaments/:id/members/:memberId/collaborator` | `{ enabled }`; solo organizador, miembro activo.                                                                            |
+| `POST /tournaments/:id/members/:memberId/removal`     | `{ reason, confirm: true }`; retiro propio o expulsión/descalificación por organizador.                                     |
+| `POST /tournaments/:id/transfer`                      | `{ memberId, confirm: true }`; nuevo organizador integrante activo participante/colaborador.                                |
+| `POST /tournaments/:id/cancel`                        | `{ confirm: true }`; solo organizador, borrador/abierto.                                                                    |
+| `POST /tournaments/:id/start`                         | Reservada: propietario de abierto recibe 409 `COMPETITION_NOT_AVAILABLE`; ningún efecto competitivo.                        |
+
+Las mutaciones reutilizan access Bearer, Origin, cookies y prueba CSRF ligados a sesión. GET privados requieren Bearer y Origin, GET públicos no requieren sesión. Autorización de recurso y sesión vuelven a verificarse dentro de la transacción; no basta ocultar botones. Todos los destinos de torneos, incluidos errores anteriores a enrutamiento, tienen `no-store`/`no-referrer`.
+
+OpenAPI conserva las operaciones/componentes anteriores y añade 13 operaciones; `startTournament` figura `planned`, no como competición implementada. Dos generaciones consecutivas de los modelos Backend producen los mismos hashes. No se distribuyen aún archivos a Frontend/AdminWeb. Lint OpenAPI válido con seis advertencias explícitas: cinco ambigüedades sintácticas entre `/join/{code}` y `/{id}/...` (UUID/código y orden de rutas las distinguen en ejecución) y falta deliberada de 2xx en el inicio no disponible. No se inventa un éxito ni se desactivan reglas para ocultarlas.
+
+## Pruebas y revisión
+
+Se añaden 11 unitarias y 12 integraciones reales, con fixtures propias y limpieza en la misma transacción de FK diferida. Cubren campos/límites de tres formatos, borrador/apertura, inscripción explícita del organizador, privacidad, permisos, transferencia, retiro/reingreso, expulsión, cancelación, ausencia de inicio competitivo, carreras por último cupo y por reducción de capacidad, restricciones directas y rollback. La aserción del catálogo de tablas se amplía exactamente con las dos tablas nuevas, sin retirar restricciones ni aserciones anteriores.
+
+Primera ejecución focal: 22/23. El fallo fue un supuesto incorrecto del nuevo fake: esperaba solo la lectura con lock, pero el servicio vuelve a leer tras obtenerlo para evitar un recuento obsoleto. Se exige ahora la secuencia exacta de seis pares `get:lock/get`, manteniendo el rechazo de cualquier escritura; el caso focal corregido pasa 1/1 sin cambios de producción. El primer check integrado se detuvo en el arnés de contrato: trataba `parameters` compartidos de OpenAPI como una operación sin ID/CSRF. Se recorren únicamente los verbos HTTP válidos, conservando el inventario exacto y todas las aserciones de seguridad. Los siete tests del contrato corregidos pasan 7/7. La regresión integrada final se registra abajo, separada de estos intentos.
+
+Revisión de seguridad acotada a módulo nuevo, composición, migración y contrato: **0 hallazgos confirmados críticos/altos/medios/bajos**, sin garantía de ausencia global. Confianza alta en las fronteras examinadas: DTO strict, SQL parametrizado, permisos en servicios, sesión/CSRF heredados, identidad derivada del actor y no del body, código criptográfico, capacidad bajo lock, proyección sin PII, consultas públicas solo por capability y errores sanitizados. No hay entrada que seleccione destinatarios, URLs de carga externas, credenciales hardcodeadas ni transporte de notificaciones nuevo. No se modifican mecanismos de identidad, almacenamiento o notificaciones de fases cerradas.

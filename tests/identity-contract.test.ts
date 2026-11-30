@@ -101,6 +101,21 @@ function operation(path: string, method: string): Operation {
   return value;
 }
 
+function operationEntries(path: Record<string, Operation>) {
+  // Path Items may also contain shared parameters; those are not HTTP operations.
+  const verbs = [
+    'get',
+    'put',
+    'post',
+    'delete',
+    'options',
+    'head',
+    'patch',
+    'trace',
+  ];
+  return Object.entries(path).filter(([method]) => verbs.includes(method));
+}
+
 function fields(value: Schema, seen = new Set<string>()): string[] {
   if (value.$ref) {
     if (seen.has(value.$ref)) return [];
@@ -117,9 +132,9 @@ function fields(value: Schema, seen = new Set<string>()): string[] {
   ];
 }
 
-test('contrato API: conserva identidad y limita la ampliación a notificaciones RF-18 a RF-20', () => {
+test('contrato API: conserva identidad/notificaciones y limita la ampliación a torneos Fase 4', () => {
   const ids = Object.values(contract.paths).flatMap((path) =>
-    Object.values(path).map((item) => item.operationId),
+    operationEntries(path).map(([, item]) => item.operationId),
   );
   assert.deepEqual(
     ids.sort(),
@@ -149,6 +164,19 @@ test('contrato API: conserva identidad y limita la ampliación a notificaciones 
       'markMyNotificationRead',
       'markAllMyNotificationsRead',
       'deleteMyReadNotifications',
+      'listMyTournaments',
+      'createTournament',
+      'previewTournamentJoin',
+      'spectateTournament',
+      'getTournament',
+      'updateTournament',
+      'listTournamentMembers',
+      'joinTournament',
+      'setTournamentCollaborator',
+      'removeTournamentMember',
+      'transferTournament',
+      'cancelTournament',
+      'startTournament',
     ].sort(),
   );
   assert.equal(new Set(ids).size, ids.length);
@@ -157,7 +185,7 @@ test('contrato API: conserva identidad y limita la ampliación a notificaciones 
     'implemented',
   );
   for (const [path, methods] of Object.entries(contract.paths)) {
-    for (const [method, item] of Object.entries(methods)) {
+    for (const [method, item] of operationEntries(methods)) {
       const implemented =
         path === '/health' ||
         path === '/auth/csrf' ||
@@ -183,7 +211,8 @@ test('contrato API: conserva identidad y limita la ampliación a notificaciones 
           '/notifications/{id}/read',
           '/notifications/read-all',
           '/notifications/read',
-        ].includes(path);
+        ].includes(path) ||
+        (path.startsWith('/tournaments') && path !== '/tournaments/{id}/start');
       assert.equal(
         item['x-implementation-status'],
         implemented ? 'implemented' : 'planned',
@@ -244,7 +273,7 @@ test('contrato identidad: tipos de petición generados conservan campos writeOnl
 
 test('contrato identidad: CSRF en mutaciones y refresh solo mediante cookies separadas', () => {
   for (const path of Object.values(contract.paths)) {
-    for (const [method, item] of Object.entries(path)) {
+    for (const [method, item] of operationEntries(path)) {
       if (method === 'get') continue;
       assert.ok(
         item.security?.length,
@@ -344,7 +373,7 @@ test('contrato identidad: declarar operaciones planned no las implementa ni modi
   const app = createApp(loadConfig(), database);
   await request(app).get('/api/v1/health').expect(200);
   for (const [path, methods] of Object.entries(contract.paths)) {
-    for (const [method, item] of Object.entries(methods)) {
+    for (const [method, item] of operationEntries(methods)) {
       if (path === '/health') continue;
       const url = `/api/v1${path.replace('{publicId}', '00000000-0000-4000-8000-000000000001')}`;
       const client = request(app);
