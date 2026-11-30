@@ -1,5 +1,13 @@
 # Decisiones técnicas — Fase 0
 
+## Fase 4 Backend — prioridad deportiva y entregas separadas — 30/11/2026
+
+El propietario aprueba posponer Amigos/Fase 3 y RF-09 explícitamente, manteniendo inscripción por enlace/código. Aprueba SeaweedFS para desarrollo y difiere R2 real a producción. Fases 4–7 se ejecutan Backend y después Frontend, con commits locales por etapa, sin push/PR/merge. Esta autorización comprende solo Backend Fase 4, no su cierre ni interfaces o motores futuros. [Estado y verificaciones](fase-4-backend.md).
+
+Se usa Node 26.14.0 LTS local verificado y npm 12.2.3, sin cambiar Node global. Se actualizan seis paquetes compatibles sin nuevas dependencias. TypeScript 7.0.2 permanece excluido por el peer `<6.1.0` de typescript-eslint; se conserva 6.0.3. Los controles CI existentes no se debilitan.
+
+El organizador tiene membresía propia no participante por defecto; jugar es una inscripción explícita y la capacidad solo cuenta participantes activos. `is_participant` e `is_collaborator` son independientes; propietario y colaboradores pueden dejar de jugar sin perder moderación. Retirados pueden reinscribirse con cupo antes del inicio, no expulsados/descalificados. Antes del calendario se permite cambiar formato conservando configuración/capacidad válidas. Se usan tres insignias incorporadas con genérica por defecto, sin URLs externas ni nueva infraestructura de imágenes. Código de 192 bits y confirmación de ingreso mediante POST; las vistas públicas no devuelven el código. Persistencia de desarrollo apagada permanece sin cambios ni migración; la nueva migración se prueba en el entorno `_test`. No se crean eventos de negocio inexistentes ni tablas prematuras de Fases 5–7.
+
 ## Continuidad persistente de datos personales de desarrollo — 30/11/2026
 
 Por autorización expresa se copia físicamente el clúster original apagado y su almacenamiento hacia un destino nuevo, sin arrancar/modificar el original ni sobrescribir otros entornos. La copia verificada se migra solo con notificaciones de Fase 2 y pasa a ser el dataset persistente para siguientes fases (`5550/fcmatch`, API `3004`, S3 `31333`). No se recrean cuentas por fase ni se altera autenticación, hash, identificadores o perfiles. El lanzador exige `.env.development` explícito y perfil separado de pruebas (`5544/_test`, S3 `28333`), sin fallback, inicialización o migración implícita. Respaldo coherente antes de migrar y restauración en destino nuevo, nunca sobre el original. [Procedimiento y resultados](continuidad-datos-desarrollo.md). Decisión correlativa en `FCMatch-Frontend/docs/decisiones.md`; los clientes cambian solo configuración local ignorada, no lógica ni contrato.

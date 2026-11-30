@@ -1,0 +1,520 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import type { PoolClient } from 'pg';
+import { ApiError } from '../../../shared/errors/api-error.js';
+import type { BrowserContext } from '../../../shared/types/browser-context.js';
+import type { SessionsService } from '../../users/service/sessions.js';
+import { TournamentsRepository } from '../repository/tournaments.js';
+import type {
+  CollaboratorInput,
+  ConfirmTournamentInput,
+  JoinTournamentInput,
+  MemberRow,
+  PageQuery,
+  RemoveMemberInput,
+  TournamentConfiguration,
+  TournamentInput,
+  TournamentRow,
+  TransferTournamentInput,
+} from '../types.js';
+
+const missing = () => new ApiError(404, 'NOT_FOUND', 'Torneo no encontrado.');
+const forbidden = () =>
+  new ApiError(
+    403,
+    'FORBIDDEN',
+    'No tienes permiso para realizar esta acción.',
+  );
+const conflict = (message: string) =>
+  new ApiError(409, 'TOURNAMENT_STATE_CONFLICT', message);
+const invalid = (message: string) =>
+  new ApiError(422, 'VALIDATION_ERROR', message);
+
+export class TournamentsService {
+  constructor(
+    private readonly repo: TournamentsRepository,
+    private readonly sessions: SessionsService,
+  ) {}
+
+  private async safe<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      throw new ApiError(
+        503,
+        'SERVICE_UNAVAILABLE',
+        'El servicio no está disponible. Inténtalo más tarde.',
+      );
+    }
+  }
+
+  private page(query: PageQuery) {
+    if (
+      !Number.isSafeInteger(query.page) ||
+      query.page < 1 ||
+      query.page > 100_000 ||
+      !Number.isInteger(query.limit) ||
+      query.limit < 1 ||
+      query.limit > 50
+    )
+      throw invalid('La paginación no es válida.');
+  }
+
+  private configuration(
+    input: TournamentInput,
+    old?: TournamentRow,
+  ): TournamentConfiguration {
+    const name =
+      input.name === undefined
+        ? (old?.name ?? null)
+        : input.name === null
+          ? null
+          : input.name.trim();
+    const description =
+      input.description === undefined
+        ? (old?.description ?? null)
+        : input.description?.trim() || null;
+    const badge = input.badge ?? old?.badge ?? 'generic';
+    const format =
+      input.format === undefined ? (old?.format ?? null) : input.format;
+    const max =
+      input.maxParticipants === undefined
+        ? (old?.max_participants ?? null)
+        : input.maxParticipants;
+    const advance =
+      input.advanceMode === undefined
+        ? (old?.advance_mode ?? null)
+        : input.advanceMode;
+    const date =
+      input.startDate === undefined
+        ? (old?.start_date ?? null)
+        : input.startDate === null
+          ? null
+          : new Date(input.startDate);
+    if (name !== null && (name.length < 1 || name.length > 120))
+      throw invalid('El nombre debe tener entre 1 y 120 caracteres.');
+    if (description !== null && description.length > 2000)
+      throw invalid('La descripción no puede superar los 2000 caracteres.');
+    if (!['generic', 'shield', 'trophy'].includes(badge))
+      throw invalid('La insignia no es válida.');
+    if (format !== null && !['league', 'knockout', 'groups'].includes(format))
+      throw invalid('El formato no es válido.');
+    if (advance !== null && !['free', 'rounds'].includes(advance))
+      throw invalid('La modalidad de avance no es válida.');
+    if (
+      max !== null &&
+      (!format ||
+        !Number.isInteger(max) ||
+        max < 8 ||
+        max > (format === 'league' ? 20 : format === 'groups' ? 32 : 64))
+    )
+      throw invalid(
+        'La cantidad de participantes no es válida para el formato.',
+      );
+    if (advance !== null && (!format || format === 'knockout'))
+      throw invalid('La modalidad de avance solo se aplica a Liga y Grupos.');
+    if (date !== null && !Number.isFinite(date.getTime()))
+      throw invalid('La fecha de inicio no es válida.');
+    const complete =
+      name !== null &&
+      format !== null &&
+      max !== null &&
+      (format === 'knockout' || advance !== null);
+    if (old?.status === 'open' && !complete)
+      throw conflict(
+        'Un torneo abierto debe mantener una configuración completa.',
+      );
+    return {
+      name,
+      description,
+      badge,
+      format,
+      max_participants: max,
+      advance_mode: advance,
+      start_date: date,
+      status: complete ? 'open' : 'draft',
+    };
+  }
+
+  private view(row: TournamentRow, privateView = false) {
+    return {
+      id: row.id,
+      name: row.name,
+      description: row.description,
+      badge: row.badge,
+      format: row.format,
+      maxParticipants: row.max_participants,
+      advanceMode: row.advance_mode,
+      startDate: row.start_date?.toISOString() ?? null,
+      status: row.status,
+      participantCount: row.participant_count,
+      createdAt: row.created_at.toISOString(),
+      updatedAt: row.updated_at.toISOString(),
+      ...(privateView
+        ? { inviteCode: row.invite_code, joinLink: `/join/${row.invite_code}` }
+        : {}),
+    };
+  }
+
+  private memberView(row: MemberRow, owner: string) {
+    return {
+      id: row.id,
+      publicId: row.public_id,
+      publicNumber: row.public_number,
+      username: row.username,
+      isParticipant: row.is_participant,
+      isCollaborator: row.is_collaborator,
+      isOrganizer: row.user_id === owner,
+      status: row.status,
+      createdAt: row.created_at.toISOString(),
+      updatedAt: row.updated_at.toISOString(),
+    };
+  }
+
+  private async required(client: PoolClient, id: string, lock = false) {
+    const row = await this.repo.get(client, id, lock);
+    if (!row) throw missing();
+    // A locking SELECT may evaluate scalar subqueries before waiting for another
+    // writer. Read the count again after obtaining the parent lock.
+    return lock ? (await this.repo.get(client, id))! : row;
+  }
+
+  private owner(row: TournamentRow, userId: string) {
+    if (row.organizer_id !== userId) throw forbidden();
+  }
+  private editable(row: TournamentRow) {
+    if (row.status !== 'draft' && row.status !== 'open')
+      throw conflict(
+        'Esta operación solo está disponible antes de iniciar el torneo.',
+      );
+  }
+  private confirm(input: ConfirmTournamentInput) {
+    if (input.confirm !== true) throw invalid('Debes confirmar la operación.');
+  }
+  private async visible(
+    client: PoolClient,
+    row: TournamentRow,
+    userId: string,
+  ) {
+    const member = await this.repo.member(client, row.id, userId, true);
+    if (!member) throw missing();
+    return member;
+  }
+  private async activeMember(
+    client: PoolClient,
+    row: TournamentRow,
+    memberId: string,
+  ) {
+    const member = await this.repo.member(client, row.id, memberId);
+    if (!member) throw new ApiError(404, 'NOT_FOUND', 'Miembro no encontrado.');
+    if (member.status !== 'active')
+      throw conflict('El miembro ya no está activo.');
+    return member;
+  }
+
+  async list(access: string, context: BrowserContext, query: PageQuery) {
+    this.page(query);
+    return this.safe(() =>
+      this.sessions.authorized(
+        access,
+        context,
+        async (client, user) => {
+          const result = await this.repo.list(client, user.id, query);
+          return {
+            ...query,
+            total: result.total,
+            items: result.items.map((row) => this.view(row, true)),
+          };
+        },
+        true,
+      ),
+    );
+  }
+
+  async create(
+    access: string,
+    context: BrowserContext,
+    input: TournamentInput,
+  ) {
+    return this.safe(() =>
+      this.sessions.authorized(access, context, async (client, user) => {
+        const configuration = this.configuration(input);
+        // Retry an extremely unlikely code collision without aborting the surrounding auth transaction.
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const code = randomBytes(24).toString('base64url');
+          const row = await this.repo.create(
+            client,
+            user.id,
+            code,
+            configuration,
+          );
+          if (row) return this.view(row, true);
+        }
+        throw new ApiError(
+          503,
+          'SERVICE_UNAVAILABLE',
+          'No se pudo generar el código del torneo. Inténtalo de nuevo.',
+        );
+      }),
+    );
+  }
+
+  async get(access: string, context: BrowserContext, id: string) {
+    return this.safe(() =>
+      this.sessions.authorized(
+        access,
+        context,
+        async (client, user) => {
+          const row = await this.required(client, id);
+          await this.visible(client, row, user.id);
+          return this.view(row, true);
+        },
+        true,
+      ),
+    );
+  }
+
+  async preview(code: string) {
+    return this.safe(() =>
+      this.repo.publicRead(async (client) => {
+        if (!/^[A-Za-z0-9_-]{32}$/.test(code)) throw missing();
+        const row = await this.repo.byCode(client, code);
+        if (!row || row.status === 'draft') throw missing();
+        return {
+          ...this.view(row),
+          canJoin:
+            row.status === 'open' &&
+            row.participant_count < row.max_participants!,
+          access:
+            row.status === 'open' &&
+            row.participant_count < row.max_participants!
+              ? ('join' as const)
+              : ('spectator' as const),
+        };
+      }),
+    );
+  }
+
+  async spectator(code: string) {
+    return this.preview(code);
+  }
+
+  async members(
+    access: string,
+    context: BrowserContext,
+    id: string,
+    query: PageQuery,
+  ) {
+    this.page(query);
+    return this.safe(() =>
+      this.sessions.authorized(
+        access,
+        context,
+        async (client, user) => {
+          const row = await this.required(client, id);
+          await this.visible(client, row, user.id);
+          const result = await this.repo.members(client, id, query);
+          return {
+            ...query,
+            total: result.total,
+            items: result.items.map((member) =>
+              this.memberView(member, row.organizer_id),
+            ),
+          };
+        },
+        true,
+      ),
+    );
+  }
+
+  async update(
+    access: string,
+    context: BrowserContext,
+    id: string,
+    input: TournamentInput,
+  ) {
+    return this.safe(() =>
+      this.sessions.authorized(access, context, async (client, user) => {
+        const row = await this.required(client, id, true);
+        this.owner(row, user.id);
+        this.editable(row);
+        const configuration = this.configuration(input, row);
+        if (row.participant_count > (configuration.max_participants ?? 0))
+          throw conflict(
+            'La capacidad no puede ser inferior a los participantes inscritos.',
+          );
+        return this.view(
+          await this.repo.update(client, id, configuration),
+          true,
+        );
+      }),
+    );
+  }
+
+  async join(
+    access: string,
+    context: BrowserContext,
+    id: string,
+    input: JoinTournamentInput,
+  ) {
+    return this.safe(() =>
+      this.sessions.authorized(access, context, async (client, user) => {
+        const row = await this.required(client, id, true);
+        const supplied = Buffer.from(input.code);
+        const expected = Buffer.from(row.invite_code);
+        if (
+          supplied.length !== expected.length ||
+          !timingSafeEqual(supplied, expected)
+        )
+          throw missing();
+        if (row.status !== 'open')
+          throw conflict('Las inscripciones no están abiertas.');
+        const existing = await this.repo.member(client, id, user.id, true);
+        if (existing && ['expelled', 'disqualified'].includes(existing.status))
+          throw conflict(
+            'No puedes volver a inscribirte tras una expulsión o descalificación.',
+          );
+        if (existing?.is_participant && existing.status === 'active')
+          return {
+            outcome: 'joined' as const,
+            tournament: this.view(row, true),
+            member: this.memberView(existing, row.organizer_id),
+          };
+        if (row.participant_count >= row.max_participants!)
+          return { outcome: 'spectator' as const, tournament: this.view(row) };
+        const member = await this.repo.join(client, id, user.id);
+        return {
+          outcome: 'joined' as const,
+          tournament: this.view((await this.repo.get(client, id))!, true),
+          member: this.memberView(member, row.organizer_id),
+        };
+      }),
+    );
+  }
+
+  async collaborator(
+    access: string,
+    context: BrowserContext,
+    id: string,
+    memberId: string,
+    input: CollaboratorInput,
+  ) {
+    return this.safe(() =>
+      this.sessions.authorized(access, context, async (client, user) => {
+        const row = await this.required(client, id, true);
+        this.owner(row, user.id);
+        this.editable(row);
+        const member = await this.activeMember(client, row, memberId);
+        if (member.user_id === row.organizer_id)
+          throw conflict('El organizador ya tiene permisos de moderación.');
+        await this.repo.collaborator(client, memberId, input.enabled);
+        return this.memberView(
+          (await this.repo.member(client, id, memberId))!,
+          row.organizer_id,
+        );
+      }),
+    );
+  }
+
+  async transfer(
+    access: string,
+    context: BrowserContext,
+    id: string,
+    input: TransferTournamentInput,
+  ) {
+    return this.safe(() =>
+      this.sessions.authorized(access, context, async (client, user) => {
+        const row = await this.required(client, id, true);
+        this.owner(row, user.id);
+        this.editable(row);
+        this.confirm(input);
+        const member = await this.activeMember(client, row, input.memberId);
+        if (member.user_id === user.id)
+          throw conflict('Ya eres el organizador.');
+        if (!member.is_participant && !member.is_collaborator)
+          throw conflict(
+            'El nuevo organizador debe ser participante o colaborador.',
+          );
+        await this.repo.transfer(client, id, member.user_id);
+        return this.view((await this.repo.get(client, id))!, true);
+      }),
+    );
+  }
+
+  async remove(
+    access: string,
+    context: BrowserContext,
+    id: string,
+    memberId: string,
+    input: RemoveMemberInput,
+  ) {
+    return this.safe(() =>
+      this.sessions.authorized(access, context, async (client, user) => {
+        const row = await this.required(client, id, true);
+        this.editable(row);
+        this.confirm(input);
+        if (row.status !== 'open')
+          throw conflict(
+            'La gestión de retiros requiere inscripciones abiertas.',
+          );
+        const member = await this.activeMember(client, row, memberId);
+        if (input.reason === 'withdrawn') {
+          if (member.user_id !== user.id) throw forbidden();
+        } else {
+          this.owner(row, user.id);
+          if (!['expelled', 'disqualified'].includes(input.reason))
+            throw invalid('El motivo no es válido.');
+        }
+        if (member.user_id === row.organizer_id && input.reason !== 'withdrawn')
+          throw conflict('No puedes expulsar o descalificar al organizador.');
+        if (!member.is_participant)
+          throw conflict('El miembro no participa en el torneo.');
+        await this.repo.remove(
+          client,
+          memberId,
+          input.reason,
+          input.reason === 'withdrawn' &&
+            (member.user_id === row.organizer_id || member.is_collaborator),
+        );
+        return this.memberView(
+          (await this.repo.member(client, id, memberId))!,
+          row.organizer_id,
+        );
+      }),
+    );
+  }
+
+  async cancel(
+    access: string,
+    context: BrowserContext,
+    id: string,
+    input: ConfirmTournamentInput,
+  ) {
+    return this.safe(() =>
+      this.sessions.authorized(access, context, async (client, user) => {
+        const row = await this.required(client, id, true);
+        this.owner(row, user.id);
+        this.editable(row);
+        this.confirm(input);
+        await this.repo.cancel(client, id);
+        return this.view((await this.repo.get(client, id))!, true);
+      }),
+    );
+  }
+
+  async start(access: string, context: BrowserContext, id: string) {
+    return this.safe(() =>
+      this.sessions.authorized(access, context, async (client, user) => {
+        const row = await this.required(client, id, true);
+        this.owner(row, user.id);
+        if (row.status !== 'open')
+          throw conflict('Solo puede iniciarse un torneo abierto.');
+        throw new ApiError(
+          409,
+          'COMPETITION_NOT_AVAILABLE',
+          'El inicio de la competición todavía no está disponible.',
+        );
+      }),
+    );
+  }
+}
