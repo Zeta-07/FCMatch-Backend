@@ -247,3 +247,7 @@ Estado administrativo conservado: **abierta, alta**, sin nueva excepción. Audit
 - Aplicar permisos actuales y delegaciones de disputa en cada recurso; no enviar datos sensibles al payload de la bandeja.
 - Distribuir modelos actualizados desde OpenAPI a los clientes cuando se autorice su integración; los modelos anteriores permanecen compatibles porque el cambio es aditivo.
 - La corrección de los cuatro 429 ya está verificada en dos ejecuciones completas; sigue pendiente la revisión formal de S7-D-001 y de la entrega por el propietario. No publicar este candidato.
+
+## Aprobación y cierre autorizado — 30/11/2026
+
+El propietario aprueba funcional/visualmente Fase 2 y autoriza publicación, PR y fusiones a develop y main únicamente tras CI satisfactorio. La única corrección funcional previa está en Web/móvil: disponibilidad global de «Eliminar leídas», usando el contrato existente; no modifica esta API. Se publica Backend antes de sus consumidores. Se mantienen las verificaciones locales ya acreditadas y se ejecutan los controles completos requeridos en CI. La base persistente de desarrollo, storage, perfiles privados y respaldos permanecen ignorados y no se recrean durante la publicación: [continuidad](continuidad-datos-desarrollo.md). Las referencias y resultados finales de integración constan en los PR y Engram; autorización no implica aún fusión realizada. No se inicia Fase 3.
