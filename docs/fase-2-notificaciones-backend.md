@@ -1,5 +1,76 @@
 # Fase 2 — Backend de notificaciones internas
 
+## Integración local sobre Fase 1 publicada — 29/11/2026
+
+Autorización vigente: completar Fase 2 con commits exclusivamente locales, sin push, PR, fusiones ni reescritura del historial. La rama nueva `feature/fase-2-notificaciones-integrada` parte de `main=ded15c822e81d5a2d2b3942635026eb333a1a817`. La rama y el worktree originales permanecen intactos en `7a398132f1462e4a9d78e810413c11ba8b68f274`.
+
+| Original preservado                        | Cherry-pick `-x` integrado | Responsabilidad      |
+| ------------------------------------------ | -------------------------- | -------------------- |
+| `8d8a233e8ff24a4843c3afe0cb8c3536eaef73af` | `e3d751a`                  | Persistencia         |
+| `1b122bda0c87941b200f025eba6fbc7249d10e59` | `de99d06`                  | API y contrato       |
+| `a882c9af573845ba473cfe0bd1ca5fa8405c6d54` | `3aecede`                  | Pruebas              |
+| `7a398132f1462e4a9d78e810413c11ba8b68f274` | `aba7098`                  | Historial documental |
+
+Los dos conflictos fueron documentales: comentario equivalente del aislamiento de perfiles (se conserva el de Fase 1) y secciones acumulativas de decisiones (se conservan ambas). Se mantienen la verificación de credenciales previa a ofrecer verificación de correo, el OpenAPI actualizado, scripts, catálogo y cierres de Fase 1. **S7-D-001 está cerrado por retirada oficial**, conforme a `cierre-s7-d-001-2026-11-26.md`; todas las menciones siguientes a abierto/alta o Fase 1 pendiente son exclusivamente antecedentes del 22/11, no estados vigentes.
+
+### Arnés aislado y comprobación previa a actualizar dependencias
+
+Los tests de perfiles/almacenamiento permiten `S3_ENDPOINT`, `TEST_STORAGE_CREDENTIALS_FILE` y `TEST_FILER_ENDPOINT`, preservando sus valores por defecto y todas las aserciones. No se cambian umbrales, limitadores ni código de negocio para lograr éxito. La migración nueva conserva exactamente su SQL; se fija LF para este archivo con `.gitattributes` (la primera comprobación de formato detectó CRLF), sin modificar las seis migraciones anteriores.
+
+Ejecución previa a actualizar el lock: **68/68 unitarias y 81/81 integración**, cero fallos, canceladas u omitidas; integración 151,433 s. Son resultados de ese candidato previo, no acreditación del lock posterior. Tipos, ESLint, build y lint OpenAPI correctos; dos generaciones consecutivas idénticas. El primer `format:check` detectó decisiones y CRLF de la migración nueva; se corrige sin ocultar ese fallo.
+
+La ejecución carga `.env` del worktree en memoria, valida PostgreSQL loopback `5544` y BD `_test`, y dirige S3/filer a `28333/28888` con credenciales propias del entorno aislado. No usa PostgreSQL `5433`, S3 `8333` ni interrumpe API `3000`. Solo los runners de tests crean datos sintéticos `_test`; no se crean notificaciones ficticias de desarrollo. La bandeja real vacía es esperable hasta productores de fases posteriores.
+
+### Herramientas y actualización compatible
+
+El registro oficial de Node informa `26.13.1` LTS; npm informa `12.2.3`. `npm outdated` detectó actualizaciones estables frente al cierre anterior; auditoría inicial cero. Se actualiza npm local a 12.2.3. TypeScript 7.0.2 no es compatible con el peer actual de `typescript-eslint` (`>=4.8.4 <6.1.0`) ni Angular 22.3.0 (`>=6.0 <6.1`); se conserva explícitamente 6.0.3, sin downgrade silencioso ni beta.
+
+El primer `npm update --ignore-scripts` supera su timeout; el siguiente intento confirma `EBUSY` de la DLL de sharp usada por el API original. No se detiene dicho API ni se presenta el intento como éxito. `npm update --package-lock-only --ignore-scripts` resuelve el lock compatible y devuelve cero vulnerabilidades. La instalación y validación final del nuevo lock se documentan a continuación.
+
+### Validación definitiva del candidato actualizado
+
+Con autorización expresa se prepara una copia fiel de **250 archivos candidatos versionados**, sin `.env`, secretos, datos, `node_modules` previo ni artefactos. Cada archivo se compara con SHA-256 contra la raíz; las fuentes de negocio y el lock de la copia permanecen iguales después de las pruebas. Node **26.13.1 LTS** y npm **12.2.3**, verificados contra fuentes oficiales, ejecutan `npm ci --ignore-scripts` en esa instalación propia: cero vulnerabilidades. TypeScript 6.0.3 es la única actualización mayor excluida por incompatibilidad comprobada de peers. El mínimo de Node y npm de CI se alinea exclusivamente con estas versiones; no se cambian jobs, servicios, umbrales ni políticas de seguridad.
+
+La primera ejecución con este lock pasa **69/69 unitarias y 82/82 integración** (150,246 s), incluyendo un caso nuevo de ciclo de vida de la fixture. La revisión posterior detecta que esa aceptación deliberadamente exige 5544/base exacta, incompatible con el PostgreSQL efímero genérico de CI en 5432: se mueve únicamente ese caso nuevo a `tests/acceptance/`, manteniendo sus guardas y todas las integraciones anteriores. Se añade `test:notifications-fixture`, no un skip ni un control omitido. Se repite la validación completa del candidato final, reutilizando la instalación exacta del mismo lock (no se intenta `ci` con la DLL del API de revisión ya cargada).
+
+| Verificación final, Node 26.13.1/npm 12.2.3             | Resultado                                                                              |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Unitarias completas                                     | **69/69**, cero fallos/omitidas/canceladas                                             |
+| Integraciones completas                                 | **81/81**, cero fallos/omitidas/canceladas; 148,362 s                                  |
+| Aceptación local de fixture                             | **1/1**, emisión real/snapshots/limpieza por IPC; 1,219 s                              |
+| Tipos, ESLint, Prettier, build, catálogo y lint OpenAPI | Correctos                                                                              |
+| Generación de contrato, dos ejecuciones consecutivas    | Ambos archivos idénticos byte a byte                                                   |
+| Comparación semántica de OpenAPI frente a `main`        | 18 rutas anteriores, componentes y seguridad sin cambios; solo cinco rutas adicionales |
+| Auditoría completa, umbral low, incluye devDependencies | **0 vulnerabilidades**                                                                 |
+| Migración de desarrollo aislado                         | Up comprobado en 5544/base `fcmatch_phase2`; bandeja real **0** registros              |
+| Smoke de API compilada real                             | health 200; bandeja anónima 401/no-store; creación pública 404                         |
+
+Evidencia ignorada en la copia runtime: `.local/candidate-integrity.json`, `.local/final-validation.log`, `.local/validation-results.json` y las dos evidencias `*-before-acceptance-split.*` conservadas. Las 68/81 previas a actualizar dependencias y los resultados del 22/11 son fotografías distintas, no sustituyen esta ejecución. La prueba nueva de ausencia de IPC confirma rechazo antes de cargar módulos/BD. Su caso PostgreSQL compone el servicio real, crea solo dos usuarios propios `_test`, valida 25/3 notificaciones y una emisión concurrente adicional, y verifica limpieza propia; nunca registra las credenciales IPC.
+
+### Revisión manual operativa, sin tocar servicios originales
+
+El API de revisión queda activo desde la copia fiel `C:/Users/DELL5401/AppData/Local/Temp/opencode/fcmatch-fase2-integrada-runtime`, no desde el `node_modules` parcial de la raíz. URL **http://localhost:3002**, PostgreSQL **5544**, S3 **28333**, filer **28888**. Solo se carga el entorno del worktree en memoria; se fijan los orígenes de identidad 4200/8100 y se conservan los orígenes locales de pruebas 4300/4301 en CORS. No se copian cuentas originales, se verifica correo por el flujo real ni se crean notificaciones ficticias de desarrollo. No se altera producción ni se apaga el API 3000.
+
+Para poder completar el registro real, se habilita una herramienta ignorada de revisión: SMTP loopback **1026** y visor **http://localhost:8026**, usando `smtp-server` ya instalado. Mensajes solo en memoria, TTL 15 minutos, máximo 40 y 128 KiB por mensaje; no hay logs de contenido ni archivos de tokens. El visor escapa texto, no interpreta HTML, rechaza Host/Origin ajenos y métodos de mutación, no habilita CORS y envía no-store, CSP `frame-ancestors 'none'` y DENY. El SMTP original 1025 sigue intacto. No es una funcionalidad de notificaciones ni correo de torneos. Un smoke inicial intentó sustituir Host mediante `fetch`, que no emitió ese Host; se repitió correctamente mediante `node:http` y se confirmó 403, sin cambiar ni relajar el visor. El intento inicial de comando inline también falló por comillas de PowerShell antes de ejecutar solicitudes; se corrigió el comando, no las aserciones.
+
+Los scripts locales de arranque y los registros sanitizados `.local/review-api-runtime.json` y `.local/review-mail-runtime.json` de la copia registran PID, puertos, ruta, HEAD de origen y hash del inventario replicado, sin credenciales. La fixture versionada de aceptación vive en `scripts/notifications-browser-fixture.mjs`; instrucciones y protocolo en `docs/notifications-browser-fixture.md`. Los clientes y sus pruebas se gestionan en el repositorio Frontend; esta entrega Backend no acredita por sí sola sus resultados ni implementa productores reales de fases futuras.
+
+Commits posteriores a los cuatro cherry-picks, sin reescribirlos: `4d40230` parametriza el arnés; `9b1897b` actualiza dependencias/herramientas compatibles; `f8056b3` versiona la fixture y pruebas; `a295a49` alinea únicamente versiones CI; `5d297ae` separa el caso de aceptación y `fc3d66c` añade su comando/guía. El commit documental posterior conserva estos resultados, límites y README vigente. Los cambios solo documentales posteriores a la última regresión reciben comprobación de formato e igualdad de copia, no se presentan como nuevas ejecuciones de las suites.
+
+### Revisión de seguridad acotada RF-18–RF-20
+
+| Severidad                     | Hallazgos confirmados |
+| ----------------------------- | --------------------- |
+| Crítica / alta / media / baja | 0 / 0 / 0 / 0         |
+
+Confianza alta en las propiedades revisadas; no certifica ausencia global de vulnerabilidades. Alcance: módulo nuevo TypeScript/Express, migración y su integración con `SessionsService`, CSRF y controladores, contrato y pruebas. La entrada HTTP nunca selecciona destinatario: identidad y familia se vuelven a validar en la transacción; SQL parametrizado y predicados de titular/deleted_at en cada lectura/mutación; proyección explícita sin motivos, evidencias, correo ni tokens. Cursor HMAC vinculado a titular/filtro/límite, comparación constante y límites de tamaño; JSON estricto, límites de cuerpo y errores genéricos. Claves únicas y tombstones evitan resurrección; emisión usa transacción del productor y destinatarios ordenados. GET y mutaciones conservan no-store; no hay creación pública ni transporte externo.
+
+La revisión de los 25 archivos versionados distintos de `main` en este punto no encontró patrones de credencial de alta confianza; `.env` y `.local` no están versionados. Las coincidencias funcionales de password/token pertenecen a fixtures sintéticos, variables de entorno, tipos o documentación, no credenciales incorporadas. Auditoría inicial y resolución de lock: cero avisos, incluidas dependencias de desarrollo. No se modifica infraestructura para realizar el escaneo. RF-19/20 reales siguen pendientes de los módulos futuros; las pruebas de selección/agrupación son sintéticas y no sustituyen autorización por recurso en sus fases. No se proponen parches de seguridad porque no se confirmó vulnerabilidad en este alcance.
+
+---
+
+## Historial preservado del 22/11/2026
+
 ## Aceptación y conservación exclusivamente local (22/11/2026)
 
 El propietario aprueba la implementación y las verificaciones locales del **Backend parcial** y autoriza conservar esta entrega mediante cuatro commits locales en `feature/fase-2-notificaciones-backend`, desde `12070b0d9e154f8ee39e1985b3c71d9930cea008`. Esta aprobación sustituye únicamente la espera de revisión y la prohibición de commits de los apartados históricos; no autoriza push, PR, fusiones, cambios de alcance ni cierre de Fase 1 o finalización de Fase 2.
