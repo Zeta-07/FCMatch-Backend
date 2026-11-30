@@ -23,9 +23,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
-          node-version: '26.13.0'
+          node-version: '26.13.1'
           cache: npm
-      - run: npm install --global npm@12.2.2
+      - run: npm install --global npm@12.2.3
       - run: npm ci --ignore-scripts
       - name: Preparar S3 local real (SeaweedFS 4.53 verificado)
         run: |

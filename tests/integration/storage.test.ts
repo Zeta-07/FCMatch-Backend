@@ -14,13 +14,17 @@ import { loadConfig } from '../../src/shared/config/env.js';
 
 test('S3 real: escritura, firma, privacidad, caducidad, aislamiento y borrado', async () => {
   const credentials = JSON.parse(
-    await readFile('.local/storage/credentials.json', 'utf8'),
+    await readFile(
+      process.env.TEST_STORAGE_CREDENTIALS_FILE ??
+        '.local/storage/credentials.json',
+      'utf8',
+    ),
   ) as { test: { accessKey: string; secretKey: string } };
   const config = loadConfig({
     ...process.env,
     NODE_ENV: 'test',
     STORAGE_PROVIDER: 's3-local',
-    S3_ENDPOINT: 'http://127.0.0.1:8333',
+    S3_ENDPOINT: process.env.S3_ENDPOINT || 'http://127.0.0.1:8333',
     S3_BUCKET: 'fcmatch-test-avatars',
     S3_ACCESS_KEY_ID: credentials.test.accessKey,
     S3_SECRET_ACCESS_KEY: credentials.test.secretKey,
@@ -67,7 +71,10 @@ test('S3 real: escritura, firma, privacidad, caducidad, aislamiento y borrado', 
     await storage.remove(key);
     // No acceso directo a objetos por el filer HTTP.
     const filer = await fetch(
-      `http://127.0.0.1:8888/buckets/${config.S3_BUCKET}/${key}`,
+      new URL(
+        `/buckets/${config.S3_BUCKET}/${key}`,
+        process.env.TEST_FILER_ENDPOINT ?? 'http://127.0.0.1:8888',
+      ),
     ).catch(() => null);
     assert.ok(filer === null || filer.status >= 400);
   } finally {

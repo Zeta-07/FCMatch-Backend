@@ -1,6 +1,28 @@
 # FCMatch Backend
 
-> Estado vigente: Fase 1 aprobada funcional y visualmente; publicación e integración autorizadas con CI satisfactorio. [Expediente de cierre formal](docs/publicacion-fase-1-2026-11-29.md), [historia y límites](docs/cierre-fase-1-2026-11-28.md). Catálogo público y carga independiente verificados; Fase 2 permanece aislada. Los apartados iniciales siguientes conservan sus fotografías históricas.
+## Desarrollo personal vigente — 30/11/2026
+
+Cuenta y datos originales conservados en una copia persistente: PostgreSQL `5550/fcmatch`, API `http://localhost:3004`, S3/filer `31333/31888`. Web/móvil apuntan a esta API. Usar `npm run dev:check` y `npm run dev` con `.env.development`; **sin recrear datos ni migrar al arrancar**. Pruebas separadas en `5544/fcmatch_phase2_test`. [Arranque, respaldos, verificación y continuidad entre fases](docs/continuidad-datos-desarrollo.md). Los entornos `3002/5544` descritos abajo se conservan como historia de la revisión anterior, no como origen de las cuentas personales.
+
+## Estado vigente — Fase 2 local, 29/11/2026
+
+Backend integrado aditivamente sobre Fase 1 en `feature/fase-2-notificaciones-integrada`, sin reescribir la rama original. **Solo commits locales: sin push, PR ni fusiones.** Node **26.13.1 LTS**, npm **12.2.3**, TypeScript **6.0.3** (7 incompatible con peers actuales). API REST única, 20 operaciones anteriores y estas cinco bajo `/api/v1`:
+
+- `GET /notifications`: bandeja propia paginada y filtros all/read/unread.
+- `GET /notifications/unread-count`: contador global propio.
+- `PATCH /notifications/:id/read`: lectura individual idempotente.
+- `POST /notifications/read-all`: lectura masiva propia.
+- `DELETE /notifications/read`: elimina exclusivamente leídas propias.
+
+Contrato: `docs/openapi.yaml`; modelos: `src/shared/api/`. Sin creación pública, SSE, push ni correo de torneos. Los productores reales de amigos/torneos/partidos corresponden a sus fases; no se simulan en desarrollo. Verificación final con el lock actualizado: **69/69 unitarias + 81/81 integraciones + 1/1 aceptación local de fixture**, sin fallos, omitidas o canceladas. Tipos, lint, formato, build, OpenAPI y auditoría completa correctos. Detalles e historia conservada: [informe Fase 2](docs/fase-2-notificaciones-backend.md), [fixture reproducible](docs/notifications-browser-fixture.md).
+
+Revisión local: API **http://localhost:3002**, PostgreSQL aislado **5544**, S3/filer **28333/28888**. API ejecutada desde copia fiel validada con instalación propia, no desde el `node_modules` parcial de raíz bloqueado por la DLL del API original. Correo de cuentas Fase 1: SMTP de revisión **1026**, visor **http://localhost:8026** (solo memoria, 15 minutos/máximo 40, sin persistencia). No se interrumpen servicios originales ni se generan notificaciones ficticias para revisión.
+
+**Recuperación del 30/11 tras interrupción:** servicios Fase 2 restaurados y comprobados; PostgreSQL completó recuperación WAL nativa sobre el clúster existente, sin recreación ni migraciones. Los 250 archivos de la copia coinciden con el inventario de `56abdf8`. La instalación raíz ya pasa `npm ls --all` y carga sharp/Argon2: no se reinstaló nada; por continuidad se mantiene el API en la copia validada. Health vigente: `http://localhost:3002/api/v1/health`. Solo se repitieron comprobaciones acotadas de integridad/conexión, no las suites acreditadas. Detalles en el informe de Fase 2.
+
+## Fotografías históricas de Fase 1
+
+> Estado de Fase 1 en su cierre: aprobada funcional y visualmente; publicación e integración autorizadas con CI satisfactorio. [Expediente de cierre formal](docs/publicacion-fase-1-2026-11-29.md), [historia y límites](docs/cierre-fase-1-2026-11-28.md). Catálogo público y carga independiente verificados; Fase 2 permanecía aislada entonces. Las versiones, contadores, limitaciones y apartados siguientes son fotografías históricas, no el estado vigente de arriba.
 
 ## Fase 1 — Etapa 5: perfiles, búsqueda y avatares
 

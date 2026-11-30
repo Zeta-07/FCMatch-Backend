@@ -5,6 +5,7 @@
 *.md text eol=lf
 *.yaml text eol=lf
 *.yml text eol=lf
+migrations/1795363200000_notifications.cjs text eol=lf
 
 # Keep excluded/generated inputs under their existing checkout policy.
 package-lock.json !text !eol

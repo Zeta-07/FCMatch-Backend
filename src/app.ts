@@ -12,8 +12,10 @@ import type { IdentityConfig } from './shared/config/identity.js';
 import type { SessionsService } from './modules/users/service/sessions.js';
 import type { ProfilesService } from './modules/users/service/profiles.js';
 import { profilesRoutes } from './modules/users/routes/profiles.js';
+import type { NotificationsService } from './modules/notifications/service/notifications.js';
+import { notificationsRoutes } from './modules/notifications/routes/notifications.js';
 
-// La composición habilita solo las operaciones de identidad autorizadas.
+// Una única API; cada módulo se habilita mediante composición explícita.
 export function createApp(
   config: Config,
   database: Pick<Pool, 'query'>,
@@ -22,11 +24,12 @@ export function createApp(
     config: IdentityConfig;
     sessions?: SessionsService;
     profiles?: ProfilesService;
+    notifications?: NotificationsService;
   },
 ) {
   const app = express();
   app.disable('x-powered-by');
-  app.use('/api/v1/auth', (_req, res, next) => {
+  app.use(['/api/v1/auth', '/api/v1/notifications'], (_req, res, next) => {
     res.set('Cache-Control', 'no-store');
     res.set('Referrer-Policy', 'no-referrer');
     next();
@@ -70,6 +73,15 @@ export function createApp(
     app.use(
       '/api/v1/users',
       profilesRoutes(identity.profiles, identity.sessions, identity.config),
+    );
+  if (identity?.notifications && identity.sessions)
+    app.use(
+      '/api/v1/notifications',
+      notificationsRoutes(
+        identity.notifications,
+        identity.sessions,
+        identity.config,
+      ),
     );
   app.use(express.json({ limit: '64kb' }));
   app.get('/api/v1/health', async (_req, res) => {
