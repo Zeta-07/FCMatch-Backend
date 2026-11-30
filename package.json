@@ -4,11 +4,14 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=26.13.0 <27"
+    "node": ">=26.13.1 <27"
   },
-  "packageManager": "npm@12.2.2",
+  "packageManager": "npm@12.2.3",
   "scripts": {
-    "dev": "node --env-file=.env --import tsx --watch src/server.ts",
+    "dev": "node --import tsx scripts/development.ts serve",
+    "dev:check": "node --import tsx scripts/development.ts check",
+    "db:migrate:development": "node --import tsx scripts/development.ts migrate",
+    "test:development": "node --import tsx scripts/development.ts test",
     "start": "node --env-file=.env dist/src/server.js",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
@@ -17,6 +20,7 @@
     "format:check": "prettier --check .",
     "test": "node --env-file=.env --import tsx --test tests/*.test.ts",
     "test:integration": "node --env-file=.env --import tsx --test tests/integration/*.test.ts",
+    "test:notifications-fixture": "node --env-file=.env --import tsx --test tests/acceptance/notifications-browser-fixture.test.ts",
     "db:migrate": "node --env-file=.env --import tsx scripts/migrate.ts",
     "infra:mail": "node --import tsx scripts/mail-local.ts",
     "infra:check": "node --env-file=.env --import tsx scripts/check-connections.ts",

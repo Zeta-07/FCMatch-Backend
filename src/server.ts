@@ -14,6 +14,8 @@ import { createVerificationDelivery } from './modules/users/service/verification
 import { ProfilesRepository } from './modules/users/repository/profiles.js';
 import { ProfilesService } from './modules/users/service/profiles.js';
 import { createAvatarStorage } from './shared/storage/avatars.js';
+import { NotificationsRepository } from './modules/notifications/repository/notifications.js';
+import { NotificationsService } from './modules/notifications/service/notifications.js';
 
 const config = loadConfig();
 const identityConfig = loadIdentityConfig(config);
@@ -68,6 +70,11 @@ const server = createApp(config, database, {
   config: identityConfig,
   sessions,
   profiles,
+  notifications: new NotificationsService(
+    new NotificationsRepository(),
+    sessions,
+    identityConfig.csrfSecret,
+  ),
 }).listen(config.PORT, config.HOST, () => {
   console.info(
     `FCMatch API disponible en http://${config.HOST}:${config.PORT}/api/v1/health`,

@@ -117,7 +117,7 @@ function fields(value: Schema, seen = new Set<string>()): string[] {
   ];
 }
 
-test('contrato identidad: limita las operaciones a RF-01 a RF-06 y health', () => {
+test('contrato API: conserva identidad y limita la ampliación a notificaciones RF-18 a RF-20', () => {
   const ids = Object.values(contract.paths).flatMap((path) =>
     Object.values(path).map((item) => item.operationId),
   );
@@ -144,6 +144,11 @@ test('contrato identidad: limita las operaciones a RF-01 a RF-06 y health', () =
       'deleteMyAvatar',
       'searchUsers',
       'getPublicProfile',
+      'listMyNotifications',
+      'getMyUnreadNotificationCount',
+      'markMyNotificationRead',
+      'markAllMyNotificationsRead',
+      'deleteMyReadNotifications',
     ].sort(),
   );
   assert.equal(new Set(ids).size, ids.length);
@@ -173,6 +178,11 @@ test('contrato identidad: limita las operaciones a RF-01 a RF-06 y health', () =
           '/users/me/avatar',
           '/users',
           '/users/{publicId}',
+          '/notifications',
+          '/notifications/unread-count',
+          '/notifications/{id}/read',
+          '/notifications/read-all',
+          '/notifications/read',
         ].includes(path);
       assert.equal(
         item['x-implementation-status'],
