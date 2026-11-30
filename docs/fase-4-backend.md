@@ -71,3 +71,29 @@ Se añaden 11 unitarias y 12 integraciones reales, con fixtures propias y limpie
 Primera ejecución focal: 22/23. El fallo fue un supuesto incorrecto del nuevo fake: esperaba solo la lectura con lock, pero el servicio vuelve a leer tras obtenerlo para evitar un recuento obsoleto. Se exige ahora la secuencia exacta de seis pares `get:lock/get`, manteniendo el rechazo de cualquier escritura; el caso focal corregido pasa 1/1 sin cambios de producción. El primer check integrado se detuvo en el arnés de contrato: trataba `parameters` compartidos de OpenAPI como una operación sin ID/CSRF. Se recorren únicamente los verbos HTTP válidos, conservando el inventario exacto y todas las aserciones de seguridad. Los siete tests del contrato corregidos pasan 7/7. La regresión integrada final se registra abajo, separada de estos intentos.
 
 Revisión de seguridad acotada a módulo nuevo, composición, migración y contrato: **0 hallazgos confirmados críticos/altos/medios/bajos**, sin garantía de ausencia global. Confianza alta en las fronteras examinadas: DTO strict, SQL parametrizado, permisos en servicios, sesión/CSRF heredados, identidad derivada del actor y no del body, código criptográfico, capacidad bajo lock, proyección sin PII, consultas públicas solo por capability y errores sanitizados. No hay entrada que seleccione destinatarios, URLs de carga externas, credenciales hardcodeadas ni transporte de notificaciones nuevo. No se modifican mecanismos de identidad, almacenamiento o notificaciones de fases cerradas.
+
+Checkpoint API/contrato: `0a90e04` (`feat: exponer API y contrato de torneos de fase 4`). Incluye los catálogos de contrato/tablas previos ampliados, sin alterar las aserciones de identidad/notificaciones.
+
+## Verificación final del Backend
+
+| Control                                                   | Resultado efectivo                                                                                                                          |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run check`, Node 26.14.0/npm 12.2.3 y perfil aislado | Correcto; código de salida 0.                                                                                                               |
+| Unitarias/HTTP/contrato/skills/configuración              | **83/83**, sin fallos, omitidas ni canceladas.                                                                                              |
+| Integración real PostgreSQL, SMTP y SeaweedFS             | **93/93**, sin fallos, omitidas ni canceladas; 148,953 s.                                                                                   |
+| TypeScript, ESLint, Prettier, build                       | Correctos, dentro del mismo check.                                                                                                          |
+| Lint OpenAPI y modelos                                    | Contrato válido; seis advertencias descritas, generación determinista comprobada.                                                           |
+| Auditoría completa incluidas devDependencies, umbral low  | **0 vulnerabilidades**.                                                                                                                     |
+| Instalación limpia como CI                                | `npm ci --ignore-scripts` correcto en destino ignorado nuevo, lock idéntico, sharp/Argon2 cargan con Node 26.14.0; sin repetir suites allí. |
+| Preservación de desarrollo                                | **2499/2499 archivos SHA-256 idénticos** antes/después, PostgreSQL y almacenamiento persistentes sin arrancar ni migrar.                    |
+| Migraciones anteriores y otros repositorios               | Siete migraciones previas intactas; Frontend/AdminWeb sin cambios y árboles limpios.                                                        |
+
+Las 23 pruebas nuevas forman parte de esas cifras finales, no se suman otra vez. La comprobación focal de infraestructura 2/2 y el caso corregido 1/1 son evidencias auxiliares, no incrementos del total. Los intentos previos fallidos se conservan en evidencias locales ignoradas. El check final corresponde al candidato corregido y no acredita CI remota ni Android/iOS/R2 real.
+
+Evidencias privadas excluidas de Git: `.local/fase4-final-check.log` (intento previo), `.local/fase4-final-check-corrected.log` (check final), `.local/fase4-files-{before,after}.json` y `.local/fase4-ci-install/`. Nunca publicar manifiestos privados, credenciales ni datasets.
+
+## Estado de entrega y siguiente autorización
+
+Backend Fase 4 implementado y verificado localmente; contrato preparado para el bloque Frontend posterior. **Fase 4 no cerrada**. La nueva migración no se aplica al dataset persistente hasta seguir respaldo coherente y procedimiento de continuidad; no se inicia el servidor nuevo sobre un dataset no migrado como si estuviera listo para uso personal. Fase 3/RF-09, R2 de producción, motores posteriores y sus eventos permanecen pendientes. Sin eventos deportivos ficticios en la bandeja.
+
+Solo commits locales en la rama de trabajo. Sin push, PR, fusiones, cambios de UI o inicio de Fases 5–7. Tras entregar el informe se detiene la ejecución y se espera al propietario.
