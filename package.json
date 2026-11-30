@@ -8,7 +8,10 @@
   },
   "packageManager": "npm@12.2.3",
   "scripts": {
-    "dev": "node --env-file=.env --import tsx --watch src/server.ts",
+    "dev": "node --import tsx scripts/development.ts serve",
+    "dev:check": "node --import tsx scripts/development.ts check",
+    "db:migrate:development": "node --import tsx scripts/development.ts migrate",
+    "test:development": "node --import tsx scripts/development.ts test",
     "start": "node --env-file=.env dist/src/server.js",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",

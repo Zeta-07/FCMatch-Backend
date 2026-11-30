@@ -1,5 +1,9 @@
 # Decisiones técnicas — Fase 0
 
+## Continuidad persistente de datos personales de desarrollo — 30/11/2026
+
+Por autorización expresa se copia físicamente el clúster original apagado y su almacenamiento hacia un destino nuevo, sin arrancar/modificar el original ni sobrescribir otros entornos. La copia verificada se migra solo con notificaciones de Fase 2 y pasa a ser el dataset persistente para siguientes fases (`5550/fcmatch`, API `3004`, S3 `31333`). No se recrean cuentas por fase ni se altera autenticación, hash, identificadores o perfiles. El lanzador exige `.env.development` explícito y perfil separado de pruebas (`5544/_test`, S3 `28333`), sin fallback, inicialización o migración implícita. Respaldo coherente antes de migrar y restauración en destino nuevo, nunca sobre el original. [Procedimiento y resultados](continuidad-datos-desarrollo.md). Decisión correlativa en `FCMatch-Frontend/docs/decisiones.md`; los clientes cambian solo configuración local ignorada, no lógica ni contrato.
+
 ## Fase 2 — Actualización compatible y validación aislada — 29/11/2026
 
 Se actualizan el lock estable compatible, Node LTS mínimo 26.13.1 y npm 12.2.3, sin añadir dependencias, skills o workflows. TypeScript 7.0.2 queda excluido explícitamente: `typescript-eslint@8.74.0` exige `>=4.8.4 <6.1.0` y Angular 22.3.0 exige `>=6.0 <6.1`; se conserva 6.0.3, no un downgrade. Los demás paquetes directos no presentan actualizaciones pendientes compatibles al verificar el registro.
