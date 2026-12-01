@@ -1,10 +1,10 @@
 # Fase 4 — Bloque B operativo — 01/12/2026
 
-## Estado: respaldo restaurado; migración detenida
+## Estado final: respaldo restaurado, migración aplicada y servicios activos
 
 El propietario aprueba Backend F4 y autoriza Frontend condicionado a verificar advertencias/dependencias y respaldar coherentemente los datos persistentes antes de migrar. Esta delegación trabaja solo en operaciones/documentación del Backend: sin cambios de negocio, clientes, commits, push, PR o fusiones.
 
-**No conectar todavía el Frontend a una API de revisión F4.** La base personal mantiene siete migraciones; no se ha invocado `db:migrate:development`. API, almacenamiento y correo no se arrancan para revisión mientras este bloqueo siga abierto.
+**El coordinador puede conectar Frontend a la API de revisión `3004`.** Los bloqueos e intentos de los apartados siguientes se conservan como historia; quedan resueltos con la versión oficial corregida, nuevo clúster de pruebas, integración verde y migración verificada del apartado final. La base personal tiene ocho migraciones; API/almacenamiento/correo permanecen activos. No se declara cerrada Fase 4 ni se habilita F5.
 
 ## Respaldo efectivamente realizado
 
@@ -96,3 +96,55 @@ Log integrado exclusivo: `.local/fase4-b-adapter-full-check-20261201104051269.lo
 Estado al entregar este bloqueo: `5544` PID **10184**, S3/filer `28333/28888` PID **10212**, solo loopback. Desarrollo `5550`, copia `5560`, original archivado `5433`, API `3004`, almacenamiento personal `31333/31888`, SMTP/visor `1026/8026` permanecen apagados. La migración de desarrollo sigue **sin invocarse**, con siete migraciones acreditadas antes de este preflight; ninguna suite se conecta allí. El respaldo físico restaurado se conserva sin repetirlo. No habilitar todavía la conexión del Frontend.
 
 Se localiza y revisa el lanzador privado de correo previo `fcmatch-fase2-integrada-runtime/.local/review-mail.mjs`: usa SMTP `1026`, visor `8026` restringido a loopback, contenido escapado, solo memoria y TTL de 15 minutos. Su arranque se difiere hasta resolver el bloqueo y aplicar la migración; no se sustituye por el capturador de `1025`.
+
+## Recuperación aislada autorizada, sin reparar el clúster anterior
+
+El coordinador autoriza crear **otro clúster de pruebas**, no recuperar archivos individuales ni reinicializar el de `5544`. Se comprueba que el runner anterior terminó y que listener/PID/`postmaster.pid` pertenecen exactamente al PostgreSQL arrancado en el worktree anterior; `pg_ctl -D` sobre esa ruta lo apaga limpiamente. El directorio y todos sus datos se conservan, sin borrar ni reparar.
+
+Destino nuevo exclusivo: `.local/testing-phase4-20261201-1796140085194/postgres`, PostgreSQL 18.6 en loopback `5546`, inicializado únicamente en ese destino ausente, con SCRAM y contraseñas aleatorias privadas. Rol de aplicación `fcmatch`: `NOSUPERUSER NOCREATEDB NOCREATEROLE`, propietario de dos bases distintas `fcmatch_phase4` y `fcmatch_phase4_test`. El administrador local permanece separado. Ninguna cuenta personal se copia, siembra ni recrea en desarrollo; las suites usan únicamente fixtures propias en `_test`.
+
+Perfil privado nuevo `.env.test.phase4`, derivado de `.env.test.development` conservando todos los valores excepto ambas conexiones PostgreSQL, ahora en `5546`. S3/filer de pruebas siguen `28333/28888` con credenciales/bucket de pruebas existentes, sin reset. Runner nuevo ignorado `.local/phase4-acceptance-run.mjs`: exige ambas conexiones loopback `5546`, nombres exactos distintos, sufijo `_test`, esquema PostgreSQL, entorno local/test y S3/filer separados; rechaza `5550` y `5433`, sin fallback, arranque, reset ni migración implícita.
+
+Se repite únicamente la integración que no quedó acreditada; las 88 unitarias y controles estáticos verdes anteriores no se ejecutan de nuevo en bloque. La referencia de pruebas en `.env.development` solo se cambiará después de `93/93`, preservando exactamente los demás valores y respaldando el perfil anterior.
+
+## Resultado final — bloqueos resueltos y revisión habilitada
+
+### Dependencias oficiales, sin adaptador propio
+
+El coordinador detecta una alternativa que el primer preflight no había investigado: **cross-spawn oficial 7.1.2**. Consultar la inexistencia de 7.0.7 no demostraba ausencia de una versión corregida del major 7. Se verifica en el registro que 7.1.2 es estable, con Node `>=8`, y en el [changelog oficial del tag](https://github.com/moxystudio/node-cross-spawn/blob/v7.1.2/CHANGELOG.md): 7.1.0 corrige escapes de comandos/argumentos, 7.1.1 exige comillas y 7.1.2 ejecuta batch por la ruta resuelta en Windows. El archivo oficial de entrada conserva callable/default, `.spawn` y `.sync`.
+
+Por indicación explícita se reemplaza el override por **`cross-spawn: 7.1.2`**, necesario porque Hey API fija exactamente 7.0.6. Se eliminan únicamente los dos archivos propios del adaptador, su alias raíz y las referencias locales del lock, incluido un registro extraneous vacío que npm conservaba. No queda adaptador, alias runtime ni dependencia `file:vendor`; no se vuelve a la versión vulnerable 7.0.6 ni se degrada un consumidor. Elegir el major 7 corregido y compatible sustituye explícitamente el intento incompatible del 8 y la adaptación intermedia ya autorizada.
+
+Las cinco pruebas se conservan adaptadas en `tests/cross-spawn.test.ts` sobre el **paquete oficial**, sin aserciones de una API 8 inventada para el 7. Verifican versiones/resolución desde cada consumidor —npm puede instalar copias físicas distintas de la misma versión—, CJS/ESM default y named sync, literales sin shell, async/sync y ENOENT. No se añaden APIs ni capas propias. El primer intento focal tras el cambio asumía que una dependencia transitiva estaría hoisted en raíz; se corrige solo el arnés para resolver desde ESLint y los demás consumidores reales.
+
+Controles del candidato oficial final: auditorías completa/producción **0**, árbol npm válido, generación OpenAPI normal **exit 0/modelos idénticos**, CLI ESLint real, MCP importado sin servidor, Argon2 hash/verify efímero, **8/8 pruebas focales** (5 procesos + 3 configuración), tipos, ESLint y build correctos. Instalación limpia sin copiar vendor: npm ci correcto, lock idéntico, runtime/MCP/Argon2 y auditoría limpios. Se verifica otra instalación final después de retirar el registro extraneous del lock, también sin adaptador y con lock idéntico. Evidencias: `official-spawn-verification-1796140342803/` y `final-official-clean-install-*.json` en el respaldo ignorado. El intento focal fallido previo permanece separado.
+
+### Integración y enlaces de perfiles
+
+El runner nuevo termina **93/93**, salida **0**, sin fallos/omitidas/canceladas, 148,404 s: `.local/fase4-b-integration-5546-20261201104828739.log`. Por instrucción del coordinador no se interrumpe esa ejecución iniciada con la adaptación intermedia. El cambio posterior al major 7 oficial se valida con los gates focales de dependencia anteriores, sin repetir componentes de negocio intactos ni atribuirles otra regresión completa. Las 88 unitarias verdes anteriores incluyen las cinco del adaptador intermedio; las cinco equivalentes finales sobre el paquete oficial quedan acreditadas por separado y no se suman como cobertura distinta.
+
+Solo después del resultado verde se cambian **dos referencias** de `.env.development`: `TEST_DATABASE_URL` a `5546/fcmatch_phase4_test` y `DEVELOPMENT_TEST_ENV_FILE` a `.env.test.phase4`. Comparación de todos los demás valores exacta y copia privada del perfil anterior conservada; `.env`, conexiones personales, secretos y contraseñas intactos. `npm run dev:check` acepta efectivamente el perfil vigente. No se cambia el lanzador versionado ni se añade fallback.
+
+### Migración única y preservación
+
+Se arranca exclusivamente el PostgreSQL personal existente. El guard operativo comprueba identidad de instancia/ruta con lectura administrativa, baseline lógico igual al respaldo restaurado y única pendiente `1796054400000_tournaments`. Invoca **`npm run db:migrate:development`**, salida 0. Resultado: **7 → 8**, registros antiguos de migración exactos, tablas nuevas `tournaments` y `tournament_members` **vacías**. Todas las filas anteriores y cuentas completas coinciden; conservados hashes, UUID, public_id/public_number, perfiles, avatares y secuencias previas, salvo el avance previsto de la secuencia de migraciones.
+
+El almacenamiento todavía apagado coincide físicamente con el respaldo al migrar; la copia física PostgreSQL/almacenamiento permanece exacta e inmutable. Original `5433` nunca arrancado y físicamente idéntico al manifiesto histórico. No se repite el respaldo ni se ejecutan Down/reset, fixtures, login o modificaciones de cuentas en desarrollo. Evidencias: `logical-after.json`, `migration-result.json`, `migration-verified.json` y `development-test-link-*.json` dentro del respaldo privado.
+
+### Runtime activo y comprobación final
+
+Se reanudan almacenamiento persistente, correo/visor y API real con herramientas existentes y logs **nuevos**, sin sobrescribir los anteriores. Primer intento API coincide con la inicialización de SeaweedFS y sale por `ECONNREFUSED 31333`; se conserva ese log, se comprueba readiness autenticado del almacenamiento y se arranca API una sola vez después. No se cambia código para ocultar el fallo ni se altera configuración. El primer smoke asumía incorrectamente 400 para DTO de código inválido: se corrige únicamente la expectativa operativa a **422**, conforme al comportamiento/contrato existente; el smoke final pasa.
+
+| Servicio                                         | Puerto             | PID al verificar | Estado                     |
+| ------------------------------------------------ | ------------------ | ---------------- | -------------------------- |
+| PostgreSQL personal                              | 5550               | 11968            | activo, 8 migraciones      |
+| PostgreSQL pruebas nuevo                         | 5546               | 19844            | activo, aislado            |
+| S3/filer personal                                | 31333 / 31888      | 16812            | activo, persistente        |
+| S3/filer pruebas                                 | 28333 / 28888      | 10212            | activo, separado           |
+| API personal                                     | 3004               | 19092            | activa, `.env.development` |
+| SMTP/visor local                                 | 1026 / 8026        | 19808            | activo, memoria/TTL        |
+| Original / test anterior / copia de verificación | 5433 / 5544 / 5560 | —                | apagados                   |
+
+Lectura íntegra de los dos buckets/un objeto personal: payload y metadatos exactos frente al inventario respaldado. Health y perfil público original `200`; listado privado sin sesión `401`; código público inválido `422`; visor `200`. No se muestran datos personales ni se realizan intentos de login. Evidencia `review-runtime-*.json`. Estos PID son una observación puntual, no una garantía tras reiniciar el harness; comprobar listeners antes de cualquier nuevo arranque.
+
+El coordinador puede continuar Frontend contra **`http://localhost:3004/api/v1`**. Para fixtures/suites aisladas, usar **`.env.test.phase4`** o `node .local/phase4-acceptance-run.mjs run ...`; no `5550` ni el perfil histórico de `5544`. Servicios quedan activos. Sin commits del delegado, push, PR, merges, cambios de fuentes de negocio o clientes. Fase 4 no cerrada; RF-09/Fase 3, F5 y R2 real siguen pendientes.
