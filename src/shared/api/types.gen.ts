@@ -5,6 +5,148 @@ export type ClientOptions = {
 };
 
 /**
+ * Datos del torneo sin códigos capability, propietario privado, correos ni evidencias.
+ */
+export type TournamentView = {
+    id: string;
+    name: string | null;
+    description: string | null;
+    badge: 'generic' | 'shield' | 'trophy';
+    format: 'league' | 'knockout' | 'groups' | null;
+    maxParticipants: number | null;
+    advanceMode: 'free' | 'rounds' | null;
+    startDate: string | null;
+    /**
+     * Fase 4 solo produce draft, open y cancelled; no inicia ni finaliza competiciones.
+     */
+    status: 'draft' | 'open' | 'in_progress' | 'finished' | 'cancelled';
+    participantCount: number;
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type TournamentDetail = TournamentView & {
+    inviteCode: TournamentCode;
+    /**
+     * Ruta relativa de cliente; no es una llamada GET que inscriba al usuario.
+     */
+    joinLink: string;
+};
+
+export type TournamentJoinPreview = TournamentView & {
+    /**
+     * Solo true si está abierto y hay cupo; inscripción requiere POST autenticado.
+     */
+    canJoin: boolean;
+    access: 'join' | 'spectator';
+};
+
+/**
+ * Proyección pública actual de Fase 4; no incluye información competitiva aún no disponible.
+ */
+export type TournamentSpectatorView = TournamentJoinPreview;
+
+export type TournamentMember = {
+    id: string;
+    publicId: string;
+    /**
+     * Identificador público permanente de ocho dígitos.
+     */
+    publicNumber: string;
+    /**
+     * Nombre público; nunca el correo.
+     */
+    username: string;
+    isParticipant: boolean;
+    isCollaborator: boolean;
+    isOrganizer: boolean;
+    status: 'active' | 'withdrawn' | 'expelled' | 'disqualified';
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type TournamentsPage = {
+    page: number;
+    limit: number;
+    total: number;
+    items: Array<TournamentDetail>;
+};
+
+export type TournamentMembersPage = {
+    page: number;
+    limit: number;
+    total: number;
+    items: Array<TournamentMember>;
+};
+
+export type JoinTournamentResult = {
+    outcome: 'joined';
+    tournament: TournamentDetail;
+    member: TournamentMember;
+} | {
+    outcome: 'spectator';
+    tournament: TournamentView;
+};
+
+/**
+ * Código capability opaco; no es un JWT ni sustituye autenticación para inscribirse.
+ */
+export type TournamentCode = string;
+
+/**
+ * {} crea borrador; campos omitidos conservan su valor en PATCH. Nombre,
+ * descripción y fecha se pueden vaciar con null. Configuración completa válida
+ * pasa automáticamente a abierto. Liga admite 8–20, eliminación 8–64 y grupos
+ * 8–32 participantes. advanceMode solo corresponde a liga/grupos; knockout
+ * usa null. La fecha es informativa y nunca bloquea el inicio.
+ * Insignia genérica por defecto; no se admiten URLs ni cargas de imagen aquí.
+ *
+ */
+export type TournamentConfigurationRequest = {
+    /**
+     * Se recortan espacios exteriores.
+     */
+    name?: string | null;
+    description?: string | null;
+    badge?: 'generic' | 'shield' | 'trophy';
+    format?: 'league' | 'knockout' | 'groups' | null;
+    /**
+     * El servicio aplica el máximo específico según formato sobre la configuración resultante.
+     */
+    maxParticipants?: number | null;
+    advanceMode?: 'free' | 'rounds' | null;
+    startDate?: string | null;
+};
+
+export type UpdateTournamentRequest = TournamentConfigurationRequest & unknown;
+
+export type JoinTournamentRequest = {
+    code: TournamentCode;
+};
+
+export type TournamentCollaboratorRequest = {
+    enabled: boolean;
+};
+
+export type TournamentConfirmationRequest = {
+    confirm: true;
+};
+
+export type TournamentTransferRequest = {
+    memberId: string;
+    confirm: true;
+};
+
+export type TournamentRemovalRequest = {
+    reason: 'withdrawn' | 'expelled' | 'disqualified';
+    confirm: true;
+};
+
+export type TournamentStartRequest = {
+    [key: string]: never;
+};
+
+/**
  * Destino tipado; nunca una URL. El recurso comprueba sus permisos actuales al abrirse.
  */
 export type NotificationTarget = {
@@ -296,6 +438,22 @@ export type UsersPageWritable = {
     items: Array<PublicProfileWritable>;
     nextCursor: string | null;
 };
+
+export type TournamentId = string;
+
+/**
+ * UUID de membresía del torneo, no ID de usuario.
+ */
+export type TournamentMemberId = string;
+
+/**
+ * Código opaco de acceso por enlace; no registrar ni publicar en catálogos.
+ */
+export type TournamentCapabilityCode = TournamentCode;
+
+export type TournamentPage = number;
+
+export type TournamentLimit = number;
 
 /**
  * Origen navegador configurado. Solo en este GET se permite ausencia cuando
@@ -1451,3 +1609,791 @@ export type DeleteMyReadNotificationsResponses = {
 };
 
 export type DeleteMyReadNotificationsResponse = DeleteMyReadNotificationsResponses[keyof DeleteMyReadNotificationsResponses];
+
+export type ListMyTournamentsData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: {
+        page?: number;
+        limit?: number;
+    };
+    url: '/tournaments';
+};
+
+export type ListMyTournamentsErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type ListMyTournamentsError = ListMyTournamentsErrors[keyof ListMyTournamentsErrors];
+
+export type ListMyTournamentsResponses = {
+    /**
+     * Página privada de torneos propios.
+     */
+    200: TournamentsPage;
+};
+
+export type ListMyTournamentsResponse = ListMyTournamentsResponses[keyof ListMyTournamentsResponses];
+
+export type CreateTournamentData = {
+    body?: TournamentConfigurationRequest;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/tournaments';
+};
+
+export type CreateTournamentErrors = {
+    /**
+     * INVALID_JSON; cuerpo JSON malformado.
+     */
+    400: ApiError;
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * TOURNAMENT_STATE_CONFLICT; estado, membresía o configuración resultante incompatible, sin aplicar la operación.
+     */
+    409: ApiError;
+    /**
+     * PAYLOAD_TOO_LARGE; archivo o petición demasiado grandes.
+     */
+    413: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; el cuerpo debe enviarse como application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type CreateTournamentError = CreateTournamentErrors[keyof CreateTournamentErrors];
+
+export type CreateTournamentResponses = {
+    /**
+     * Torneo creado como borrador o abierto según la configuración resultante.
+     */
+    201: TournamentDetail;
+};
+
+export type CreateTournamentResponse = CreateTournamentResponses[keyof CreateTournamentResponses];
+
+export type PreviewTournamentJoinData = {
+    body?: never;
+    path: {
+        /**
+         * Código opaco de acceso por enlace; no registrar ni publicar en catálogos.
+         */
+        code: TournamentCode;
+    };
+    query?: never;
+    url: '/tournaments/join/{code}';
+};
+
+export type PreviewTournamentJoinErrors = {
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type PreviewTournamentJoinError = PreviewTournamentJoinErrors[keyof PreviewTournamentJoinErrors];
+
+export type PreviewTournamentJoinResponses = {
+    /**
+     * Vista mínima de confirmación sin autenticación.
+     */
+    200: TournamentJoinPreview;
+};
+
+export type PreviewTournamentJoinResponse = PreviewTournamentJoinResponses[keyof PreviewTournamentJoinResponses];
+
+export type SpectateTournamentData = {
+    body?: never;
+    path: {
+        /**
+         * Código opaco de acceso por enlace; no registrar ni publicar en catálogos.
+         */
+        code: TournamentCode;
+    };
+    query?: never;
+    url: '/tournaments/spectate/{code}';
+};
+
+export type SpectateTournamentErrors = {
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type SpectateTournamentError = SpectateTournamentErrors[keyof SpectateTournamentErrors];
+
+export type SpectateTournamentResponses = {
+    /**
+     * Detalle público para espectador.
+     */
+    200: TournamentSpectatorView;
+};
+
+export type SpectateTournamentResponse = SpectateTournamentResponses[keyof SpectateTournamentResponses];
+
+export type GetTournamentData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/tournaments/{id}';
+};
+
+export type GetTournamentErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type GetTournamentError = GetTournamentErrors[keyof GetTournamentErrors];
+
+export type GetTournamentResponses = {
+    /**
+     * Detalle privado del torneo según permisos actuales del solicitante.
+     */
+    200: TournamentDetail;
+};
+
+export type GetTournamentResponse = GetTournamentResponses[keyof GetTournamentResponses];
+
+export type UpdateTournamentData = {
+    body: UpdateTournamentRequest;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/tournaments/{id}';
+};
+
+export type UpdateTournamentErrors = {
+    /**
+     * INVALID_JSON; cuerpo JSON malformado.
+     */
+    400: ApiError;
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * TOURNAMENT_STATE_CONFLICT; estado, membresía o configuración resultante incompatible, sin aplicar la operación.
+     */
+    409: ApiError;
+    /**
+     * PAYLOAD_TOO_LARGE; archivo o petición demasiado grandes.
+     */
+    413: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; el cuerpo debe enviarse como application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type UpdateTournamentError = UpdateTournamentErrors[keyof UpdateTournamentErrors];
+
+export type UpdateTournamentResponses = {
+    /**
+     * Detalle privado del torneo según permisos actuales del solicitante.
+     */
+    200: TournamentDetail;
+};
+
+export type UpdateTournamentResponse = UpdateTournamentResponses[keyof UpdateTournamentResponses];
+
+export type ListTournamentMembersData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: {
+        page?: number;
+        limit?: number;
+    };
+    url: '/tournaments/{id}/members';
+};
+
+export type ListTournamentMembersErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type ListTournamentMembersError = ListTournamentMembersErrors[keyof ListTournamentMembersErrors];
+
+export type ListTournamentMembersResponses = {
+    /**
+     * Página privada de miembros; no incluye correos.
+     */
+    200: TournamentMembersPage;
+};
+
+export type ListTournamentMembersResponse = ListTournamentMembersResponses[keyof ListTournamentMembersResponses];
+
+export type JoinTournamentData = {
+    body: JoinTournamentRequest;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/tournaments/{id}/join';
+};
+
+export type JoinTournamentErrors = {
+    /**
+     * INVALID_JSON; cuerpo JSON malformado.
+     */
+    400: ApiError;
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * TOURNAMENT_STATE_CONFLICT; estado, membresía o configuración resultante incompatible, sin aplicar la operación.
+     */
+    409: ApiError;
+    /**
+     * PAYLOAD_TOO_LARGE; archivo o petición demasiado grandes.
+     */
+    413: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; el cuerpo debe enviarse como application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type JoinTournamentError = JoinTournamentErrors[keyof JoinTournamentErrors];
+
+export type JoinTournamentResponses = {
+    /**
+     * Inscripción confirmada o acceso de espectador sin crear membresía cuando no hay cupo.
+     */
+    200: JoinTournamentResult;
+};
+
+export type JoinTournamentResponse = JoinTournamentResponses[keyof JoinTournamentResponses];
+
+export type SetTournamentCollaboratorData = {
+    body: TournamentCollaboratorRequest;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+        /**
+         * UUID de membresía del torneo, no ID de usuario.
+         */
+        memberId: string;
+    };
+    query?: never;
+    url: '/tournaments/{id}/members/{memberId}/collaborator';
+};
+
+export type SetTournamentCollaboratorErrors = {
+    /**
+     * INVALID_JSON; cuerpo JSON malformado.
+     */
+    400: ApiError;
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * TOURNAMENT_STATE_CONFLICT; estado, membresía o configuración resultante incompatible, sin aplicar la operación.
+     */
+    409: ApiError;
+    /**
+     * PAYLOAD_TOO_LARGE; archivo o petición demasiado grandes.
+     */
+    413: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; el cuerpo debe enviarse como application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type SetTournamentCollaboratorError = SetTournamentCollaboratorErrors[keyof SetTournamentCollaboratorErrors];
+
+export type SetTournamentCollaboratorResponses = {
+    /**
+     * Proyección de la membresía actualizada, sin correo ni ID interno de usuario.
+     */
+    200: TournamentMember;
+};
+
+export type SetTournamentCollaboratorResponse = SetTournamentCollaboratorResponses[keyof SetTournamentCollaboratorResponses];
+
+export type RemoveTournamentMemberData = {
+    body: TournamentRemovalRequest;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+        /**
+         * UUID de membresía del torneo, no ID de usuario.
+         */
+        memberId: string;
+    };
+    query?: never;
+    url: '/tournaments/{id}/members/{memberId}/removal';
+};
+
+export type RemoveTournamentMemberErrors = {
+    /**
+     * INVALID_JSON; cuerpo JSON malformado.
+     */
+    400: ApiError;
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * TOURNAMENT_STATE_CONFLICT; estado, membresía o configuración resultante incompatible, sin aplicar la operación.
+     */
+    409: ApiError;
+    /**
+     * PAYLOAD_TOO_LARGE; archivo o petición demasiado grandes.
+     */
+    413: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; el cuerpo debe enviarse como application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type RemoveTournamentMemberError = RemoveTournamentMemberErrors[keyof RemoveTournamentMemberErrors];
+
+export type RemoveTournamentMemberResponses = {
+    /**
+     * Proyección de la membresía actualizada, sin correo ni ID interno de usuario.
+     */
+    200: TournamentMember;
+};
+
+export type RemoveTournamentMemberResponse = RemoveTournamentMemberResponses[keyof RemoveTournamentMemberResponses];
+
+export type TransferTournamentData = {
+    body: TournamentTransferRequest;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/tournaments/{id}/transfer';
+};
+
+export type TransferTournamentErrors = {
+    /**
+     * INVALID_JSON; cuerpo JSON malformado.
+     */
+    400: ApiError;
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * TOURNAMENT_STATE_CONFLICT; estado, membresía o configuración resultante incompatible, sin aplicar la operación.
+     */
+    409: ApiError;
+    /**
+     * PAYLOAD_TOO_LARGE; archivo o petición demasiado grandes.
+     */
+    413: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; el cuerpo debe enviarse como application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type TransferTournamentError = TransferTournamentErrors[keyof TransferTournamentErrors];
+
+export type TransferTournamentResponses = {
+    /**
+     * Detalle privado del torneo según permisos actuales del solicitante.
+     */
+    200: TournamentDetail;
+};
+
+export type TransferTournamentResponse = TransferTournamentResponses[keyof TransferTournamentResponses];
+
+export type CancelTournamentData = {
+    body: TournamentConfirmationRequest;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/tournaments/{id}/cancel';
+};
+
+export type CancelTournamentErrors = {
+    /**
+     * INVALID_JSON; cuerpo JSON malformado.
+     */
+    400: ApiError;
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * TOURNAMENT_STATE_CONFLICT; estado, membresía o configuración resultante incompatible, sin aplicar la operación.
+     */
+    409: ApiError;
+    /**
+     * PAYLOAD_TOO_LARGE; archivo o petición demasiado grandes.
+     */
+    413: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; el cuerpo debe enviarse como application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type CancelTournamentError = CancelTournamentErrors[keyof CancelTournamentErrors];
+
+export type CancelTournamentResponses = {
+    /**
+     * Detalle privado del torneo según permisos actuales del solicitante.
+     */
+    200: TournamentDetail;
+};
+
+export type CancelTournamentResponse = CancelTournamentResponses[keyof CancelTournamentResponses];
+
+export type StartTournamentData = {
+    body?: TournamentStartRequest;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/tournaments/{id}/start';
+};
+
+export type StartTournamentErrors = {
+    /**
+     * INVALID_JSON; cuerpo JSON malformado.
+     */
+    400: ApiError;
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * COMPETITION_NOT_AVAILABLE en abierto o TOURNAMENT_STATE_CONFLICT en otro estado; sin cambios persistidos.
+     */
+    409: ApiError;
+    /**
+     * PAYLOAD_TOO_LARGE; archivo o petición demasiado grandes.
+     */
+    413: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; el cuerpo debe enviarse como application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type StartTournamentError = StartTournamentErrors[keyof StartTournamentErrors];
