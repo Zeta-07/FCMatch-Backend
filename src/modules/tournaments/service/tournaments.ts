@@ -30,6 +30,28 @@ const invalid = (message: string) =>
   new ApiError(422, 'VALIDATION_ERROR', message);
 
 export class TournamentsService {
+  private competition?: {
+    start(client: PoolClient, id: string, actor: string): Promise<void>;
+    withdraw(
+      client: PoolClient,
+      id: string,
+      userId: string,
+      actor: string,
+    ): Promise<void>;
+    cancel(client: PoolClient, id: string, actor: string): Promise<void>;
+  };
+  configureCompetition(
+    competition: NonNullable<TournamentsService['competition']>,
+  ) {
+    this.competition = competition;
+  }
+  // Internal service boundary: callers retain the same transaction and parent lock.
+  async competitionContext(client: PoolClient, id: string, lock = true) {
+    return this.required(client, id, lock);
+  }
+  async competitionByCode(client: PoolClient, code: string) {
+    return this.repo.byCode(client, code);
+  }
   constructor(
     private readonly repo: TournamentsRepository,
     private readonly sessions: SessionsService,
@@ -403,7 +425,7 @@ export class TournamentsService {
       this.sessions.authorized(access, context, async (client, user) => {
         const row = await this.required(client, id, true);
         this.owner(row, user.id);
-        this.editable(row);
+        if (row.status !== 'in_progress') this.editable(row);
         const member = await this.activeMember(client, row, memberId);
         if (member.user_id === row.organizer_id)
           throw conflict('El organizador ya tiene permisos de moderación.');
@@ -426,7 +448,7 @@ export class TournamentsService {
       this.sessions.authorized(access, context, async (client, user) => {
         const row = await this.required(client, id, true);
         this.owner(row, user.id);
-        this.editable(row);
+        if (row.status !== 'in_progress') this.editable(row);
         this.confirm(input);
         const member = await this.activeMember(client, row, input.memberId);
         if (member.user_id === user.id)
@@ -451,9 +473,9 @@ export class TournamentsService {
     return this.safe(() =>
       this.sessions.authorized(access, context, async (client, user) => {
         const row = await this.required(client, id, true);
-        this.editable(row);
+        if (row.status !== 'in_progress') this.editable(row);
         this.confirm(input);
-        if (row.status !== 'open')
+        if (row.status !== 'open' && row.status !== 'in_progress')
           throw conflict(
             'La gestión de retiros requiere inscripciones abiertas.',
           );
@@ -469,6 +491,8 @@ export class TournamentsService {
           throw conflict('No puedes expulsar o descalificar al organizador.');
         if (!member.is_participant)
           throw conflict('El miembro no participa en el torneo.');
+        if (row.status === 'in_progress' && !this.competition)
+          throw conflict('La competición no está disponible.');
         await this.repo.remove(
           client,
           memberId,
@@ -476,6 +500,8 @@ export class TournamentsService {
           input.reason === 'withdrawn' &&
             (member.user_id === row.organizer_id || member.is_collaborator),
         );
+        if (row.status === 'in_progress')
+          await this.competition!.withdraw(client, id, member.user_id, user.id);
         return this.memberView(
           (await this.repo.member(client, id, memberId))!,
           row.organizer_id,
@@ -494,8 +520,13 @@ export class TournamentsService {
       this.sessions.authorized(access, context, async (client, user) => {
         const row = await this.required(client, id, true);
         this.owner(row, user.id);
-        this.editable(row);
+        if (row.status !== 'in_progress') this.editable(row);
         this.confirm(input);
+        if (row.status === 'in_progress') {
+          if (!this.competition)
+            throw conflict('La competición no está disponible.');
+          await this.competition.cancel(client, id, user.id);
+        }
         await this.repo.cancel(client, id);
         return this.view((await this.repo.get(client, id))!, true);
       }),
@@ -509,6 +540,10 @@ export class TournamentsService {
         this.owner(row, user.id);
         if (row.status !== 'open')
           throw conflict('Solo puede iniciarse un torneo abierto.');
+        if (this.competition && row.format === 'knockout') {
+          await this.competition.start(client, id, user.id);
+          return this.view((await this.repo.get(client, id))!, true);
+        }
         throw new ApiError(
           409,
           'COMPETITION_NOT_AVAILABLE',

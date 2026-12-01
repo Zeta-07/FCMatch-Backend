@@ -5,12 +5,12 @@ info:
   description: |
     Contrato compartido de identidad de Fase 1 (RF-01 a RF-06) y Backend
     de notificaciones internas de Fase 2 (RF-18 a RF-20), y gestión
-    precompetitiva de torneos del Backend de Fase 4.
+    precompetitiva de torneos del Backend de Fase 4 y eliminación directa de Fase 5.
     Identidad, perfiles, health y bandeja están implementados; los productores
     de amigos y partidos se integrarán en sus fases, sin completar aún RF-19/RF-20.
-    Fase 4 no cierra el ciclo competitivo: iniciar devuelve 409 tras autorizar,
-    sin generar fases, grupos, calendarios, cuadros ni partidos. RF-09 e invitaciones
-    directas, motores Fase 5–7 y clientes quedan fuera de este incremento.
+    Fase 5 incorpora cuadro, partidos, evidencias, disputas y resultados de knockout.
+    Liga y grupos conservan inicio diferido con 409; RF-09, invitaciones directas,
+    motores Fase 6–7 y clientes quedan fuera de este incremento.
     El estado por operación se indica mediante x-implementation-status.
     Web Cliente y móvil en navegador usan access en memoria y refresh en cookie
     HttpOnly. Android/iOS y almacenamiento seguro nativo se validarán en Fase 11.
@@ -32,6 +32,8 @@ tags:
     description: Bandeja privada del destinatario; sin creación pública, correo ni push.
   - name: Torneos
     description: Configuración, inscripción por código y gestión precompetitiva; no es un catálogo público.
+  - name: Partidos
+    description: Eliminatorias, reportes privados, evidencias y resolución de disputas.
 security:
   - AccessToken: []
 paths:
@@ -1324,14 +1326,13 @@ paths:
     post:
       operationId: startTournament
       tags: [Torneos]
-      x-implementation-status: planned
-      summary: Inicio competitivo diferido hasta implementar los motores
+      x-implementation-status: implemented
+      summary: Iniciar torneo de eliminación directa
       description: |
-        Ruta protegida, no un inicio implementado. Tras autenticar y autorizar al
-        organizador devuelve 409 COMPETITION_NOT_AVAILABLE si está abierto;
-        otro estado devuelve 409 TOURNAMENT_STATE_CONFLICT. Nunca cambia a en curso
-        ni genera fases, grupos, calendarios, cuadros, partidos o notificaciones de
-        inicio. Fase 4 Backend no constituye el cierre completo de RF-13/RF-15/RF-17.
+        Solo organizador, torneo abierto knockout y entre 8 y 64 participantes activos.
+        Genera cuadro con byes según siembra y series a ida/vuelta incluida la final,
+        partidos y aviso agrupado de fase en una transacción; pasa a en curso.
+        Liga y grupos devuelven 409 COMPETITION_NOT_AVAILABLE sin cambios.
         La fecha de inicio informativa no es una barrera temporal.
       security:
         - AccessToken: []
@@ -1346,6 +1347,8 @@ paths:
             schema:
               $ref: '#/components/schemas/TournamentStartRequest'
       responses:
+        '200':
+          $ref: '#/components/responses/TournamentDetail'
         '400':
           $ref: '#/components/responses/InvalidTournamentJson'
         '401':
@@ -1355,7 +1358,7 @@ paths:
         '404':
           $ref: '#/components/responses/TournamentNotFound'
         '409':
-          description: COMPETITION_NOT_AVAILABLE en abierto o TOURNAMENT_STATE_CONFLICT en otro estado; sin cambios persistidos.
+          description: Formato aún no disponible, estado o número de participantes incompatible; sin cambios persistidos.
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
@@ -1373,6 +1376,480 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /tournaments/{id}/bracket:
+    get:
+      operationId: getTournamentBracket
+      tags: [Partidos]
+      x-implementation-status: implemented
+      summary: Consultar cuadro como organizador o miembro
+      parameters:
+        - $ref: '#/components/parameters/TournamentId'
+        - $ref: '#/components/parameters/BrowserOrigin'
+      responses:
+        '200':
+          $ref: '#/components/responses/Bracket'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /tournaments/{id}/matches:
+    get:
+      operationId: listTournamentMatches
+      tags: [Partidos]
+      x-implementation-status: implemented
+      summary: Listar partidos del torneo sin reportes ni motivos privados
+      parameters:
+        - $ref: '#/components/parameters/TournamentId'
+        - $ref: '#/components/parameters/BrowserOrigin'
+        - $ref: '#/components/parameters/TournamentPage'
+        - $ref: '#/components/parameters/TournamentLimit'
+        - $ref: '#/components/parameters/MatchParticipant'
+        - $ref: '#/components/parameters/MatchRound'
+        - $ref: '#/components/parameters/MatchStatus'
+      responses:
+        '200':
+          $ref: '#/components/responses/MatchesPage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /tournaments/{id}/seeding:
+    put:
+      operationId: setTournamentSeeding
+      tags: [Partidos]
+      x-implementation-status: implemented
+      summary: Configurar siembra antes de iniciar como organizador
+      description: Manual exige exactamente las membresías participantes activas, sin duplicados; random no admite memberIds.
+      security:
+        - AccessToken: []
+          BrowserCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/TournamentId'
+        - $ref: '#/components/parameters/BrowserOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SeedingRequest'
+      responses:
+        '200':
+          description: Siembra guardada con el orden efectivo de membresías.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SeedingResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '409':
+          $ref: '#/components/responses/CompetitionConflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /tournaments/spectate/{code}/bracket:
+    get:
+      operationId: spectateTournamentBracket
+      tags: [Partidos]
+      x-implementation-status: implemented
+      summary: Consultar cuadro público solo mediante código capability
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/TournamentCapabilityCode'
+      responses:
+        '200':
+          $ref: '#/components/responses/Bracket'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /tournaments/spectate/{code}/matches:
+    get:
+      operationId: spectateTournamentMatches
+      tags: [Partidos]
+      x-implementation-status: implemented
+      summary: Listar partidos públicos sin reportes, disputas ni evidencias
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/TournamentCapabilityCode'
+        - $ref: '#/components/parameters/TournamentPage'
+        - $ref: '#/components/parameters/TournamentLimit'
+        - $ref: '#/components/parameters/MatchParticipant'
+        - $ref: '#/components/parameters/MatchRound'
+        - $ref: '#/components/parameters/MatchStatus'
+      responses:
+        '200':
+          $ref: '#/components/responses/MatchesPage'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /matches/{id}:
+    get:
+      operationId: getMatch
+      tags: [Partidos]
+      x-implementation-status: implemented
+      summary: Consultar detalle autorizado de partido
+      description: Reporte y motivo de disputa solo para jugadores implicados y moderación autorizada; nunca para espectadores u otros participantes.
+      parameters:
+        - $ref: '#/components/parameters/MatchId'
+        - $ref: '#/components/parameters/BrowserOrigin'
+      responses:
+        '200':
+          $ref: '#/components/responses/MatchDetail'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/MatchNotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /matches/{id}/report:
+    parameters:
+      - $ref: '#/components/parameters/MatchId'
+    post:
+      operationId: reportMatch
+      tags: [Partidos]
+      x-implementation-status: implemented
+      summary: Reportar partido propio con una o dos evidencias
+      description: PNG/JPEG reales de máximo 5 MiB cada una; backend valida contenido, cantidad y tamaño. Inicia plazo de autoconfirmación de 24 horas. No admite version en POST.
+      security:
+        - AccessToken: []
+          BrowserCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/BrowserOrigin'
+      requestBody:
+        $ref: '#/components/requestBodies/MatchReport'
+      responses:
+        '200':
+          $ref: '#/components/responses/MatchReported'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/MatchNotFound'
+        '409':
+          $ref: '#/components/responses/CompetitionConflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    patch:
+      operationId: updateMatchReport
+      tags: [Partidos]
+      x-implementation-status: implemented
+      summary: Editar reporte propio antes de la actuación del rival
+      description: Sustituye evidencias y reinicia 24 horas; version obligatoria evita aplicar una edición obsoleta. PNG/JPEG reales de máximo 5 MiB por imagen.
+      security:
+        - AccessToken: []
+          BrowserCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/BrowserOrigin'
+      requestBody:
+        $ref: '#/components/requestBodies/MatchReportUpdate'
+      responses:
+        '200':
+          $ref: '#/components/responses/MatchReported'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/MatchNotFound'
+        '409':
+          $ref: '#/components/responses/CompetitionConflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /matches/{id}/confirm:
+    post:
+      operationId: confirmMatch
+      tags: [Partidos]
+      x-implementation-status: implemented
+      summary: Confirmar la versión actual del reporte como rival
+      description: Quien reportó no puede confirmar, aunque sea moderador. Resultado confirmado inmutable.
+      security:
+        - AccessToken: []
+          BrowserCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/MatchId'
+        - $ref: '#/components/parameters/BrowserOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MatchVersionRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/MatchConfirmed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/MatchNotFound'
+        '409':
+          $ref: '#/components/responses/CompetitionConflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /matches/{id}/dispute:
+    post:
+      operationId: disputeMatch
+      tags: [Partidos]
+      x-implementation-status: implemented
+      summary: Disputar la versión actual del reporte como rival
+      description: Motivo privado; sin contraevidencia ni acceso a disputas ajenas.
+      security:
+        - AccessToken: []
+          BrowserCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/MatchId'
+        - $ref: '#/components/parameters/BrowserOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MatchDisputeRequest'
+      responses:
+        '200':
+          description: Identificador de la disputa creada.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [id]
+                properties:
+                  id: { type: string, format: uuid }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/MatchNotFound'
+        '409':
+          $ref: '#/components/responses/CompetitionConflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /matches/{id}/resolve:
+    post:
+      operationId: resolveMatchDispute
+      tags: [Partidos]
+      x-implementation-status: implemented
+      summary: Resolver disputa como moderador no implicado o tercero delegado
+      description: Fija resultado confirmado e inmutable; el backend comprueba conflicto de interés y vigencia de delegación.
+      security:
+        - AccessToken: []
+          BrowserCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/MatchId'
+        - $ref: '#/components/parameters/BrowserOrigin'
+      requestBody:
+        $ref: '#/components/requestBodies/MatchScore'
+      responses:
+        '200':
+          $ref: '#/components/responses/MatchConfirmed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/MatchNotFound'
+        '409':
+          $ref: '#/components/responses/CompetitionConflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /matches/{id}/result:
+    put:
+      operationId: setMatchResult
+      tags: [Partidos]
+      x-implementation-status: implemented
+      summary: Registrar resultado directamente como moderador
+      description: Sin evidencia obligatoria; confirma inmediatamente. Nunca modifica un resultado ya confirmado.
+      security:
+        - AccessToken: []
+          BrowserCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/MatchId'
+        - $ref: '#/components/parameters/BrowserOrigin'
+      requestBody:
+        $ref: '#/components/requestBodies/MatchScore'
+      responses:
+        '200':
+          $ref: '#/components/responses/MatchConfirmed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/MatchNotFound'
+        '409':
+          $ref: '#/components/responses/CompetitionConflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /matches/{id}/delegation:
+    post:
+      operationId: delegateMatchDispute
+      tags: [Partidos]
+      x-implementation-status: implemented
+      summary: Designar tercero temporal como organizador ante conflicto de ambos moderadores
+      description: Permiso exclusivo para ver evidencias y resolver esta disputa; no concede moderación global ni participación.
+      security:
+        - AccessToken: []
+          BrowserCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/MatchId'
+        - $ref: '#/components/parameters/BrowserOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MatchDelegationRequest'
+      responses:
+        '200':
+          description: Tercero temporal designado para esta disputa.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [disputeId, publicId]
+                properties:
+                  disputeId: { type: string, format: uuid }
+                  publicId: { type: string, format: uuid }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/MatchNotFound'
+        '409':
+          $ref: '#/components/responses/CompetitionConflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /matches/{id}/evidence:
+    get:
+      operationId: getMatchEvidence
+      tags: [Partidos]
+      x-implementation-status: implemented
+      summary: Obtener URLs firmadas temporales tras verificar permisos
+      description: Solo jugadores, moderadores autorizados o tercero delegado vigente. Sin claves de almacenamiento; las imágenes se eliminan al finalizar el torneo.
+      parameters:
+        - $ref: '#/components/parameters/MatchId'
+        - $ref: '#/components/parameters/BrowserOrigin'
+      responses:
+        '200':
+          description: Evidencias privadas disponibles con URL de corta duración.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchEvidence'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/MatchNotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /matches/{id}/audit:
+    get:
+      operationId: getMatchAudit
+      tags: [Partidos]
+      x-implementation-status: implemented
+      summary: Consultar auditoría privada paginada según permisos del partido
+      description: Conservada tras eliminar imágenes; sin secretos, URLs firmadas ni claves de almacenamiento.
+      parameters:
+        - $ref: '#/components/parameters/MatchId'
+        - $ref: '#/components/parameters/BrowserOrigin'
+        - $ref: '#/components/parameters/TournamentPage'
+        - $ref: '#/components/parameters/TournamentLimit'
+      responses:
+        '200':
+          description: Página de acciones auditadas del partido.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchAuditPage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/MatchNotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
 components:
   securitySchemes:
     AccessToken:
@@ -1396,6 +1873,25 @@ components:
       name: fcmatch_refresh_mobile
       description: Misma protección, contexto independiente; no representa almacenamiento nativo.
   parameters:
+    MatchId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    MatchParticipant:
+      name: participant
+      in: query
+      description: UUID public_id del jugador, no publicNumber ni UUID de membresía.
+      schema: { type: string, format: uuid }
+    MatchRound:
+      name: round
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 6 }
+    MatchStatus:
+      name: status
+      in: query
+      schema:
+        $ref: '#/components/schemas/MatchStatus'
     TournamentId:
       name: id
       in: path
@@ -1473,6 +1969,30 @@ components:
         type: integer
         minimum: 1
   requestBodies:
+    MatchScore:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MatchScoreRequest'
+    MatchReport:
+      required: true
+      content:
+        multipart/form-data:
+          schema:
+            $ref: '#/components/schemas/MatchReportRequest'
+          encoding:
+            evidence:
+              contentType: image/png, image/jpeg
+    MatchReportUpdate:
+      required: true
+      content:
+        multipart/form-data:
+          schema:
+            $ref: '#/components/schemas/MatchReportUpdateRequest'
+          encoding:
+            evidence:
+              contentType: image/png, image/jpeg
     EmptyNotificationMutation:
       required: false
       description: Sin cuerpo o JSON vacío; no se admiten campos ni parámetros query. Máximo 1 KiB.
@@ -1495,6 +2015,82 @@ components:
           schema:
             $ref: '#/components/schemas/ActionTokenRequest'
   responses:
+    MatchReported:
+      description: Reporte guardado y nueva versión con vencimiento de 24 horas.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [id, status, version, autoConfirmAt]
+            properties:
+              id: { type: string, format: uuid }
+              status: { type: string, const: reported }
+              version:
+                $ref: '#/components/schemas/ReportVersion'
+              autoConfirmAt: { type: string, format: date-time }
+    MatchConfirmed:
+      description: Resultado confirmado e inmutable; avance competitivo aplicado atómicamente.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [id, status]
+            properties:
+              id: { type: string, format: uuid }
+              status: { type: string, const: confirmed }
+    Bracket:
+      description: Cuadro eliminatorio sin información privada de reportes o disputas.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Bracket'
+    MatchesPage:
+      description: Página de partidos sin reportes ni motivos de disputa.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MatchesPage'
+    MatchDetail:
+      description: Detalle del partido con proyección privada solo si está autorizado.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MatchDetail'
+    MatchNotFound:
+      description: Partido o recurso solicitado inexistente o no accesible.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    CompetitionConflict:
+      description: Estado incompatible o versión obsoleta; no aplica cambios ni modifica resultados confirmados.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
     TournamentMember:
       description: Proyección de la membresía actualizada, sin correo ni ID interno de usuario.
       headers:
@@ -1731,6 +2327,264 @@ components:
           schema:
             $ref: '#/components/schemas/ApiError'
   schemas:
+    SeedingResponse:
+      type: object
+      additionalProperties: false
+      required: [mode, memberIds]
+      properties:
+        mode: { type: string, enum: [random, manual] }
+        memberIds:
+          type: array
+          maxItems: 64
+          uniqueItems: true
+          items: { type: string, format: uuid }
+    MatchStatus:
+      type: string
+      enum: [blocked, pending, reported, confirmed, disputed, cancelled, wo]
+    Score:
+      type: integer
+      minimum: 0
+      maximum: 999
+    ReportVersion:
+      type: integer
+      minimum: 1
+    SeedingRequest:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [mode]
+          properties:
+            mode: { type: string, const: random }
+        - type: object
+          additionalProperties: false
+          required: [mode, memberIds]
+          properties:
+            mode: { type: string, const: manual }
+            memberIds:
+              type: array
+              maxItems: 64
+              uniqueItems: true
+              description: Conjunto exacto y ordenado de UUID de membresías participantes activas.
+              items: { type: string, format: uuid }
+    MatchScoreRequest:
+      type: object
+      additionalProperties: false
+      required: [homeScore, awayScore]
+      properties:
+        homeScore:
+          $ref: '#/components/schemas/Score'
+        awayScore:
+          $ref: '#/components/schemas/Score'
+    EvidenceUpload:
+      type: array
+      minItems: 1
+      maxItems: 2
+      items:
+        type: string
+        format: binary
+        x-max-file-size-bytes: 5242880
+      description: Campos evidence repetidos; 1 o 2 archivos PNG/JPEG reales, máximo 5242880 bytes cada uno.
+    MatchReportRequest:
+      type: object
+      additionalProperties: false
+      required: [homeScore, awayScore, evidence]
+      properties:
+        homeScore:
+          $ref: '#/components/schemas/Score'
+        awayScore:
+          $ref: '#/components/schemas/Score'
+        evidence:
+          $ref: '#/components/schemas/EvidenceUpload'
+    MatchReportUpdateRequest:
+      type: object
+      additionalProperties: false
+      required: [version, homeScore, awayScore, evidence]
+      properties:
+        version:
+          $ref: '#/components/schemas/ReportVersion'
+        homeScore:
+          $ref: '#/components/schemas/Score'
+        awayScore:
+          $ref: '#/components/schemas/Score'
+        evidence:
+          $ref: '#/components/schemas/EvidenceUpload'
+    MatchVersionRequest:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version:
+          $ref: '#/components/schemas/ReportVersion'
+    MatchDisputeRequest:
+      type: object
+      additionalProperties: false
+      required: [version, reason]
+      properties:
+        version:
+          $ref: '#/components/schemas/ReportVersion'
+        reason: { type: string, minLength: 1, maxLength: 500 }
+    MatchDelegationRequest:
+      type: object
+      additionalProperties: false
+      required: [publicId]
+      properties:
+        publicId: { type: string, format: uuid }
+    MatchView:
+      type: object
+      description: Proyección compartible sin reporte, motivo de disputa ni evidencias.
+      required:
+        [
+          id,
+          tournamentId,
+          tieId,
+          leg,
+          homePublicId,
+          awayPublicId,
+          homeUsername,
+          awayUsername,
+          status,
+          homeScore,
+          awayScore,
+          confirmedAt,
+        ]
+      properties:
+        id: { type: string, format: uuid }
+        tournamentId: { type: string, format: uuid }
+        tieId: { type: string, format: uuid }
+        leg:
+          type: integer
+          minimum: 1
+          description: 1 ida, 2 vuelta; 3 y siguientes partidos adicionales de desempate.
+        homePublicId: { type: string, format: uuid }
+        awayPublicId: { type: string, format: uuid }
+        homeUsername: { type: string }
+        awayUsername: { type: string }
+        status:
+          $ref: '#/components/schemas/MatchStatus'
+        homeScore: { type: [integer, 'null'], minimum: 0, maximum: 999 }
+        awayScore: { type: [integer, 'null'], minimum: 0, maximum: 999 }
+        confirmedAt: { type: [string, 'null'], format: date-time }
+    MatchDetail:
+      allOf:
+        - $ref: '#/components/schemas/MatchView'
+        - type: object
+          properties:
+            report:
+              type: object
+              additionalProperties: false
+              required:
+                [version, homeScore, awayScore, autoConfirmAt, reporterPublicId]
+              properties:
+                version:
+                  $ref: '#/components/schemas/ReportVersion'
+                homeScore:
+                  $ref: '#/components/schemas/Score'
+                awayScore:
+                  $ref: '#/components/schemas/Score'
+                autoConfirmAt: { type: string, format: date-time }
+                reporterPublicId: { type: string, format: uuid }
+            dispute:
+              type: object
+              additionalProperties: false
+              required: [id, reason]
+              properties:
+                id: { type: string, format: uuid }
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      unevaluatedProperties: false
+    MatchesPage:
+      type: object
+      additionalProperties: false
+      required: [page, limit, total, items]
+      properties:
+        page: { type: integer, minimum: 1, maximum: 100000 }
+        limit: { type: integer, minimum: 1, maximum: 50 }
+        total: { type: integer, minimum: 0 }
+        items:
+          type: array
+          maxItems: 50
+          items:
+            allOf:
+              - $ref: '#/components/schemas/MatchView'
+            unevaluatedProperties: false
+    Bracket:
+      type: object
+      additionalProperties: false
+      required: [rounds, championPublicId, runnerUpPublicId]
+      properties:
+        championPublicId: { type: [string, 'null'], format: uuid }
+        runnerUpPublicId: { type: [string, 'null'], format: uuid }
+        rounds:
+          type: array
+          maxItems: 6
+          items:
+            type: object
+            additionalProperties: false
+            required: [number, ties]
+            properties:
+              number: { type: integer, minimum: 1, maximum: 6 }
+              ties:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required:
+                    [
+                      id,
+                      position,
+                      homePublicId,
+                      awayPublicId,
+                      winnerPublicId,
+                      status,
+                    ]
+                  properties:
+                    id: { type: string, format: uuid }
+                    position: { type: integer, minimum: 1 }
+                    homePublicId: { type: [string, 'null'], format: uuid }
+                    awayPublicId: { type: [string, 'null'], format: uuid }
+                    winnerPublicId: { type: [string, 'null'], format: uuid }
+                    status:
+                      {
+                        type: string,
+                        enum: [waiting, playing, resolved, bye, wo, empty],
+                      }
+    MatchEvidence:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 2
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, contentType, size, url, expiresAt]
+            properties:
+              id: { type: string, format: uuid }
+              contentType: { type: string, enum: [image/png, image/jpeg] }
+              size: { type: integer, minimum: 1, maximum: 5242880 }
+              url: { type: string, format: uri }
+              expiresAt: { type: string, format: date-time }
+    MatchAuditPage:
+      type: object
+      additionalProperties: false
+      required: [page, limit, items]
+      properties:
+        page: { type: integer, minimum: 1, maximum: 100000 }
+        limit: { type: integer, minimum: 1, maximum: 50 }
+        items:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, action, actorPublicId, data, createdAt]
+            properties:
+              id: { type: string, format: uuid }
+              action: { type: string }
+              actorPublicId: { type: [string, 'null'], format: uuid }
+              data: { type: object, additionalProperties: true }
+              createdAt: { type: string, format: date-time }
     TournamentView:
       type: object
       description: Datos del torneo sin códigos capability, propietario privado, correos ni evidencias.

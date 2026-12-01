@@ -1,5 +1,17 @@
 # Decisiones técnicas — Fase 0
 
+## Fase 5 Bloque A — competición transaccional y evidencias — 01/12/2026
+
+Autorizado solo Backend de eliminación directa/partidos, commits locales sin publicación ni Frontend. [Registro de entrega](fase-5-backend.md). Se conserva Node 26.14.0 local y excepción TypeScript ya documentada; SDK S3 estable 3.1183.0. Sin nuevas dependencias.
+
+Todas las mutaciones deportivas comparten el bloqueo del torneo antes de releer y modificar partidos/cruces. La transacción de sesión abarca resultado, auditoría, avance y notificaciones; jobs revalidan estado/plazo bajo el mismo lock. Versiones del reporte obligatorias en edición, confirmación y disputa evitan confirmar una revisión que el rival no vio. El moderador jugador usa reporte/confirmación del rival, no registro directo de su propio partido. Delegación exclusiva de una disputa y solo en el supuesto DERCAS; termina al resolver, W.O. o cancelar.
+
+Las notificaciones de reportes se versionan (`report:<id>:v<n>`). Editar sustituye transaccionalmente la revisión anterior visible por una nueva no leída, conservando el tombstone y la fecha de lectura anteriores: no se debilita el trigger ni se resucitan notificaciones eliminadas de Fase 2. La emisión idempotente general de Fase 2 permanece intacta.
+
+Evidencias: PNG/JPEG reales, 1–2, 5 MiB/imagen, 16.777.216 píxeles y 8192 por dimensión; sin animación. Recodificación elimina metadatos y cargas añadidas sin cambiar dimensiones/orientación. Claves aleatorias de 256 bits, prefijo privado `evidence/`, firma GET 60 s sin caché; el bucket del proveedor existente no se hace público. Las versiones sustituidas se ocultan del reporte activo pero **se conservan físicamente hasta Finalizado**, también si se cancela. Diario previo a upload permite limpiar huérfanos después de 1 h; los objetos vinculados se eliminan solo al finalizar, mediante job reintentable por lotes. Los jobs se ejecutan cada 30 s y registran resultado sin secretos; no existe endpoint público para invocarlos.
+
+El motor puro acepta 2–64 para reutilización futura; iniciar eliminación pura valida 8–64. No se crean calendarios, tablas ni clasificatorios de Liga/Grupos. La migración de integridad adicional amplía restricciones sin editar migraciones ya aplicadas. Pruebas normales usan rollback; las carreras reales conservan historia sintética identificada por UUID únicamente en la BD aislada, porque el trigger prohíbe borrar confirmados/auditoría incluso en pruebas. Nunca se deshabilitan esos triggers para limpiar fixtures.
+
 ## Fase 4 — corrección oficial y continuidad operativa verificada — 01/12/2026
 
 La solución definitiva usa **cross-spawn oficial 7.1.2** mediante override para consumidores que fijan 7.0.6. Registro, engines y changelog confirman el backport seguro compatible; la consulta inicial de 7.0.7 era insuficiente para descartar el major 7. Se retira el adaptador privado intermedio autorizado, su alias y referencias locales del lock: no se mantiene una capa propia cuando existe corrección oficial. Auditorías completa/producción cero, generación idéntica, consumidores/Argon2, pruebas focales, build e instalación limpia correctos. Los intentos del major 8 y adaptación intermedia se conservan debajo como historia, no como configuración vigente.

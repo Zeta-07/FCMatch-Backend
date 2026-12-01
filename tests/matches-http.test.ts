@@ -1,0 +1,226 @@
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import express from 'express';
+import request from 'supertest';
+import { matchesRoutes } from '../src/modules/matches/routes/matches.js';
+import type { MatchesService } from '../src/modules/matches/service/matches.js';
+import type { SessionsService } from '../src/modules/users/service/sessions.js';
+import type { IdentityConfig } from '../src/shared/config/identity.js';
+import { createBrowserCsrf } from '../src/shared/middleware/browser-csrf.js';
+import { errorHandler } from '../src/shared/middleware/errors.js';
+import { ApiError } from '../src/shared/errors/api-error.js';
+import {
+  editReportFields,
+  matchQuery,
+  matchScore,
+  matchSeeding,
+  matchVersion,
+  reportFields,
+} from '../src/modules/matches/dto/matches.js';
+
+async function fixture() {
+  const config = {
+    webOrigin: 'http://localhost:4200',
+    mobileOrigin: 'http://localhost:8100',
+    apiOrigin: 'http://localhost:3000',
+    csrfSecret: randomBytes(32).toString('hex'),
+    secureCookies: false,
+  } as IdentityConfig;
+  const calls: { method: string; args: unknown[] }[] = [];
+  const methods = [
+    'bracket',
+    'list',
+    'spectator',
+    'seeding',
+    'detail',
+    'evidence',
+    'audit',
+    'confirm',
+    'dispute',
+    'result',
+    'delegation',
+    'reportAccess',
+    'report',
+  ];
+  const service = Object.fromEntries(
+    methods.map((method) => [
+      method,
+      async (...args: unknown[]) => {
+        calls.push({ method, args });
+        return { ok: true };
+      },
+    ]),
+  ) as unknown as MatchesService;
+  const sessions = {
+    async authenticate(access: string) {
+      if (access !== 'valid')
+        throw new ApiError(401, 'UNAUTHENTICATED', 'Sesión no válida.');
+    },
+  } as unknown as SessionsService;
+  const app = express(),
+    csrf = createBrowserCsrf(config);
+  app.get('/csrf', (req, res) => res.json(csrf.issue(req, res, randomUUID())));
+  app.use(matchesRoutes(service, sessions, config));
+  app.use(errorHandler);
+  const bootstrap = await request(app)
+    .get('/csrf')
+    .set('Origin', config.webOrigin)
+    .expect(200);
+  const cookies = (bootstrap.headers['set-cookie'] as unknown as string[])
+    .map((c) => c.split(';')[0])
+    .filter((c) => c !== 'fcmatch_csrf_web=')
+    .join('; ');
+  const req = (method: 'get' | 'post' | 'put' | 'patch', path: string) => {
+    const agent = request(app);
+    return agent[method](path)
+      .set('Origin', config.webOrigin)
+      .set('Authorization', 'Bearer valid')
+      .set('Cookie', cookies)
+      .set('X-CSRF-Token', bootstrap.body.csrfToken);
+  };
+  return { app, req, calls };
+}
+
+test('partidos DTO: rechaza asignación masiva, scores inválidos y versiones ausentes', () => {
+  assert(matchScore.safeParse({ homeScore: 0, awayScore: 999 }).success);
+  for (const value of [
+    { homeScore: -1, awayScore: 0 },
+    { homeScore: 1.5, awayScore: 0 },
+    { homeScore: 1, awayScore: '0' },
+    { homeScore: 1, awayScore: 1000 },
+    { homeScore: 1, awayScore: 0, status: 'confirmed' },
+  ])
+    assert(!matchScore.safeParse(value).success);
+  for (const value of [
+    {},
+    { version: 0 },
+    { version: '1' },
+    { version: 1, actorId: randomUUID() },
+  ])
+    assert(!matchVersion.safeParse(value).success);
+  assert(!matchSeeding.safeParse({ mode: 'random', memberIds: [] }).success);
+  assert(
+    !reportFields.safeParse({ homeScore: '1', awayScore: '2', version: '1' })
+      .success,
+  );
+  assert(
+    !editReportFields.safeParse({ homeScore: '1', awayScore: '2' }).success,
+  );
+  assert(!matchQuery.safeParse({ page: '0' }).success);
+  assert(!matchQuery.safeParse({ secret: 'x' }).success);
+});
+test('partidos HTTP: exige CSRF y sesión antes de procesar multipart', async () => {
+  const f = await fixture(),
+    id = randomUUID();
+  await request(f.app)
+    .post(`/matches/${id}/report`)
+    .set('Origin', 'http://localhost:4200')
+    .attach('evidence', Buffer.from('untrusted'), 'x.png')
+    .expect(403);
+  await f
+    .req('post', `/matches/${id}/report`)
+    .set('Authorization', 'Bearer invalid')
+    .attach('evidence', Buffer.from('untrusted'), 'x.png')
+    .expect(401);
+  assert.deepEqual(f.calls, []);
+});
+test('partidos HTTP: multipart válido, versión PATCH obligatoria y sin campos extra', async () => {
+  const f = await fixture(),
+    id = randomUUID(),
+    path = `/matches/${id}/report`;
+  await f
+    .req('post', path)
+    .field('homeScore', '2')
+    .field('awayScore', '1')
+    .attach('evidence', Buffer.from('fixture'), 'x.png')
+    .expect(200);
+  assert.deepEqual(
+    f.calls.map((c) => c.method),
+    ['reportAccess', 'report'],
+  );
+  assert.deepEqual(f.calls[1]!.args[3], { homeScore: 2, awayScore: 1 });
+  f.calls.length = 0;
+  await f
+    .req('patch', path)
+    .field('homeScore', '2')
+    .field('awayScore', '1')
+    .attach('evidence', Buffer.from('fixture'), 'x.png')
+    .expect(422);
+  assert.deepEqual(
+    f.calls.map((c) => c.method),
+    ['reportAccess'],
+  );
+  await f
+    .req('patch', path)
+    .field('homeScore', '2')
+    .field('awayScore', '1')
+    .field('version', '3')
+    .attach('evidence', Buffer.from('fixture'), 'x.png')
+    .expect(200);
+  assert.equal(f.calls.at(-1)!.args[5], 3);
+  await f
+    .req('post', path)
+    .field('homeScore', '2')
+    .field('awayScore', '1')
+    .field('actor', 'other')
+    .attach('evidence', Buffer.from('fixture'), 'x.png')
+    .expect(422);
+});
+test('partidos HTTP: limita archivos, campos duplicados y tamaño antes del servicio', async () => {
+  const f = await fixture(),
+    path = `/matches/${randomUUID()}/report`;
+  await f
+    .req('post', path)
+    .field('homeScore', '0')
+    .field('awayScore', '0')
+    .attach('other', Buffer.from('x'), 'x.png')
+    .expect(422);
+  await f
+    .req('post', path)
+    .field('homeScore', '0')
+    .field('awayScore', '0')
+    .attach('evidence', Buffer.from('x'), '1.png')
+    .attach('evidence', Buffer.from('x'), '2.png')
+    .attach('evidence', Buffer.from('x'), '3.png')
+    .expect(422);
+  await f
+    .req('post', path)
+    .field('homeScore', '0')
+    .field('homeScore', '1')
+    .field('awayScore', '0')
+    .attach('evidence', Buffer.from('x'), '1.png')
+    .expect(422);
+  await f
+    .req('post', path)
+    .field('homeScore', '0')
+    .field('awayScore', '0')
+    .attach('evidence', Buffer.alloc(5242881), '1.png')
+    .expect(413);
+  assert(!f.calls.some((c) => c.method === 'report'));
+});
+test('partidos HTTP: GET públicos por capability; filtros y mutaciones son estrictos', async () => {
+  const f = await fixture(),
+    id = randomUUID(),
+    code = randomBytes(24).toString('base64url');
+  await request(f.app).get(`/tournaments/spectate/${code}/bracket`).expect(200);
+  await f
+    .req('get', `/tournaments/${id}/matches?round=2&status=confirmed&limit=5`)
+    .expect(200);
+  assert.equal(f.calls.at(-1)!.method, 'list');
+  await f.req('get', `/tournaments/${id}/matches?limit=51`).expect(422);
+  await f
+    .req('post', `/matches/${id}/confirm`)
+    .send({ version: 1, actor: 'x' })
+    .expect(422);
+  await f
+    .req('post', `/matches/${id}/confirm`)
+    .send({ version: 1 })
+    .expect(200);
+  assert.equal(f.calls.at(-1)!.method, 'confirm');
+  await f
+    .req('put', `/matches/${id}/result`)
+    .type('text')
+    .send('x')
+    .expect(415);
+});

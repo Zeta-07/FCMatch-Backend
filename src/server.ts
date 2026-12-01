@@ -18,6 +18,10 @@ import { NotificationsRepository } from './modules/notifications/repository/noti
 import { NotificationsService } from './modules/notifications/service/notifications.js';
 import { TournamentsRepository } from './modules/tournaments/repository/tournaments.js';
 import { TournamentsService } from './modules/tournaments/service/tournaments.js';
+import { MatchesRepository } from './modules/matches/repository/matches.js';
+import { MatchesService } from './modules/matches/service/matches.js';
+import { S3EvidenceStorage } from './shared/storage/evidence.js';
+import { scheduleCompetitionJobs } from './jobs/competition.js';
 
 const config = loadConfig();
 const identityConfig = loadIdentityConfig(config);
@@ -67,15 +71,27 @@ const profiles = new ProfilesService(
     'email-change',
   ),
 );
+const tournaments = new TournamentsService(
+  new TournamentsRepository(database),
+  sessions,
+);
+const evidenceStorage =
+  config.STORAGE_PROVIDER === 'disabled' ? null : new S3EvidenceStorage(config);
+const matches = new MatchesService(
+  new MatchesRepository(database),
+  sessions,
+  tournaments,
+  evidenceStorage,
+);
+tournaments.configureCompetition(matches);
+const stopCompetitionJobs = scheduleCompetitionJobs(matches);
 const server = createApp(config, database, {
   service,
   config: identityConfig,
   sessions,
   profiles,
-  tournaments: new TournamentsService(
-    new TournamentsRepository(database),
-    sessions,
-  ),
+  tournaments,
+  matches,
   notifications: new NotificationsService(
     new NotificationsRepository(),
     sessions,
@@ -93,11 +109,14 @@ function shutdown() {
   closing = true;
   const timeout = setTimeout(() => process.exit(1), 10_000).unref();
   server.close(() => {
-    mail.close();
-    storage?.close();
-    void database.end().then(() => {
-      clearTimeout(timeout);
-      process.exit(0);
+    void stopCompetitionJobs().then(() => {
+      mail.close();
+      storage?.close();
+      evidenceStorage?.close();
+      void database.end().then(() => {
+        clearTimeout(timeout);
+        process.exit(0);
+      });
     });
   });
 }

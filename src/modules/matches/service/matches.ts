@@ -1,0 +1,946 @@
+import type { PoolClient } from 'pg';
+import { ApiError } from '../../../shared/errors/api-error.js';
+import type { BrowserContext } from '../../../shared/types/browser-context.js';
+import {
+  createEvidenceKey,
+  validateEvidenceImages,
+  type EvidenceStorage,
+  type EvidenceImageInput,
+} from '../../../shared/storage/evidence.js';
+import type { SessionsService } from '../../users/service/sessions.js';
+import type { TournamentsService } from '../../tournaments/service/tournaments.js';
+import {
+  emit,
+  emitPhaseStarted,
+  refreshReportNotification,
+} from '../../notifications/service/notifications.js';
+import { MatchesRepository } from '../repository/matches.js';
+import {
+  buildEliminationBracket,
+  randomizeEliminationSeeds,
+  resolveEliminationSeries,
+} from './elimination-engine.js';
+import type { MatchQuery, MatchRow, Score } from '../types.js';
+
+const conflict = (
+  message = 'El estado o la versión del partido ha cambiado.',
+) => new ApiError(409, 'MATCH_STATE_CONFLICT', message);
+const forbidden = () =>
+  new ApiError(
+    403,
+    'FORBIDDEN',
+    'No tienes permiso para realizar esta acción.',
+  );
+const missing = () => new ApiError(404, 'NOT_FOUND', 'Recurso no encontrado.');
+const invalid = () =>
+  new ApiError(422, 'VALIDATION_ERROR', 'Los datos no son válidos.');
+
+export class MatchesService {
+  constructor(
+    private readonly repo: MatchesRepository,
+    private readonly sessions: SessionsService,
+    private readonly tournaments: TournamentsService,
+    private readonly storage: EvidenceStorage | null,
+  ) {}
+
+  private async safe<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      throw new ApiError(
+        503,
+        'SERVICE_UNAVAILABLE',
+        'El servicio no está disponible. Inténtalo más tarde.',
+      );
+    }
+  }
+  private async context(
+    c: PoolClient,
+    id: string,
+    actor?: string,
+    lock = true,
+  ) {
+    const tournament = await this.tournaments.competitionContext(c, id, lock);
+    const members = await this.repo.participants(c, id);
+    const member = members.find((m) => m.user_id === actor);
+    const moderator =
+      !!member &&
+      member.status === 'active' &&
+      (member.is_collaborator || actor === tournament.organizer_id);
+    return { tournament, members, member, moderator };
+  }
+  private async locked(c: PoolClient, id: string, actor: string | null) {
+    const first = await this.repo.match(c, id);
+    if (!first) throw missing();
+    const ctx = await this.context(c, first.tournament_id, actor ?? undefined);
+    const match = (await this.repo.match(c, id))!;
+    if (ctx.tournament.status !== 'in_progress')
+      throw conflict('El torneo no está en curso.');
+    return { ...ctx, match };
+  }
+  private score(score: Score) {
+    if (
+      !Number.isInteger(score.homeScore) ||
+      !Number.isInteger(score.awayScore) ||
+      score.homeScore < 0 ||
+      score.awayScore < 0 ||
+      score.homeScore > 999 ||
+      score.awayScore > 999
+    )
+      throw invalid();
+  }
+  private player(m: MatchRow, actor: string) {
+    if (actor !== m.home_id && actor !== m.away_id) throw forbidden();
+  }
+  private async reportVersion(c: PoolClient, match: MatchRow, version: number) {
+    const report = await this.repo.report(c, match.id);
+    if (!report || report.version !== version) throw conflict();
+    return report;
+  }
+  private async notify(
+    c: PoolClient,
+    m: MatchRow,
+    type:
+      | 'match_created'
+      | 'result_reported'
+      | 'result_confirmed'
+      | 'match_disputed',
+    key: string,
+    recipients: string[],
+  ) {
+    await emit(c, {
+      eventKey: key,
+      type,
+      target: { kind: 'match', id: m.id },
+      recipientIds: recipients,
+    });
+  }
+  private moderators(ctx: Awaited<ReturnType<MatchesService['context']>>) {
+    return ctx.members
+      .filter(
+        (m) =>
+          m.status === 'active' &&
+          (m.is_collaborator || m.user_id === ctx.tournament.organizer_id),
+      )
+      .map((m) => m.user_id);
+  }
+
+  async seeding(
+    access: string,
+    context: BrowserContext,
+    id: string,
+    input: { mode: 'random' | 'manual'; memberIds?: string[] | undefined },
+  ) {
+    return this.safe(() =>
+      this.sessions.authorized(access, context, async (c, user) => {
+        const ctx = await this.context(c, id, user.id);
+        if (ctx.tournament.organizer_id !== user.id) throw forbidden();
+        if (
+          ctx.tournament.status !== 'open' ||
+          ctx.tournament.format !== 'knockout'
+        )
+          throw conflict();
+        const players = ctx.members.filter(
+          (m) => m.is_participant && m.status === 'active',
+        );
+        if (players.length < 2) throw invalid();
+        let ids: string[];
+        if (input.mode === 'random') {
+          if (input.memberIds !== undefined) throw invalid();
+          ids = randomizeEliminationSeeds(players.map((m) => m.user_id));
+        } else {
+          if (
+            !input.memberIds ||
+            input.memberIds.length !== players.length ||
+            new Set(input.memberIds).size !== players.length
+          )
+            throw invalid();
+          ids = input.memberIds.map((id) => {
+            const m = players.find((m) => m.id === id);
+            if (!m) throw invalid();
+            return m.user_id;
+          });
+        }
+        await this.repo.seed(c, id, ids);
+        return {
+          mode: input.mode,
+          memberIds: ids.map(
+            (uid) => players.find((m) => m.user_id === uid)!.id,
+          ),
+        };
+      }),
+    );
+  }
+  // Called only by the tournament service after owner authorization, under its parent lock.
+  async start(c: PoolClient, id: string, actor: string) {
+    const ctx = await this.context(c, id, actor);
+    if (
+      ctx.tournament.format !== 'knockout' ||
+      ctx.tournament.status !== 'open'
+    )
+      throw conflict();
+    const players = ctx.members.filter(
+      (m) => m.status === 'active' && m.is_participant,
+    );
+    if (
+      players.length < 8 ||
+      players.length > 64 ||
+      players.length > ctx.tournament.max_participants!
+    )
+      throw invalid();
+    const manual =
+      players.every((m) => m.seed !== null) &&
+      new Set(players.map((m) => m.seed)).size === players.length;
+    const ids = manual
+      ? players.map((m) => m.user_id)
+      : randomizeEliminationSeeds(players.map((m) => m.user_id));
+    await this.repo.seed(c, id, ids);
+    const stage = await this.repo.stage(c, id);
+    const positions = new Map<number, string>();
+    for (const round of buildEliminationBracket(ids)) {
+      const rid = await this.repo.round(c, stage, round.roundNumber);
+      for (const tie of round.ties)
+        positions.set(
+          tie.position,
+          await this.repo.tie(
+            c,
+            rid,
+            tie.position,
+            tie.homeSeed,
+            tie.awaySeed,
+            tie.homeSource === null ? null : positions.get(tie.homeSource)!,
+            tie.awaySource === null ? null : positions.get(tie.awaySource)!,
+          ),
+        );
+    }
+    await this.repo.start(c, id);
+    await emitPhaseStarted(c, {
+      tournamentId: id,
+      phaseId: stage,
+      moderatorIds: this.moderators(ctx),
+      participantIds: ids,
+    });
+    await this.advance(c, id);
+  }
+
+  private async advance(c: PoolClient, id: string) {
+    // Parent tournament lock serializes the entire dependency graph, never just one match.
+    const ties = await this.repo.ties(c, id);
+    const matches = await this.repo.matches(c, id);
+    const active = new Set(
+      (await this.repo.participants(c, id))
+        .filter((p) => p.is_participant && p.status === 'active')
+        .map((p) => p.user_id),
+    );
+    for (const tie of ties) {
+      if (['resolved', 'bye', 'wo', 'empty'].includes(tie.status)) continue;
+      if (tie.status === 'waiting') {
+        const source = (sid: string | null) =>
+          sid === null ? undefined : ties.find((t) => t.id === sid)!;
+        const hs = source(tie.home_source),
+          as = source(tie.away_source);
+        if (
+          (hs && !['resolved', 'bye', 'wo', 'empty'].includes(hs.status)) ||
+          (as && !['resolved', 'bye', 'wo', 'empty'].includes(as.status))
+        )
+          continue;
+        tie.home_id = hs ? hs.winner_id : tie.home_id;
+        tie.away_id = as ? as.winner_id : tie.away_id;
+        if (tie.home_id && !active.has(tie.home_id)) tie.home_id = null;
+        if (tie.away_id && !active.has(tie.away_id)) tie.away_id = null;
+        if (!tie.home_id || !tie.away_id) {
+          tie.winner_id = tie.home_id ?? tie.away_id;
+          tie.status = tie.winner_id ? (hs || as ? 'wo' : 'bye') : 'empty';
+          await this.repo.setTie(
+            c,
+            tie.id,
+            tie.home_id,
+            tie.away_id,
+            tie.status,
+            tie.winner_id,
+          );
+          continue;
+        }
+        tie.status = 'playing';
+        await this.repo.setTie(
+          c,
+          tie.id,
+          tie.home_id,
+          tie.away_id,
+          'playing',
+          null,
+        );
+        const first = await this.repo.createMatch(
+          c,
+          id,
+          tie.id,
+          1,
+          tie.home_id,
+          tie.away_id,
+          'pending',
+        );
+        const second = await this.repo.createMatch(
+          c,
+          id,
+          tie.id,
+          2,
+          tie.away_id,
+          tie.home_id,
+          'blocked',
+        );
+        matches.push(first, second);
+        await this.notify(c, first, 'match_created', `match:${first.id}`, [
+          first.home_id,
+          first.away_id,
+        ]);
+      }
+      const games = matches
+        .filter((m) => m.tie_id === tie.id)
+        .sort((a, b) => a.leg - b.leg);
+      const first = games[0]!,
+        second = games[1]!;
+      if (first.status !== 'confirmed') continue;
+      if (second.status === 'blocked') {
+        await this.repo.status(c, second.id, 'pending');
+        second.status = 'pending';
+        await this.notify(c, second, 'match_created', `match:${second.id}`, [
+          second.home_id,
+          second.away_id,
+        ]);
+      }
+      if (games.some((m) => m.status !== 'confirmed')) continue;
+      const score = (m: MatchRow) => ({
+        homeGoals: m.home_score!,
+        awayGoals: m.away_score!,
+      });
+      const result = resolveEliminationSeries(
+        score(first),
+        score(second),
+        games.slice(2).map(score),
+      );
+      if (result.winner) {
+        tie.winner_id = result.winner === 'home' ? tie.home_id : tie.away_id;
+        tie.status = 'resolved';
+        await this.repo.setTie(
+          c,
+          tie.id,
+          tie.home_id,
+          tie.away_id,
+          'resolved',
+          tie.winner_id,
+        );
+      } else {
+        const extra = await this.repo.createMatch(
+          c,
+          id,
+          tie.id,
+          games.length + 1,
+          tie.home_id!,
+          tie.away_id!,
+          'pending',
+        );
+        matches.push(extra);
+        await this.notify(c, extra, 'match_created', `match:${extra.id}`, [
+          extra.home_id,
+          extra.away_id,
+        ]);
+      }
+    }
+    const final = ties[ties.length - 1];
+    if (final?.winner_id)
+      await this.repo.finish(
+        c,
+        id,
+        final.winner_id,
+        final.home_id === final.winner_id ? final.away_id : final.home_id,
+      );
+  }
+
+  private async confirmed(
+    c: PoolClient,
+    m: MatchRow,
+    score: Score,
+    actor: string | null,
+    action: string,
+  ) {
+    if (
+      m.status === 'confirmed' ||
+      ['cancelled', 'wo', 'blocked'].includes(m.status)
+    )
+      throw conflict();
+    this.score(score);
+    await this.repo.confirm(c, m.id, score);
+    await this.repo.audit(c, m.id, actor, action, score);
+    const ctx = await this.context(c, m.tournament_id, actor ?? undefined);
+    await this.notify(c, m, 'result_confirmed', `confirmed:${m.id}`, [
+      m.home_id,
+      m.away_id,
+      ...this.moderators(ctx),
+    ]);
+    await this.advance(c, m.tournament_id);
+  }
+  async confirm(
+    access: string,
+    context: BrowserContext,
+    id: string,
+    version: number,
+  ) {
+    return this.safe(() =>
+      this.sessions.authorized(access, context, async (c, user) => {
+        const { match: m } = await this.locked(c, id, user.id);
+        this.player(m, user.id);
+        if (m.status !== 'reported') throw conflict();
+        const r = await this.reportVersion(c, m, version);
+        if (r.reporter_id === user.id) throw forbidden();
+        await this.confirmed(
+          c,
+          m,
+          { homeScore: r.home_score, awayScore: r.away_score },
+          user.id,
+          'confirmed',
+        );
+        return { id, status: 'confirmed' as const };
+      }),
+    );
+  }
+  async dispute(
+    access: string,
+    context: BrowserContext,
+    id: string,
+    version: number,
+    reason: string,
+  ) {
+    return this.safe(() =>
+      this.sessions.authorized(access, context, async (c, user) => {
+        const ctx = await this.locked(c, id, user.id);
+        const m = ctx.match;
+        this.player(m, user.id);
+        if (m.status !== 'reported') throw conflict();
+        const r = await this.reportVersion(c, m, version);
+        if (r.reporter_id === user.id) throw forbidden();
+        const clean = reason.trim();
+        if (!clean || clean.length > 500) throw invalid();
+        const disputeId = await this.repo.openDispute(c, id, user.id, clean);
+        await this.repo.status(c, id, 'disputed');
+        await this.repo.audit(c, id, user.id, 'disputed', { reason: clean });
+        await this.notify(c, m, 'match_disputed', `dispute:${disputeId}`, [
+          m.home_id,
+          m.away_id,
+          ...this.moderators(ctx).filter(
+            (u) => u !== m.home_id && u !== m.away_id,
+          ),
+        ]);
+        return { id: disputeId };
+      }),
+    );
+  }
+  async result(
+    access: string,
+    context: BrowserContext,
+    id: string,
+    score: Score,
+    resolve = false,
+  ) {
+    return this.safe(() =>
+      this.sessions.authorized(access, context, async (c, user) => {
+        const ctx = await this.locked(c, id, user.id);
+        const m = ctx.match;
+        const delegated =
+          resolve && (await this.repo.delegated(c, id, user.id));
+        if (!ctx.moderator && !delegated) throw forbidden();
+        // A playing moderator cannot bypass rival confirmation or resolve their own dispute.
+        if (user.id === m.home_id || user.id === m.away_id) throw forbidden();
+        if (resolve) {
+          if (m.status !== 'disputed') throw conflict();
+          await this.repo.resolve(c, id, user.id);
+        } else if (!['pending', 'reported'].includes(m.status))
+          throw conflict();
+        await this.confirmed(
+          c,
+          m,
+          score,
+          user.id,
+          resolve ? 'resolved' : 'direct_result',
+        );
+        return { id, status: 'confirmed' as const };
+      }),
+    );
+  }
+  async delegation(
+    access: string,
+    context: BrowserContext,
+    id: string,
+    publicId: string,
+  ) {
+    return this.safe(() =>
+      this.sessions.authorized(access, context, async (c, user) => {
+        const ctx = await this.locked(c, id, user.id),
+          m = ctx.match;
+        if (ctx.tournament.organizer_id !== user.id) throw forbidden();
+        const moderators = this.moderators(ctx);
+        if (
+          m.status !== 'disputed' ||
+          moderators.length !== 2 ||
+          !moderators.includes(m.home_id) ||
+          !moderators.includes(m.away_id)
+        )
+          throw conflict(
+            'No corresponde un tercero temporal para esta disputa.',
+          );
+        const target = await this.repo.userByPublicId(c, publicId);
+        if (!target || [m.home_id, m.away_id].includes(target)) throw invalid();
+        const dispute = (await this.repo.dispute(c, id))!;
+        await this.repo.delegate(c, dispute.id, user.id, target);
+        await this.repo.audit(c, id, user.id, 'delegated', { publicId });
+        await this.notify(
+          c,
+          m,
+          'match_disputed',
+          `delegated:${dispute.id}:${target}`,
+          [target],
+        );
+        return { disputeId: dispute.id, publicId };
+      }),
+    );
+  }
+
+  async report(
+    access: string,
+    context: BrowserContext,
+    id: string,
+    score: Score,
+    images: EvidenceImageInput[],
+    version?: number,
+  ) {
+    this.score(score);
+    if (!this.storage)
+      throw new ApiError(
+        503,
+        'STORAGE_UNAVAILABLE',
+        'El almacenamiento no está disponible.',
+      );
+    const storage = this.storage;
+    const check = async (c: PoolClient, actor: string) => {
+      const ctx = await this.locked(c, id, actor);
+      this.player(ctx.match, actor);
+      if (version === undefined) {
+        if (ctx.match.status !== 'pending') throw conflict();
+      } else {
+        if (ctx.match.status !== 'reported') throw conflict();
+        const r = await this.reportVersion(c, ctx.match, version);
+        if (r.reporter_id !== actor) throw forbidden();
+      }
+      return ctx;
+    };
+    return this.safe(async () => {
+      await this.sessions.authorized(access, context, async (c, u) => {
+        await check(c, u.id);
+      });
+      const valid = await validateEvidenceImages(images);
+      const keys = valid.map(() => createEvidenceKey());
+      // Durable pre-upload journal survives crashes and rolled-back report transactions.
+      await this.repo.reserveUploads(keys);
+      for (let i = 0; i < valid.length; i++)
+        await storage.upload(keys[i]!, valid[i]!.body, valid[i]!.contentType);
+      return this.sessions.authorized(access, context, async (c, u) => {
+        const ctx = await check(c, u.id),
+          m = ctx.match;
+        const r = await this.repo.saveReport(c, id, u.id, score);
+        if (version !== undefined) await this.repo.obsolete(c, r.id);
+        for (let i = 0; i < keys.length; i++)
+          await this.repo.addEvidence(
+            c,
+            r.id,
+            keys[i]!,
+            valid[i]!.contentType,
+            valid[i]!.size,
+          );
+        await this.repo.consumeUploads(c, keys);
+        await this.repo.status(c, id, 'reported');
+        await this.repo.audit(
+          c,
+          id,
+          u.id,
+          version === undefined ? 'reported' : 'report_edited',
+          { ...score, version: r.version },
+        );
+        await refreshReportNotification(c, {
+          eventKey: `report:${r.id}:v${r.version}`,
+          type: 'result_reported',
+          target: { kind: 'match', id: m.id },
+          recipientIds: [
+            m.home_id === u.id ? m.away_id : m.home_id,
+            ...this.moderators(ctx),
+          ],
+        });
+        return {
+          id,
+          status: 'reported' as const,
+          version: r.version,
+          autoConfirmAt: r.auto_confirm_at.toISOString(),
+        };
+      });
+    });
+  }
+  async reportAccess(
+    access: string,
+    context: BrowserContext,
+    id: string,
+    editing = false,
+  ) {
+    return this.safe(() =>
+      this.sessions.authorized(access, context, async (c, u) => {
+        const { match } = await this.locked(c, id, u.id);
+        this.player(match, u.id);
+        if (match.status !== (editing ? 'reported' : 'pending'))
+          throw conflict();
+        if (editing && (await this.repo.report(c, id))?.reporter_id !== u.id)
+          throw forbidden();
+      }),
+    );
+  }
+
+  async withdraw(c: PoolClient, id: string, userId: string, actor: string) {
+    const ties = await this.repo.ties(c, id);
+    const games = await this.repo.matches(c, id);
+    for (const tie of ties.filter(
+      (t) =>
+        ['playing', 'waiting'].includes(t.status) &&
+        (t.home_id === userId || t.away_id === userId),
+    )) {
+      const winner = tie.home_id === userId ? tie.away_id : tie.home_id;
+      await this.repo.setTie(
+        c,
+        tie.id,
+        tie.home_id,
+        tie.away_id,
+        winner ? 'wo' : 'empty',
+        winner,
+      );
+      for (const m of games.filter(
+        (m) => m.tie_id === tie.id && m.status !== 'confirmed',
+      )) {
+        await this.repo.status(c, m.id, 'wo');
+        await this.repo.endDelegation(c, m.id);
+        await this.repo.audit(c, m.id, actor, 'wo');
+      }
+    }
+    await this.advance(c, id);
+  }
+  async cancel(c: PoolClient, id: string, actor: string) {
+    for (const m of await this.repo.matches(c, id))
+      if (!['confirmed', 'wo', 'cancelled'].includes(m.status)) {
+        await this.repo.status(c, m.id, 'cancelled');
+        await this.repo.endDelegation(c, m.id);
+        await this.repo.audit(c, m.id, actor, 'cancelled');
+      }
+  }
+
+  private async projections(c: PoolClient, id: string) {
+    const ctx = await this.context(c, id, undefined, false);
+    const identity = (uid: string | null) =>
+      ctx.members.find((m) => m.user_id === uid);
+    const view = (m: MatchRow) => ({
+      id: m.id,
+      tournamentId: m.tournament_id,
+      tieId: m.tie_id,
+      leg: m.leg,
+      homePublicId: identity(m.home_id)!.public_id,
+      awayPublicId: identity(m.away_id)!.public_id,
+      homeUsername: identity(m.home_id)!.username,
+      awayUsername: identity(m.away_id)!.username,
+      status: m.status,
+      homeScore: m.home_score,
+      awayScore: m.away_score,
+      confirmedAt: m.confirmed_at?.toISOString() ?? null,
+    });
+    return { ...ctx, identity, view };
+  }
+  private async read<T>(
+    access: string,
+    context: BrowserContext,
+    id: string,
+    work: (
+      c: PoolClient,
+      ctx: Awaited<ReturnType<MatchesService['projections']>>,
+      actor: string,
+    ) => Promise<T>,
+  ) {
+    return this.safe(() =>
+      this.sessions.authorized(
+        access,
+        context,
+        async (c, u) => {
+          const ctx = await this.projections(c, id);
+          if (!ctx.members.some((m) => m.user_id === u.id)) throw missing();
+          return work(c, ctx, u.id);
+        },
+        true,
+      ),
+    );
+  }
+  async bracket(access: string, context: BrowserContext, id: string) {
+    return this.read(access, context, id, (c) => this.bracketView(c, id));
+  }
+  private async bracketView(c: PoolClient, id: string) {
+    const ctx = await this.projections(c, id);
+    const ties = await this.repo.ties(c, id);
+    const rounds = [...new Set(ties.map((t) => t.number))].map((number) => ({
+      number,
+      ties: ties
+        .filter((t) => t.number === number)
+        .map((t) => ({
+          id: t.id,
+          position: t.position,
+          homePublicId: ctx.identity(t.home_id)?.public_id ?? null,
+          awayPublicId: ctx.identity(t.away_id)?.public_id ?? null,
+          winnerPublicId: ctx.identity(t.winner_id)?.public_id ?? null,
+          status: t.status,
+        })),
+    }));
+    const t = ctx.tournament as typeof ctx.tournament & {
+      champion_id?: string;
+      runner_up_id?: string;
+    };
+    return {
+      rounds,
+      championPublicId: ctx.identity(t.champion_id ?? null)?.public_id ?? null,
+      runnerUpPublicId: ctx.identity(t.runner_up_id ?? null)?.public_id ?? null,
+    };
+  }
+  private async listView(
+    c: PoolClient,
+    id: string,
+    q: MatchQuery,
+    spectator = false,
+  ) {
+    const ctx = await this.projections(c, id);
+    const ties = await this.repo.ties(c, id);
+    let rows = await this.repo.matches(c, id);
+    if (q.participant) {
+      const uid = ctx.members.find(
+        (m) => m.public_id === q.participant,
+      )?.user_id;
+      rows = rows.filter((m) => m.home_id === uid || m.away_id === uid);
+    }
+    if (q.status) rows = rows.filter((m) => m.status === q.status);
+    if (q.round)
+      rows = rows.filter(
+        (m) => ties.find((t) => t.id === m.tie_id)?.number === q.round,
+      );
+    if (spectator)
+      rows = rows.filter((m) =>
+        ['confirmed', 'wo', 'cancelled'].includes(m.status),
+      );
+    return {
+      page: q.page,
+      limit: q.limit,
+      total: rows.length,
+      items: rows.slice((q.page - 1) * q.limit, q.page * q.limit).map(ctx.view),
+    };
+  }
+  async list(
+    access: string,
+    context: BrowserContext,
+    id: string,
+    q: MatchQuery,
+  ) {
+    return this.read(access, context, id, (c) => this.listView(c, id, q));
+  }
+  async spectator(code: string, q?: MatchQuery) {
+    return this.safe(() =>
+      this.repo.transaction(async (c) => {
+        const t = await this.tournaments.competitionByCode(c, code);
+        if (!t || t.status === 'draft') throw missing();
+        return q ? this.listView(c, t.id, q, true) : this.bracketView(c, t.id);
+      }),
+    );
+  }
+  async detail(access: string, context: BrowserContext, id: string) {
+    return this.safe(() =>
+      this.sessions.authorized(
+        access,
+        context,
+        async (c, u) => {
+          const m = await this.repo.match(c, id);
+          if (!m) throw missing();
+          const ctx = await this.projections(c, m.tournament_id);
+          const member = ctx.members.find((p) => p.user_id === u.id),
+            delegated = await this.repo.delegated(c, id, u.id);
+          if (!member && !delegated) throw missing();
+          const moderator =
+            member?.status === 'active' &&
+            (member.is_collaborator || u.id === ctx.tournament.organizer_id);
+          const privateView =
+            moderator || delegated || m.home_id === u.id || m.away_id === u.id;
+          const r = privateView ? await this.repo.report(c, id) : undefined;
+          const d = privateView ? await this.repo.dispute(c, id) : undefined;
+          return {
+            ...ctx.view(m),
+            ...(r
+              ? {
+                  report: {
+                    version: r.version,
+                    homeScore: r.home_score,
+                    awayScore: r.away_score,
+                    autoConfirmAt: r.auto_confirm_at.toISOString(),
+                    reporterPublicId: ctx.identity(r.reporter_id)!.public_id,
+                  },
+                }
+              : {}),
+            ...(d
+              ? {
+                  dispute: {
+                    id: d.id,
+                    reason: await this.repo.disputeReason(c, id),
+                  },
+                }
+              : {}),
+          };
+        },
+        true,
+      ),
+    );
+  }
+  async evidence(access: string, context: BrowserContext, id: string) {
+    return this.safe(() =>
+      this.sessions.authorized(
+        access,
+        context,
+        async (c, u) => {
+          const m = await this.repo.match(c, id);
+          if (!m) throw missing();
+          const ctx = await this.context(c, m.tournament_id, u.id, false);
+          if (
+            !ctx.moderator &&
+            u.id !== m.home_id &&
+            u.id !== m.away_id &&
+            !(await this.repo.delegated(c, id, u.id))
+          )
+            throw forbidden();
+          if (ctx.tournament.status === 'finished') return { items: [] };
+          if (!this.storage)
+            throw new ApiError(
+              503,
+              'STORAGE_UNAVAILABLE',
+              'El almacenamiento no está disponible.',
+            );
+          const items = [];
+          for (const e of await this.repo.evidence(c, id))
+            items.push({
+              id: e.id,
+              contentType: e.content_type,
+              size: e.size,
+              ...(await this.storage.signedUrl(e.object_key)),
+            });
+          return { items };
+        },
+        true,
+      ),
+    );
+  }
+  async audit(
+    access: string,
+    context: BrowserContext,
+    id: string,
+    q: { page: number; limit: number },
+  ) {
+    return this.safe(() =>
+      this.sessions.authorized(
+        access,
+        context,
+        async (c, u) => {
+          const m = await this.repo.match(c, id);
+          if (!m) throw missing();
+          const ctx = await this.context(c, m.tournament_id, u.id, false);
+          if (!ctx.moderator && u.id !== m.home_id && u.id !== m.away_id)
+            throw forbidden();
+          return {
+            page: q.page,
+            limit: q.limit,
+            items: (
+              await this.repo.audits(c, id, q.limit, (q.page - 1) * q.limit)
+            ).map((a) => ({
+              id: a.id,
+              action: a.action,
+              data: a.data,
+              actorPublicId: a.actor_public_id,
+              createdAt: a.created_at.toISOString(),
+            })),
+          };
+        },
+        true,
+      ),
+    );
+  }
+  async autoConfirm() {
+    return this.safe(async () => {
+      const due = await this.repo.transaction((c) => this.repo.due(c));
+      let confirmed = 0;
+      for (const { id } of due)
+        await this.repo.transaction(async (c) => {
+          const ctx = await this.lockedForJob(c, id);
+          if (!ctx) return;
+          const r = await this.repo.report(c, id);
+          if (
+            ctx.status !== 'reported' ||
+            !r ||
+            !(await this.repo.expired(c, id))
+          )
+            return;
+          await this.confirmed(
+            c,
+            ctx,
+            { homeScore: r.home_score, awayScore: r.away_score },
+            null,
+            'auto_confirmed',
+          );
+          confirmed++;
+        });
+      return { confirmed };
+    });
+  }
+  private async lockedForJob(c: PoolClient, id: string) {
+    const m = await this.repo.match(c, id);
+    if (!m) return;
+    const t = await this.tournaments.competitionContext(c, m.tournament_id);
+    if (t.status !== 'in_progress') return;
+    return this.repo.match(c, id);
+  }
+  async cleanupEvidence() {
+    if (!this.storage) return { deleted: 0 };
+    const storage = this.storage;
+    let deleted = 0;
+    await this.repo.transaction(async (c) => {
+      for (const e of await this.repo.garbage(c)) {
+        await storage.delete(e.object_key);
+        await this.repo.deleted(c, e.id);
+        deleted++;
+      }
+      for (const key of await this.repo.orphanUploads(c)) {
+        await storage.delete(key);
+        await this.repo.consumeUploads(c, [key]);
+        deleted++;
+      }
+    });
+    return { deleted };
+  }
+  async runJob(job: 'auto_confirm' | 'evidence_cleanup') {
+    try {
+      const result =
+        job === 'auto_confirm'
+          ? await this.autoConfirm()
+          : await this.cleanupEvidence();
+      await this.repo.jobRun(
+        job,
+        true,
+        'confirmed' in result ? result.confirmed : result.deleted,
+      );
+      return result;
+    } catch (error) {
+      await this.repo.jobRun(job, false, 0);
+      throw error;
+    }
+  }
+}

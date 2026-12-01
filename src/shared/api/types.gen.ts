@@ -4,6 +4,145 @@ export type ClientOptions = {
     baseUrl: 'http://localhost:3000/api/v1' | (string & {});
 };
 
+export type SeedingResponse = {
+    mode: 'random' | 'manual';
+    memberIds: Array<string>;
+};
+
+export type MatchStatus = 'blocked' | 'pending' | 'reported' | 'confirmed' | 'disputed' | 'cancelled' | 'wo';
+
+export type Score = number;
+
+export type ReportVersion = number;
+
+export type SeedingRequest = {
+    mode: 'random';
+} | {
+    mode: 'manual';
+    /**
+     * Conjunto exacto y ordenado de UUID de membresías participantes activas.
+     */
+    memberIds: Array<string>;
+};
+
+export type MatchScoreRequest = {
+    homeScore: Score;
+    awayScore: Score;
+};
+
+/**
+ * Campos evidence repetidos; 1 o 2 archivos PNG/JPEG reales, máximo 5242880 bytes cada uno.
+ */
+export type EvidenceUpload = Array<Blob | File>;
+
+export type MatchReportRequest = {
+    homeScore: Score;
+    awayScore: Score;
+    evidence: EvidenceUpload;
+};
+
+export type MatchReportUpdateRequest = {
+    version: ReportVersion;
+    homeScore: Score;
+    awayScore: Score;
+    evidence: EvidenceUpload;
+};
+
+export type MatchVersionRequest = {
+    version: ReportVersion;
+};
+
+export type MatchDisputeRequest = {
+    version: ReportVersion;
+    reason: string;
+};
+
+export type MatchDelegationRequest = {
+    publicId: string;
+};
+
+/**
+ * Proyección compartible sin reporte, motivo de disputa ni evidencias.
+ */
+export type MatchView = {
+    id: string;
+    tournamentId: string;
+    tieId: string;
+    /**
+     * 1 ida, 2 vuelta; 3 y siguientes partidos adicionales de desempate.
+     */
+    leg: number;
+    homePublicId: string;
+    awayPublicId: string;
+    homeUsername: string;
+    awayUsername: string;
+    status: MatchStatus;
+    homeScore: number | null;
+    awayScore: number | null;
+    confirmedAt: string | null;
+};
+
+export type MatchDetail = MatchView & {
+    report?: {
+        version: ReportVersion;
+        homeScore: Score;
+        awayScore: Score;
+        autoConfirmAt: string;
+        reporterPublicId: string;
+    };
+    dispute?: {
+        id: string;
+        reason: string;
+    };
+};
+
+export type MatchesPage = {
+    page: number;
+    limit: number;
+    total: number;
+    items: Array<MatchView>;
+};
+
+export type Bracket = {
+    championPublicId: string | null;
+    runnerUpPublicId: string | null;
+    rounds: Array<{
+        number: number;
+        ties: Array<{
+            id: string;
+            position: number;
+            homePublicId: string | null;
+            awayPublicId: string | null;
+            winnerPublicId: string | null;
+            status: 'waiting' | 'playing' | 'resolved' | 'bye' | 'wo' | 'empty';
+        }>;
+    }>;
+};
+
+export type MatchEvidence = {
+    items: Array<{
+        id: string;
+        contentType: 'image/png' | 'image/jpeg';
+        size: number;
+        url: string;
+        expiresAt: string;
+    }>;
+};
+
+export type MatchAuditPage = {
+    page: number;
+    limit: number;
+    items: Array<{
+        id: string;
+        action: string;
+        actorPublicId: string | null;
+        data: {
+            [key: string]: unknown;
+        };
+        createdAt: string;
+    }>;
+};
+
 /**
  * Datos del torneo sin códigos capability, propietario privado, correos ni evidencias.
  */
@@ -439,6 +578,17 @@ export type UsersPageWritable = {
     nextCursor: string | null;
 };
 
+export type MatchId = string;
+
+/**
+ * UUID public_id del jugador, no publicNumber ni UUID de membresía.
+ */
+export type MatchParticipant = string;
+
+export type MatchRound = number;
+
+export type MatchStatus2 = MatchStatus;
+
 export type TournamentId = string;
 
 /**
@@ -467,6 +617,12 @@ export type CsrfBootstrapOrigin = string;
  * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
  */
 export type BrowserOrigin = string;
+
+export type MatchScore = MatchScoreRequest;
+
+export type MatchReport = MatchReportRequest;
+
+export type MatchReportUpdate = MatchReportUpdateRequest;
 
 /**
  * Sin cuerpo o JSON vacío; no se admiten campos ni parámetros query. Máximo 1 KiB.
@@ -2371,7 +2527,7 @@ export type StartTournamentErrors = {
      */
     404: ApiError;
     /**
-     * COMPETITION_NOT_AVAILABLE en abierto o TOURNAMENT_STATE_CONFLICT en otro estado; sin cambios persistidos.
+     * Formato aún no disponible, estado o número de participantes incompatible; sin cambios persistidos.
      */
     409: ApiError;
     /**
@@ -2397,3 +2553,830 @@ export type StartTournamentErrors = {
 };
 
 export type StartTournamentError = StartTournamentErrors[keyof StartTournamentErrors];
+
+export type StartTournamentResponses = {
+    /**
+     * Detalle privado del torneo según permisos actuales del solicitante.
+     */
+    200: TournamentDetail;
+};
+
+export type StartTournamentResponse = StartTournamentResponses[keyof StartTournamentResponses];
+
+export type GetTournamentBracketData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/tournaments/{id}/bracket';
+};
+
+export type GetTournamentBracketErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type GetTournamentBracketError = GetTournamentBracketErrors[keyof GetTournamentBracketErrors];
+
+export type GetTournamentBracketResponses = {
+    /**
+     * Cuadro eliminatorio sin información privada de reportes o disputas.
+     */
+    200: Bracket;
+};
+
+export type GetTournamentBracketResponse = GetTournamentBracketResponses[keyof GetTournamentBracketResponses];
+
+export type ListTournamentMatchesData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: {
+        page?: number;
+        limit?: number;
+        /**
+         * UUID public_id del jugador, no publicNumber ni UUID de membresía.
+         */
+        participant?: string;
+        round?: number;
+        status?: MatchStatus;
+    };
+    url: '/tournaments/{id}/matches';
+};
+
+export type ListTournamentMatchesErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type ListTournamentMatchesError = ListTournamentMatchesErrors[keyof ListTournamentMatchesErrors];
+
+export type ListTournamentMatchesResponses = {
+    /**
+     * Página de partidos sin reportes ni motivos de disputa.
+     */
+    200: MatchesPage;
+};
+
+export type ListTournamentMatchesResponse = ListTournamentMatchesResponses[keyof ListTournamentMatchesResponses];
+
+export type SetTournamentSeedingData = {
+    body: SeedingRequest;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/tournaments/{id}/seeding';
+};
+
+export type SetTournamentSeedingErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * Estado incompatible o versión obsoleta; no aplica cambios ni modifica resultados confirmados.
+     */
+    409: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type SetTournamentSeedingError = SetTournamentSeedingErrors[keyof SetTournamentSeedingErrors];
+
+export type SetTournamentSeedingResponses = {
+    /**
+     * Siembra guardada con el orden efectivo de membresías.
+     */
+    200: SeedingResponse;
+};
+
+export type SetTournamentSeedingResponse = SetTournamentSeedingResponses[keyof SetTournamentSeedingResponses];
+
+export type SpectateTournamentBracketData = {
+    body?: never;
+    path: {
+        /**
+         * Código opaco de acceso por enlace; no registrar ni publicar en catálogos.
+         */
+        code: TournamentCode;
+    };
+    query?: never;
+    url: '/tournaments/spectate/{code}/bracket';
+};
+
+export type SpectateTournamentBracketErrors = {
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type SpectateTournamentBracketError = SpectateTournamentBracketErrors[keyof SpectateTournamentBracketErrors];
+
+export type SpectateTournamentBracketResponses = {
+    /**
+     * Cuadro eliminatorio sin información privada de reportes o disputas.
+     */
+    200: Bracket;
+};
+
+export type SpectateTournamentBracketResponse = SpectateTournamentBracketResponses[keyof SpectateTournamentBracketResponses];
+
+export type SpectateTournamentMatchesData = {
+    body?: never;
+    path: {
+        /**
+         * Código opaco de acceso por enlace; no registrar ni publicar en catálogos.
+         */
+        code: TournamentCode;
+    };
+    query?: {
+        page?: number;
+        limit?: number;
+        /**
+         * UUID public_id del jugador, no publicNumber ni UUID de membresía.
+         */
+        participant?: string;
+        round?: number;
+        status?: MatchStatus;
+    };
+    url: '/tournaments/spectate/{code}/matches';
+};
+
+export type SpectateTournamentMatchesErrors = {
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type SpectateTournamentMatchesError = SpectateTournamentMatchesErrors[keyof SpectateTournamentMatchesErrors];
+
+export type SpectateTournamentMatchesResponses = {
+    /**
+     * Página de partidos sin reportes ni motivos de disputa.
+     */
+    200: MatchesPage;
+};
+
+export type SpectateTournamentMatchesResponse = SpectateTournamentMatchesResponses[keyof SpectateTournamentMatchesResponses];
+
+export type GetMatchData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/matches/{id}';
+};
+
+export type GetMatchErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Partido o recurso solicitado inexistente o no accesible.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type GetMatchError = GetMatchErrors[keyof GetMatchErrors];
+
+export type GetMatchResponses = {
+    /**
+     * Detalle del partido con proyección privada solo si está autorizado.
+     */
+    200: MatchDetail;
+};
+
+export type GetMatchResponse = GetMatchResponses[keyof GetMatchResponses];
+
+export type UpdateMatchReportData = {
+    body: MatchReportUpdate;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/matches/{id}/report';
+};
+
+export type UpdateMatchReportErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Partido o recurso solicitado inexistente o no accesible.
+     */
+    404: ApiError;
+    /**
+     * Estado incompatible o versión obsoleta; no aplica cambios ni modifica resultados confirmados.
+     */
+    409: ApiError;
+    /**
+     * PAYLOAD_TOO_LARGE; archivo o petición demasiado grandes.
+     */
+    413: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; formato de imagen no admitido.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type UpdateMatchReportError = UpdateMatchReportErrors[keyof UpdateMatchReportErrors];
+
+export type UpdateMatchReportResponses = {
+    /**
+     * Reporte guardado y nueva versión con vencimiento de 24 horas.
+     */
+    200: {
+        id: string;
+        status: 'reported';
+        version: ReportVersion;
+        autoConfirmAt: string;
+    };
+};
+
+export type UpdateMatchReportResponse = UpdateMatchReportResponses[keyof UpdateMatchReportResponses];
+
+export type ReportMatchData = {
+    body: MatchReport;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/matches/{id}/report';
+};
+
+export type ReportMatchErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Partido o recurso solicitado inexistente o no accesible.
+     */
+    404: ApiError;
+    /**
+     * Estado incompatible o versión obsoleta; no aplica cambios ni modifica resultados confirmados.
+     */
+    409: ApiError;
+    /**
+     * PAYLOAD_TOO_LARGE; archivo o petición demasiado grandes.
+     */
+    413: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; formato de imagen no admitido.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type ReportMatchError = ReportMatchErrors[keyof ReportMatchErrors];
+
+export type ReportMatchResponses = {
+    /**
+     * Reporte guardado y nueva versión con vencimiento de 24 horas.
+     */
+    200: {
+        id: string;
+        status: 'reported';
+        version: ReportVersion;
+        autoConfirmAt: string;
+    };
+};
+
+export type ReportMatchResponse = ReportMatchResponses[keyof ReportMatchResponses];
+
+export type ConfirmMatchData = {
+    body: MatchVersionRequest;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/matches/{id}/confirm';
+};
+
+export type ConfirmMatchErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Partido o recurso solicitado inexistente o no accesible.
+     */
+    404: ApiError;
+    /**
+     * Estado incompatible o versión obsoleta; no aplica cambios ni modifica resultados confirmados.
+     */
+    409: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type ConfirmMatchError = ConfirmMatchErrors[keyof ConfirmMatchErrors];
+
+export type ConfirmMatchResponses = {
+    /**
+     * Resultado confirmado e inmutable; avance competitivo aplicado atómicamente.
+     */
+    200: {
+        id: string;
+        status: 'confirmed';
+    };
+};
+
+export type ConfirmMatchResponse = ConfirmMatchResponses[keyof ConfirmMatchResponses];
+
+export type DisputeMatchData = {
+    body: MatchDisputeRequest;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/matches/{id}/dispute';
+};
+
+export type DisputeMatchErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Partido o recurso solicitado inexistente o no accesible.
+     */
+    404: ApiError;
+    /**
+     * Estado incompatible o versión obsoleta; no aplica cambios ni modifica resultados confirmados.
+     */
+    409: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type DisputeMatchError = DisputeMatchErrors[keyof DisputeMatchErrors];
+
+export type DisputeMatchResponses = {
+    /**
+     * Identificador de la disputa creada.
+     */
+    200: {
+        id: string;
+    };
+};
+
+export type DisputeMatchResponse = DisputeMatchResponses[keyof DisputeMatchResponses];
+
+export type ResolveMatchDisputeData = {
+    body: MatchScore;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/matches/{id}/resolve';
+};
+
+export type ResolveMatchDisputeErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Partido o recurso solicitado inexistente o no accesible.
+     */
+    404: ApiError;
+    /**
+     * Estado incompatible o versión obsoleta; no aplica cambios ni modifica resultados confirmados.
+     */
+    409: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type ResolveMatchDisputeError = ResolveMatchDisputeErrors[keyof ResolveMatchDisputeErrors];
+
+export type ResolveMatchDisputeResponses = {
+    /**
+     * Resultado confirmado e inmutable; avance competitivo aplicado atómicamente.
+     */
+    200: {
+        id: string;
+        status: 'confirmed';
+    };
+};
+
+export type ResolveMatchDisputeResponse = ResolveMatchDisputeResponses[keyof ResolveMatchDisputeResponses];
+
+export type SetMatchResultData = {
+    body: MatchScore;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/matches/{id}/result';
+};
+
+export type SetMatchResultErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Partido o recurso solicitado inexistente o no accesible.
+     */
+    404: ApiError;
+    /**
+     * Estado incompatible o versión obsoleta; no aplica cambios ni modifica resultados confirmados.
+     */
+    409: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type SetMatchResultError = SetMatchResultErrors[keyof SetMatchResultErrors];
+
+export type SetMatchResultResponses = {
+    /**
+     * Resultado confirmado e inmutable; avance competitivo aplicado atómicamente.
+     */
+    200: {
+        id: string;
+        status: 'confirmed';
+    };
+};
+
+export type SetMatchResultResponse = SetMatchResultResponses[keyof SetMatchResultResponses];
+
+export type DelegateMatchDisputeData = {
+    body: MatchDelegationRequest;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/matches/{id}/delegation';
+};
+
+export type DelegateMatchDisputeErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Partido o recurso solicitado inexistente o no accesible.
+     */
+    404: ApiError;
+    /**
+     * Estado incompatible o versión obsoleta; no aplica cambios ni modifica resultados confirmados.
+     */
+    409: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type DelegateMatchDisputeError = DelegateMatchDisputeErrors[keyof DelegateMatchDisputeErrors];
+
+export type DelegateMatchDisputeResponses = {
+    /**
+     * Tercero temporal designado para esta disputa.
+     */
+    200: {
+        disputeId: string;
+        publicId: string;
+    };
+};
+
+export type DelegateMatchDisputeResponse = DelegateMatchDisputeResponses[keyof DelegateMatchDisputeResponses];
+
+export type GetMatchEvidenceData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/matches/{id}/evidence';
+};
+
+export type GetMatchEvidenceErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Partido o recurso solicitado inexistente o no accesible.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type GetMatchEvidenceError = GetMatchEvidenceErrors[keyof GetMatchEvidenceErrors];
+
+export type GetMatchEvidenceResponses = {
+    /**
+     * Evidencias privadas disponibles con URL de corta duración.
+     */
+    200: MatchEvidence;
+};
+
+export type GetMatchEvidenceResponse = GetMatchEvidenceResponses[keyof GetMatchEvidenceResponses];
+
+export type GetMatchAuditData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: {
+        page?: number;
+        limit?: number;
+    };
+    url: '/matches/{id}/audit';
+};
+
+export type GetMatchAuditErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Partido o recurso solicitado inexistente o no accesible.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type GetMatchAuditError = GetMatchAuditErrors[keyof GetMatchAuditErrors];
+
+export type GetMatchAuditResponses = {
+    /**
+     * Página de acciones auditadas del partido.
+     */
+    200: MatchAuditPage;
+};
+
+export type GetMatchAuditResponse = GetMatchAuditResponses[keyof GetMatchAuditResponses];

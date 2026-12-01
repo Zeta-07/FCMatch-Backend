@@ -8,6 +8,12 @@ import type {
 } from '../types.js';
 
 export class MatchesRepository {
+  async endDelegation(c: PoolClient, match: string) {
+    await c.query(
+      `UPDATE fcmatch.moderation_delegations SET ended_at=clock_timestamp() WHERE dispute_id=(SELECT id FROM fcmatch.disputes WHERE match_id=$1) AND ended_at IS NULL`,
+      [match],
+    );
+  }
   constructor(readonly pool: Pool) {}
   async transaction<T>(work: (client: PoolClient) => Promise<T>) {
     const client = await this.pool.connect();
@@ -194,7 +200,7 @@ export class MatchesRepository {
     return (
       (
         await c.query(
-          `SELECT 1 FROM fcmatch.moderation_delegations d JOIN fcmatch.disputes s ON s.id=d.dispute_id WHERE s.match_id=$1 AND d.user_id=$2 AND s.resolved_at IS NULL AND d.ended_at IS NULL`,
+          `SELECT 1 FROM fcmatch.moderation_delegations d JOIN fcmatch.disputes s ON s.id=d.dispute_id JOIN fcmatch.matches m ON m.id=s.match_id JOIN fcmatch.tournaments t ON t.id=m.tournament_id WHERE s.match_id=$1 AND d.user_id=$2 AND s.resolved_at IS NULL AND d.ended_at IS NULL AND m.status='disputed' AND t.status='in_progress'`,
           [match, actor],
         )
       ).rowCount === 1
@@ -310,7 +316,7 @@ export class MatchesRepository {
   async garbage(c: PoolClient) {
     return (
       await c.query<EvidenceRow>(
-        `SELECT e.* FROM fcmatch.evidence_files e JOIN fcmatch.match_reports r ON r.id=e.report_id JOIN fcmatch.matches m ON m.id=r.match_id JOIN fcmatch.tournaments t ON t.id=m.tournament_id WHERE e.deleted_at IS NULL AND (e.obsolete OR t.status='finished') ORDER BY e.created_at,e.id LIMIT 100 FOR UPDATE OF e SKIP LOCKED`,
+        `SELECT e.* FROM fcmatch.evidence_files e JOIN fcmatch.match_reports r ON r.id=e.report_id JOIN fcmatch.matches m ON m.id=r.match_id JOIN fcmatch.tournaments t ON t.id=m.tournament_id WHERE e.deleted_at IS NULL AND t.status='finished' ORDER BY e.created_at,e.id LIMIT 100 FOR UPDATE OF e SKIP LOCKED`,
       )
     ).rows;
   }

@@ -132,7 +132,7 @@ function fields(value: Schema, seen = new Set<string>()): string[] {
   ];
 }
 
-test('contrato API: conserva identidad/notificaciones y limita la ampliación a torneos Fase 4', () => {
+test('contrato API: conserva identidad/notificaciones y limita la ampliación a Fase 5 Backend', () => {
   const ids = Object.values(contract.paths).flatMap((path) =>
     operationEntries(path).map(([, item]) => item.operationId),
   );
@@ -177,6 +177,21 @@ test('contrato API: conserva identidad/notificaciones y limita la ampliación a 
       'transferTournament',
       'cancelTournament',
       'startTournament',
+      'getTournamentBracket',
+      'listTournamentMatches',
+      'setTournamentSeeding',
+      'spectateTournamentBracket',
+      'spectateTournamentMatches',
+      'getMatch',
+      'reportMatch',
+      'updateMatchReport',
+      'confirmMatch',
+      'disputeMatch',
+      'resolveMatchDispute',
+      'setMatchResult',
+      'delegateMatchDispute',
+      'getMatchEvidence',
+      'getMatchAudit',
     ].sort(),
   );
   assert.equal(new Set(ids).size, ids.length);
@@ -212,7 +227,8 @@ test('contrato API: conserva identidad/notificaciones y limita la ampliación a 
           '/notifications/read-all',
           '/notifications/read',
         ].includes(path) ||
-        (path.startsWith('/tournaments') && path !== '/tournaments/{id}/start');
+        path.startsWith('/tournaments') ||
+        path.startsWith('/matches');
       assert.equal(
         item['x-implementation-status'],
         implemented ? 'implemented' : 'planned',
