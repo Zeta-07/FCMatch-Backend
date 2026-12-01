@@ -224,3 +224,20 @@ test('partidos HTTP: GET públicos por capability; filtros y mutaciones son estr
     .send('x')
     .expect(415);
 });
+
+test('partidos HTTP: limitación de cargas conserva error JSON uniforme en español', async () => {
+  const f = await fixture(),
+    path = `/matches/${randomUUID()}/report`;
+  for (let i = 0; i < 30; i++)
+    await request(f.app)
+      .post(path)
+      .set('Origin', 'http://localhost:4200')
+      .expect(403);
+  const limited = await request(f.app)
+    .post(path)
+    .set('Origin', 'http://localhost:4200')
+    .expect(429);
+  assert.equal(limited.body.error.code, 'RATE_LIMITED');
+  assert.deepEqual(limited.body.error.details, []);
+  assert.equal(limited.headers['retry-after'], '900');
+});

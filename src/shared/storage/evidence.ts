@@ -21,7 +21,11 @@ export type ValidatedEvidenceImage = {
 };
 
 export interface EvidenceStorage {
-  upload(key: string, body: Buffer, contentType: string): Promise<void>;
+  upload(
+    key: string,
+    body: Buffer,
+    contentType: string,
+  ): Promise<{ size: number } | void>;
   signedUrl(key: string): Promise<{ url: string; expiresAt: string }>;
   delete(key: string): Promise<void>;
 }
@@ -159,7 +163,11 @@ export class S3EvidenceStorage implements EvidenceStorage {
     });
   }
 
-  async upload(key: string, body: Buffer, contentType: string): Promise<void> {
+  async upload(
+    key: string,
+    body: Buffer,
+    contentType: string,
+  ): Promise<{ size: number }> {
     validateKey(key);
     // Nunca confiar en que el consumidor ya llamó al validador.
     const [image] = await validateEvidenceImages([{ body, contentType }]);
@@ -173,6 +181,7 @@ export class S3EvidenceStorage implements EvidenceStorage {
         IfNoneMatch: '*',
       }),
     );
+    return { size: image!.size };
   }
 
   // El servicio de dominio debe autorizar al solicitante ANTES de llamar aquí.

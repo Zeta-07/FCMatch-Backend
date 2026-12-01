@@ -16,6 +16,7 @@ import { TournamentsRepository } from '../../src/modules/tournaments/repository/
 import { TournamentsService } from '../../src/modules/tournaments/service/tournaments.js';
 import { MatchesRepository } from '../../src/modules/matches/repository/matches.js';
 import { MatchesService } from '../../src/modules/matches/service/matches.js';
+import type { EvidenceRow } from '../../src/modules/matches/types.js';
 
 const base = loadConfig();
 let pool: Pool;
@@ -34,9 +35,9 @@ before(async () => {
   assert.ok(base.TEST_DATABASE_URL);
   const url = new URL(base.TEST_DATABASE_URL);
   // Deliberately refuse personal/default databases, even if .env was loaded by mistake.
-  assert.equal(url.hostname, '127.0.0.1');
-  assert.equal(url.port, '5546');
-  assert.equal(url.pathname, '/fcmatch_phase4_test');
+  assert.ok(['127.0.0.1', 'localhost'].includes(url.hostname));
+  assert.ok(url.pathname.endsWith('_test'));
+  assert.ok(!['5550', '5433'].includes(url.port));
   assert.notEqual(url.pathname, new URL(base.DATABASE_URL).pathname);
   await runner({
     databaseUrl: base.TEST_DATABASE_URL,
@@ -71,6 +72,7 @@ after(async () => {
 async function fixture(label = 'Eliminatoria Fase 5') {
   const client = await pool.connect();
   await client.query('BEGIN');
+  const tournamentIds: string[] = [];
   let sequence = 0;
   async function transaction<T>(
     work: (c: PoolClient) => Promise<T>,
@@ -89,6 +91,23 @@ async function fixture(label = 'Eliminatoria Fase 5') {
   }
   // Only the transaction boundary changes. Every repository query/constraint/trigger runs in PG.
   class RollbackMatchesRepository extends MatchesRepository {
+    // Fake storage must never mark objects from another real-storage suite deleted.
+    override async garbage(c: PoolClient) {
+      return (
+        await c.query<EvidenceRow>(
+          `SELECT e.* FROM fcmatch.evidence_files e JOIN fcmatch.match_reports r ON r.id=e.report_id JOIN fcmatch.matches m ON m.id=r.match_id JOIN fcmatch.tournaments t ON t.id=m.tournament_id WHERE e.deleted_at IS NULL AND t.status='finished' AND t.id=ANY($1::uuid[]) ORDER BY e.created_at,e.id LIMIT 100 FOR UPDATE OF e SKIP LOCKED`,
+          [tournamentIds],
+        )
+      ).rows;
+    }
+    override async due(c: PoolClient) {
+      return (
+        await c.query<{ id: string }>(
+          `SELECT m.id FROM fcmatch.matches m JOIN fcmatch.match_reports r ON r.match_id=m.id JOIN fcmatch.tournaments t ON t.id=m.tournament_id WHERE m.status='reported' AND t.status='in_progress' AND r.auto_confirm_at<=clock_timestamp() AND t.id=ANY($1::uuid[]) ORDER BY r.auto_confirm_at,m.id LIMIT 100`,
+          [tournamentIds],
+        )
+      ).rows;
+    }
     override transaction<T>(work: (c: PoolClient) => Promise<T>) {
       return transaction(work);
     }
@@ -160,6 +179,7 @@ async function fixture(label = 'Eliminatoria Fase 5') {
       maxParticipants: count,
       startDate: '2099-01-01T00:00:00.000Z',
     });
+    tournamentIds.push(t.id);
     assert.ok(t.inviteCode);
     const players = ownerPlaying ? [owner] : [];
     while (players.length < count) players.push(await user());
@@ -205,7 +225,7 @@ async function fixture(label = 'Eliminatoria Fase 5') {
     signed,
     storage,
     async persist() {
-      // Explicit opt-in ONLY for the UUID-labelled concurrency dataset in guarded PG5546 _test.
+      // Explicit opt-in ONLY for the UUID-labelled concurrency dataset in the guarded _test DB.
       // Immutable confirmed results/audit remain synthetic test history; never personal datasets.
       await client.query('COMMIT');
       await client.query('BEGIN');
@@ -230,6 +250,106 @@ function rejects(promise: Promise<unknown>, status: number, code?: string) {
     return true;
   });
 }
+
+test('siembra PG: nuevas altas no sustituyen silenciosamente un orden previamente elegido', async () => {
+  const f = await fixture();
+  try {
+    const t = await f.tournament(9),
+      last = t.players[8]!;
+    await f.tournaments.remove(last.id, context, t.id, t.memberIds[8]!, {
+      reason: 'withdrawn',
+      confirm: true,
+    });
+    const newcomer = await f.user();
+    await f.tournaments.join(newcomer.id, context, t.id, {
+      code: t.inviteCode,
+    });
+    await rejects(f.tournaments.start(t.owner.id, context, t.id), 409);
+    assert.equal((await f.repo.matches(f.client, t.id)).length, 0);
+    await f.matches.seeding(t.owner.id, context, t.id, { mode: 'random' });
+    assert.equal(
+      (await f.tournaments.start(t.owner.id, context, t.id)).status,
+      'in_progress',
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test('reporte PG: preflight distingue creación, autor de edición y partido bloqueado', async () => {
+  const f = await fixture();
+  try {
+    const t = await f.started(),
+      m = await f.pending(t.id);
+    await f.matches.reportAccess(m.home_id, context, m.id);
+    await rejects(f.matches.reportAccess(m.home_id, context, m.id, true), 409);
+    await f.matches.report(
+      m.home_id,
+      context,
+      m.id,
+      { homeScore: 1, awayScore: 0 },
+      [{ body: png, contentType: 'image/png' }],
+    );
+    await rejects(f.matches.reportAccess(m.away_id, context, m.id, true), 403);
+    await rejects(f.matches.reportAccess(m.home_id, context, m.id), 409);
+    await f.matches.reportAccess(m.home_id, context, m.id, true);
+  } finally {
+    await f.close();
+  }
+});
+
+test('jobs PG: registra fallo, conserva metadatos y reintenta limpieza de forma idempotente', async () => {
+  const f = await fixture();
+  try {
+    const t = await f.started(),
+      m = await f.pending(t.id);
+    await f.matches.report(
+      m.home_id,
+      context,
+      m.id,
+      { homeScore: 1, awayScore: 0 },
+      [image()],
+    );
+    await f.client.query(
+      `UPDATE fcmatch.tournaments SET status='finished' WHERE id=$1`,
+      [t.id],
+    );
+    const before = (
+      await f.client.query<{ id: string }>(
+        'SELECT id FROM fcmatch.competition_job_runs',
+      )
+    ).rows.map((r) => r.id);
+    const remove = f.storage.delete.bind(f.storage);
+    f.storage.delete = async () => {
+      throw new Error('Fallo transitorio sintético.');
+    };
+    await assert.rejects(f.matches.runJob('evidence_cleanup'));
+    assert.equal((await f.repo.evidence(f.client, m.id)).length, 1);
+    assert.equal(f.objects.size, 1);
+    f.storage.delete = remove;
+    assert.deepEqual(await f.matches.runJob('evidence_cleanup'), {
+      deleted: 1,
+    });
+    assert.deepEqual(await f.matches.runJob('evidence_cleanup'), {
+      deleted: 0,
+    });
+    assert.equal(f.objects.size, 0);
+    const runs = await f.client.query<{
+      succeeded: boolean;
+      processed: number;
+    }>(
+      `SELECT succeeded,processed FROM fcmatch.competition_job_runs WHERE NOT(id=ANY($1::uuid[])) ORDER BY created_at,id`,
+      [before],
+    );
+    assert.deepEqual(runs.rows, [
+      { succeeded: false, processed: 0 },
+      { succeeded: true, processed: 1 },
+      { succeeded: true, processed: 0 },
+    ]);
+  } finally {
+    await f.close();
+  }
+});
 
 for (const count of [8, 9, 64]) {
   test(`eliminatoria PG: ${count} jugadores, byes mejores siembras, ida/vuelta hasta campeón`, async () => {

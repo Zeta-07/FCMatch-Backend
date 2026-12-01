@@ -192,6 +192,10 @@ export class MatchesService {
     const manual =
       players.every((m) => m.seed !== null) &&
       new Set(players.map((m) => m.seed)).size === players.length;
+    if (!manual && players.some((m) => m.seed !== null))
+      throw conflict(
+        'La inscripción cambió. Actualiza la siembra antes de iniciar.',
+      );
     const ids = manual
       ? players.map((m) => m.user_id)
       : randomizeEliminationSeeds(players.map((m) => m.user_id));
@@ -290,6 +294,13 @@ export class MatchesService {
           'blocked',
         );
         matches.push(first, second);
+        if (tie.number > 1)
+          await emit(c, {
+            eventKey: `round:${tie.round_id}`,
+            type: 'round_started',
+            target: { kind: 'tournament', id, section: 'matches' },
+            recipientIds: [first.home_id, first.away_id],
+          });
         await this.notify(c, first, 'match_created', `match:${first.id}`, [
           first.home_id,
           first.away_id,
@@ -541,8 +552,17 @@ export class MatchesService {
       const keys = valid.map(() => createEvidenceKey());
       // Durable pre-upload journal survives crashes and rolled-back report transactions.
       await this.repo.reserveUploads(keys);
+      const uploadedSizes: number[] = [];
       for (let i = 0; i < valid.length; i++)
-        await storage.upload(keys[i]!, valid[i]!.body, valid[i]!.contentType);
+        uploadedSizes.push(
+          (
+            await storage.upload(
+              keys[i]!,
+              valid[i]!.body,
+              valid[i]!.contentType,
+            )
+          )?.size ?? valid[i]!.size,
+        );
       return this.sessions.authorized(access, context, async (c, u) => {
         const ctx = await check(c, u.id),
           m = ctx.match;
@@ -554,7 +574,7 @@ export class MatchesService {
             r.id,
             keys[i]!,
             valid[i]!.contentType,
-            valid[i]!.size,
+            uploadedSizes[i]!,
           );
         await this.repo.consumeUploads(c, keys);
         await this.repo.status(c, id, 'reported');

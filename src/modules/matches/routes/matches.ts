@@ -50,6 +50,17 @@ export function matchesRoutes(
     limit: 30,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
+    handler: (_req, res) =>
+      res
+        .status(429)
+        .set('Retry-After', '900')
+        .json({
+          error: {
+            code: 'RATE_LIMITED',
+            message: 'Demasiadas solicitudes. Inténtalo más tarde.',
+            details: [],
+          },
+        }),
   });
   router.get(
     '/tournaments/spectate/:code/bracket',
