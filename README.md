@@ -1,10 +1,16 @@
 # FCMatch Backend
 
+## Entrega vigente — Backend de Fase 4, solo local
+
+Torneos: persistencia, inscripción por código/enlace, miembros/colaboradores, transferencia, cancelación preinicio y API/contrato para el Frontend posterior. Node **26.14.0 LTS**, npm **12.2.3**. [Informe, rutas, verificaciones y pendientes](docs/fase-4-backend.md).
+
+Fase 3/RF-09 aplazados; sin interfaces ni motores de Fases 5–7. No declara Fase 4 cerrada. Solo commits locales, sin push/PR/fusiones. SeaweedFS de desarrollo conservado; R2 real pendiente para producción. La migración nueva se valida exclusivamente en pruebas: **no está aplicada al dataset persistente de desarrollo**, que permanece apagado e intacto. Antes de arrancar el servidor nuevo con ese dataset, seguir el respaldo y la migración explícita del procedimiento de continuidad, nunca reinicializarlo.
+
 ## Desarrollo personal vigente — 30/11/2026
 
 Cuenta y datos originales conservados en una copia persistente: PostgreSQL `5550/fcmatch`, API `http://localhost:3004`, S3/filer `31333/31888`. Web/móvil apuntan a esta API. Usar `npm run dev:check` y `npm run dev` con `.env.development`; **sin recrear datos ni migrar al arrancar**. Pruebas separadas en `5544/fcmatch_phase2_test`. [Arranque, respaldos, verificación y continuidad entre fases](docs/continuidad-datos-desarrollo.md). Los entornos `3002/5544` descritos abajo se conservan como historia de la revisión anterior, no como origen de las cuentas personales.
 
-## Estado vigente — Fase 2 local, 29/11/2026
+## Antecedente conservado — Fase 2 local, 29/11/2026
 
 Backend integrado aditivamente sobre Fase 1 en `feature/fase-2-notificaciones-integrada`, sin reescribir la rama original. **Solo commits locales: sin push, PR ni fusiones.** Node **26.13.1 LTS**, npm **12.2.3**, TypeScript **6.0.3** (7 incompatible con peers actuales). API REST única, 20 operaciones anteriores y estas cinco bajo `/api/v1`:
 

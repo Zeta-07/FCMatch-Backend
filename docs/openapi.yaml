@@ -4,9 +4,13 @@ info:
   version: 0.1.0
   description: |
     Contrato compartido de identidad de Fase 1 (RF-01 a RF-06) y Backend
-    de notificaciones internas de Fase 2 (RF-18 a RF-20).
+    de notificaciones internas de Fase 2 (RF-18 a RF-20), y gestión
+    precompetitiva de torneos del Backend de Fase 4.
     Identidad, perfiles, health y bandeja están implementados; los productores
-    de amigos, torneos y partidos se integrarán en sus fases, sin completar aún RF-19/RF-20.
+    de amigos y partidos se integrarán en sus fases, sin completar aún RF-19/RF-20.
+    Fase 4 no cierra el ciclo competitivo: iniciar devuelve 409 tras autorizar,
+    sin generar fases, grupos, calendarios, cuadros ni partidos. RF-09 e invitaciones
+    directas, motores Fase 5–7 y clientes quedan fuera de este incremento.
     El estado por operación se indica mediante x-implementation-status.
     Web Cliente y móvil en navegador usan access en memoria y refresh en cookie
     HttpOnly. Android/iOS y almacenamiento seguro nativo se validarán en Fase 11.
@@ -26,6 +30,8 @@ tags:
     description: Perfil propio, búsqueda y consulta pública sin datos privados.
   - name: Notificaciones
     description: Bandeja privada del destinatario; sin creación pública, correo ni push.
+  - name: Torneos
+    description: Configuración, inscripción por código y gestión precompetitiva; no es un catálogo público.
 security:
   - AccessToken: []
 paths:
@@ -853,6 +859,520 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /tournaments:
+    get:
+      operationId: listMyTournaments
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Listar exclusivamente los torneos propios
+      description: Torneos del organizador o del miembro autenticado; no permite explorar torneos ajenos.
+      parameters:
+        - $ref: '#/components/parameters/BrowserOrigin'
+        - $ref: '#/components/parameters/TournamentPage'
+        - $ref: '#/components/parameters/TournamentLimit'
+      responses:
+        '200':
+          description: Página privada de torneos propios.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TournamentsPage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      operationId: createTournament
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Crear borrador o abrir un torneo con configuración válida
+      description: |
+        Estado calculado por el backend; no admite estado, propietario ni códigos
+        en la entrada. Cuerpo omitido equivale a {}. Mutaciones JSON de hasta 8 KiB;
+        no se admiten parámetros query fuera de los listados paginados.
+      security:
+        - AccessToken: []
+          BrowserCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/BrowserOrigin'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TournamentConfigurationRequest'
+      responses:
+        '201':
+          $ref: '#/components/responses/TournamentCreated'
+        '400':
+          $ref: '#/components/responses/InvalidTournamentJson'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '409':
+          $ref: '#/components/responses/TournamentConflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedTournamentMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /tournaments/join/{code}:
+    get:
+      operationId: previewTournamentJoin
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Consultar información mínima antes de confirmar inscripción
+      description: |
+        Acceso público solo mediante código opaco, sin catálogo ni inscripción por GET.
+        No expone códigos, correo, evidencias ni configuración privada del organizador.
+        Sin cupo, el acceso por enlace queda limitado a espectador.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/TournamentCapabilityCode'
+      responses:
+        '200':
+          description: Vista mínima de confirmación sin autenticación.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TournamentJoinPreview'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /tournaments/spectate/{code}:
+    get:
+      operationId: spectateTournament
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Consultar torneo como espectador mediante código capability
+      description: |
+        Proyección pública de solo lectura, sin códigos, correo ni evidencias.
+        No concede membresía ni permisos de gestión. No incluye datos competitivos
+        todavía no implementados en Fase 4, ni inventa tablas, partidos o estadísticas.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/TournamentCapabilityCode'
+      responses:
+        '200':
+          description: Detalle público para espectador.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TournamentSpectatorView'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /tournaments/{id}:
+    parameters:
+      - $ref: '#/components/parameters/TournamentId'
+    get:
+      operationId: getTournament
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Consultar detalle privado como organizador o miembro
+      parameters:
+        - $ref: '#/components/parameters/BrowserOrigin'
+      responses:
+        '200':
+          $ref: '#/components/responses/TournamentDetail'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    patch:
+      operationId: updateTournament
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Modificar configuración como organizador antes del inicio
+      description: Solo borrador o abierto. El backend valida el conjunto resultante y calcula su estado.
+      security:
+        - AccessToken: []
+          BrowserCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/BrowserOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTournamentRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/TournamentDetail'
+        '400':
+          $ref: '#/components/responses/InvalidTournamentJson'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '409':
+          $ref: '#/components/responses/TournamentConflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedTournamentMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /tournaments/{id}/members:
+    get:
+      operationId: listTournamentMembers
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Listar miembros con autorización por torneo
+      parameters:
+        - $ref: '#/components/parameters/BrowserOrigin'
+        - $ref: '#/components/parameters/TournamentId'
+        - $ref: '#/components/parameters/TournamentPage'
+        - $ref: '#/components/parameters/TournamentLimit'
+      responses:
+        '200':
+          description: Página privada de miembros; no incluye correos.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TournamentMembersPage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /tournaments/{id}/join:
+    post:
+      operationId: joinTournament
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Confirmar inscripción con código y cupo disponible
+      description: |
+        Solo torneo abierto. Comprueba código y cupo en backend y evita inscripciones
+        duplicadas o sobrecupo concurrente. No crea invitaciones directas RF-09.
+      security:
+        - AccessToken: []
+          BrowserCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/BrowserOrigin'
+        - $ref: '#/components/parameters/TournamentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JoinTournamentRequest'
+      responses:
+        '200':
+          description: Inscripción confirmada o acceso de espectador sin crear membresía cuando no hay cupo.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JoinTournamentResult'
+        '400':
+          $ref: '#/components/responses/InvalidTournamentJson'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '409':
+          $ref: '#/components/responses/TournamentConflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedTournamentMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /tournaments/{id}/members/{memberId}/collaborator:
+    put:
+      operationId: setTournamentCollaborator
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Asignar o retirar colaborador como organizador
+      description: Solo borrador/abierto; el miembro debe estar activo y no ser el organizador.
+      security:
+        - AccessToken: []
+          BrowserCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/BrowserOrigin'
+        - $ref: '#/components/parameters/TournamentId'
+        - $ref: '#/components/parameters/TournamentMemberId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TournamentCollaboratorRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/TournamentMember'
+        '400':
+          $ref: '#/components/responses/InvalidTournamentJson'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '409':
+          $ref: '#/components/responses/TournamentConflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedTournamentMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /tournaments/{id}/members/{memberId}/removal:
+    post:
+      operationId: removeTournamentMember
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Confirmar retiro, expulsión o descalificación antes del inicio
+      description: |
+        Retiro propio; expulsión/descalificación solo por el organizador, con torneo
+        abierto. El organizador o colaborador puede dejar de participar sin perder
+        su función de moderación; conserva membresía activa y deja de ocupar cupo.
+        No aplica W.O., cancela partidos
+        ni recalcula tablas en Fase 4; las operaciones en curso requieren los motores posteriores.
+      security:
+        - AccessToken: []
+          BrowserCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/BrowserOrigin'
+        - $ref: '#/components/parameters/TournamentId'
+        - $ref: '#/components/parameters/TournamentMemberId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TournamentRemovalRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/TournamentMember'
+        '400':
+          $ref: '#/components/responses/InvalidTournamentJson'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '409':
+          $ref: '#/components/responses/TournamentConflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedTournamentMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /tournaments/{id}/transfer:
+    post:
+      operationId: transferTournament
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Transferir organización a un miembro existente
+      description: Solo borrador/abierto; requiere organizador actual y confirmación explícita; transferencia atómica.
+      security:
+        - AccessToken: []
+          BrowserCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/BrowserOrigin'
+        - $ref: '#/components/parameters/TournamentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TournamentTransferRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/TournamentDetail'
+        '400':
+          $ref: '#/components/responses/InvalidTournamentJson'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '409':
+          $ref: '#/components/responses/TournamentConflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedTournamentMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /tournaments/{id}/cancel:
+    post:
+      operationId: cancelTournament
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Cancelar como organizador con confirmación explícita
+      description: |
+        Solo borrador/abierto en este incremento. La cancelación en curso RF-14 queda
+        pendiente de los motores posteriores. No elimina el torneo ni genera
+        resultados, puntos o estadísticas ficticias.
+      security:
+        - AccessToken: []
+          BrowserCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/BrowserOrigin'
+        - $ref: '#/components/parameters/TournamentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TournamentConfirmationRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/TournamentDetail'
+        '400':
+          $ref: '#/components/responses/InvalidTournamentJson'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '409':
+          $ref: '#/components/responses/TournamentConflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedTournamentMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /tournaments/{id}/start:
+    post:
+      operationId: startTournament
+      tags: [Torneos]
+      x-implementation-status: planned
+      summary: Inicio competitivo diferido hasta implementar los motores
+      description: |
+        Ruta protegida, no un inicio implementado. Tras autenticar y autorizar al
+        organizador devuelve 409 COMPETITION_NOT_AVAILABLE si está abierto;
+        otro estado devuelve 409 TOURNAMENT_STATE_CONFLICT. Nunca cambia a en curso
+        ni genera fases, grupos, calendarios, cuadros, partidos o notificaciones de
+        inicio. Fase 4 Backend no constituye el cierre completo de RF-13/RF-15/RF-17.
+        La fecha de inicio informativa no es una barrera temporal.
+      security:
+        - AccessToken: []
+          BrowserCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/BrowserOrigin'
+        - $ref: '#/components/parameters/TournamentId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TournamentStartRequest'
+      responses:
+        '400':
+          $ref: '#/components/responses/InvalidTournamentJson'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '409':
+          description: COMPETITION_NOT_AVAILABLE en abierto o TOURNAMENT_STATE_CONFLICT en otro estado; sin cambios persistidos.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedTournamentMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 components:
   securitySchemes:
     AccessToken:
@@ -876,6 +1396,44 @@ components:
       name: fcmatch_refresh_mobile
       description: Misma protección, contexto independiente; no representa almacenamiento nativo.
   parameters:
+    TournamentId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    TournamentMemberId:
+      name: memberId
+      in: path
+      required: true
+      description: UUID de membresía del torneo, no ID de usuario.
+      schema:
+        type: string
+        format: uuid
+    TournamentCapabilityCode:
+      name: code
+      in: path
+      required: true
+      description: Código opaco de acceso por enlace; no registrar ni publicar en catálogos.
+      schema:
+        $ref: '#/components/schemas/TournamentCode'
+    TournamentPage:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100000
+        default: 1
+    TournamentLimit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 20
     CsrfBootstrapOrigin:
       name: Origin
       in: header
@@ -937,6 +1495,78 @@ components:
           schema:
             $ref: '#/components/schemas/ActionTokenRequest'
   responses:
+    TournamentMember:
+      description: Proyección de la membresía actualizada, sin correo ni ID interno de usuario.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TournamentMember'
+    TournamentCreated:
+      description: Torneo creado como borrador o abierto según la configuración resultante.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TournamentDetail'
+    TournamentDetail:
+      description: Detalle privado del torneo según permisos actuales del solicitante.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TournamentDetail'
+    TournamentForbidden:
+      description: ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    TournamentNotFound:
+      description: Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    TournamentConflict:
+      description: TOURNAMENT_STATE_CONFLICT; estado, membresía o configuración resultante incompatible, sin aplicar la operación.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    InvalidTournamentJson:
+      description: INVALID_JSON; cuerpo JSON malformado.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    UnsupportedTournamentMedia:
+      description: UNSUPPORTED_MEDIA_TYPE; el cuerpo debe enviarse como application/json.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
     UnsupportedNotificationMedia:
       description: UNSUPPORTED_MEDIA_TYPE; un cuerpo opcional debe enviarse como application/json.
       headers:
@@ -1101,6 +1731,297 @@ components:
           schema:
             $ref: '#/components/schemas/ApiError'
   schemas:
+    TournamentView:
+      type: object
+      description: Datos del torneo sin códigos capability, propietario privado, correos ni evidencias.
+      required:
+        - id
+        - name
+        - description
+        - badge
+        - format
+        - maxParticipants
+        - advanceMode
+        - startDate
+        - status
+        - participantCount
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: [string, 'null']
+          maxLength: 120
+        description:
+          type: [string, 'null']
+          maxLength: 2000
+        badge:
+          type: string
+          enum: [generic, shield, trophy]
+        format:
+          type: [string, 'null']
+          enum: [league, knockout, groups, null]
+        maxParticipants:
+          type: [integer, 'null']
+          minimum: 8
+          maximum: 64
+        advanceMode:
+          type: [string, 'null']
+          enum: [free, rounds, null]
+        startDate:
+          type: [string, 'null']
+          format: date-time
+        status:
+          type: string
+          enum: [draft, open, in_progress, finished, cancelled]
+          description: Fase 4 solo produce draft, open y cancelled; no inicia ni finaliza competiciones.
+        participantCount:
+          type: integer
+          minimum: 0
+          maximum: 64
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    TournamentDetail:
+      allOf:
+        - $ref: '#/components/schemas/TournamentView'
+        - type: object
+          required: [inviteCode, joinLink]
+          properties:
+            inviteCode:
+              $ref: '#/components/schemas/TournamentCode'
+            joinLink:
+              type: string
+              pattern: '^/join/[A-Za-z0-9_-]{32}$'
+              description: Ruta relativa de cliente; no es una llamada GET que inscriba al usuario.
+      unevaluatedProperties: false
+    TournamentJoinPreview:
+      allOf:
+        - $ref: '#/components/schemas/TournamentView'
+        - type: object
+          required: [canJoin, access]
+          properties:
+            canJoin:
+              type: boolean
+              description: Solo true si está abierto y hay cupo; inscripción requiere POST autenticado.
+            access:
+              type: string
+              enum: [join, spectator]
+      unevaluatedProperties: false
+    TournamentSpectatorView:
+      allOf:
+        - $ref: '#/components/schemas/TournamentJoinPreview'
+      description: Proyección pública actual de Fase 4; no incluye información competitiva aún no disponible.
+    TournamentMember:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          publicId,
+          publicNumber,
+          username,
+          isParticipant,
+          isCollaborator,
+          isOrganizer,
+          status,
+          createdAt,
+          updatedAt,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        publicId:
+          type: string
+        publicNumber:
+          type: string
+          pattern: '^\d{8}$'
+          description: Identificador público permanente de ocho dígitos.
+        username:
+          type: string
+          description: Nombre público; nunca el correo.
+        isParticipant:
+          type: boolean
+        isCollaborator:
+          type: boolean
+        isOrganizer:
+          type: boolean
+        status:
+          type: string
+          enum: [active, withdrawn, expelled, disqualified]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    TournamentsPage:
+      type: object
+      additionalProperties: false
+      required: [page, limit, total, items]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+          maximum: 100000
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+        total:
+          type: integer
+          minimum: 0
+        items:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/TournamentDetail'
+    TournamentMembersPage:
+      type: object
+      additionalProperties: false
+      required: [page, limit, total, items]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+          maximum: 100000
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+        total:
+          type: integer
+          minimum: 0
+        items:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/TournamentMember'
+    JoinTournamentResult:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [outcome, tournament, member]
+          properties:
+            outcome:
+              type: string
+              const: joined
+            tournament:
+              $ref: '#/components/schemas/TournamentDetail'
+            member:
+              $ref: '#/components/schemas/TournamentMember'
+        - type: object
+          additionalProperties: false
+          required: [outcome, tournament]
+          properties:
+            outcome:
+              type: string
+              const: spectator
+            tournament:
+              allOf:
+                - $ref: '#/components/schemas/TournamentView'
+              unevaluatedProperties: false
+    TournamentCode:
+      type: string
+      minLength: 32
+      maxLength: 32
+      pattern: '^[A-Za-z0-9_-]{32}$'
+      description: Código capability opaco; no es un JWT ni sustituye autenticación para inscribirse.
+    TournamentConfigurationRequest:
+      type: object
+      additionalProperties: false
+      description: |
+        {} crea borrador; campos omitidos conservan su valor en PATCH. Nombre,
+        descripción y fecha se pueden vaciar con null. Configuración completa válida
+        pasa automáticamente a abierto. Liga admite 8–20, eliminación 8–64 y grupos
+        8–32 participantes. advanceMode solo corresponde a liga/grupos; knockout
+        usa null. La fecha es informativa y nunca bloquea el inicio.
+        Insignia genérica por defecto; no se admiten URLs ni cargas de imagen aquí.
+      properties:
+        name:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 120
+          description: Se recortan espacios exteriores.
+        description:
+          type: [string, 'null']
+          maxLength: 2000
+        badge:
+          type: string
+          enum: [generic, shield, trophy]
+          default: generic
+        format:
+          type: [string, 'null']
+          enum: [league, knockout, groups, null]
+        maxParticipants:
+          type: [integer, 'null']
+          minimum: 8
+          maximum: 64
+          description: El servicio aplica el máximo específico según formato sobre la configuración resultante.
+        advanceMode:
+          type: [string, 'null']
+          enum: [free, rounds, null]
+        startDate:
+          type: [string, 'null']
+          format: date-time
+    UpdateTournamentRequest:
+      allOf:
+        - $ref: '#/components/schemas/TournamentConfigurationRequest'
+        - minProperties: 1
+    JoinTournamentRequest:
+      type: object
+      additionalProperties: false
+      required: [code]
+      properties:
+        code:
+          $ref: '#/components/schemas/TournamentCode'
+    TournamentCollaboratorRequest:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+    TournamentConfirmationRequest:
+      type: object
+      additionalProperties: false
+      required: [confirm]
+      properties:
+        confirm:
+          type: boolean
+          const: true
+    TournamentTransferRequest:
+      type: object
+      additionalProperties: false
+      required: [memberId, confirm]
+      properties:
+        memberId:
+          type: string
+          format: uuid
+        confirm:
+          type: boolean
+          const: true
+    TournamentRemovalRequest:
+      type: object
+      additionalProperties: false
+      required: [reason, confirm]
+      properties:
+        reason:
+          type: string
+          enum: [withdrawn, expelled, disqualified]
+        confirm:
+          type: boolean
+          const: true
+    TournamentStartRequest:
+      type: object
+      additionalProperties: false
+      maxProperties: 0
     NotificationTarget:
       description: Destino tipado; nunca una URL. El recurso comprueba sus permisos actuales al abrirse.
       oneOf:

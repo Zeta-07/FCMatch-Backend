@@ -16,6 +16,8 @@ import { ProfilesService } from './modules/users/service/profiles.js';
 import { createAvatarStorage } from './shared/storage/avatars.js';
 import { NotificationsRepository } from './modules/notifications/repository/notifications.js';
 import { NotificationsService } from './modules/notifications/service/notifications.js';
+import { TournamentsRepository } from './modules/tournaments/repository/tournaments.js';
+import { TournamentsService } from './modules/tournaments/service/tournaments.js';
 
 const config = loadConfig();
 const identityConfig = loadIdentityConfig(config);
@@ -70,6 +72,10 @@ const server = createApp(config, database, {
   config: identityConfig,
   sessions,
   profiles,
+  tournaments: new TournamentsService(
+    new TournamentsRepository(database),
+    sessions,
+  ),
   notifications: new NotificationsService(
     new NotificationsRepository(),
     sessions,

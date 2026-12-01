@@ -195,7 +195,7 @@ async function removeOwnFixture(userId: string) {
   }
 }
 
-test('identidad BD: tablas preservadas, ampliación de notificaciones y migración repetible', async () => {
+test('identidad BD: tablas preservadas, ampliaciones de notificaciones/torneos y migración repetible', async () => {
   const actual = await pool.query<{ table_name: string }>(
     `SELECT table_name FROM information_schema.tables
      WHERE table_schema = $1 AND table_type = 'BASE TABLE' ORDER BY table_name`,
@@ -203,7 +203,13 @@ test('identidad BD: tablas preservadas, ampliación de notificaciones y migraci�
   );
   assert.deepEqual(
     actual.rows.map((row) => row.table_name),
-    [...tables, 'avatar_objects', 'notifications'].sort(),
+    [
+      ...tables,
+      'avatar_objects',
+      'notifications',
+      'tournaments',
+      'tournament_members',
+    ].sort(),
   );
   const columns = await pool.query<{
     table_name: string;
