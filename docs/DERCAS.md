@@ -1,5 +1,16 @@
 # DERCAS – Plataforma web y móvil para la gestión y organización de torneos de FC Mobile
 
+> Enmienda autorizada por el propietario — 02/12/2026, Backend antes de publicar Fase 5:
+> nuevas cargas y sustituciones de reporte requieren **exactamente una** imagen PNG/JPEG/WebP estática.
+> Las lecturas históricas conservan hasta dos evidencias y sus formatos originales.
+> Nuevos avatares y evidencias se almacenan únicamente como WebP optimizado;
+> avatar cuadrado <=512 px (calidad 80), evidencia completa <=1920 px (calidad 90), sin ampliar.
+> Recorte de avatar opcional validado en backend; sin editor en esta entrega.
+> Esta enmienda sustituye exclusivamente la cantidad y formatos de carga de §6.3;
+> no cambia permisos, auditoría, disputas, plazos ni retención. Especificación y
+> transición de clientes: `docs/imagenes-webp-fase-5.md`. Copias externas y AGENTS
+> todavía contienen la redacción histórica; sincronizarlas en la adaptación posterior autorizada.
+
 Documento de Especificación de Requisitos, Condiciones y Alcance del Sistema. Versión 1.1 – 04/11/2026 (incorpora la WebAdmin, la Web Cliente como aplicación propia y los estándares de interfaz e identidad visual). Fuentes: «registro\_acuerdos\_proyecto\_fc\_mobile.md» y «Arquitectura y decisiones técnicas confirmadas». Este documento es la referencia para elaborar el AGENTS.md.
 
 ## 1. Introducción
@@ -180,7 +191,7 @@ Al iniciar el torneo se generan automáticamente todas las jornadas y partidos d
 
 ### 6.3 Reporte
 
-- Cualquiera de los dos participantes puede reportar marcador con **1 o 2 imágenes obligatorias** (JPG, JPEG, PNG; sin video).
+- Cualquiera de los dos participantes puede reportar marcador con **exactamente una imagen obligatoria** (JPG/JPEG, PNG o WebP estática; sin video), también al editar. Los reportes históricos conservan sus dos evidencias si las tenían. Las nuevas imágenes se almacenan optimizadas como WebP según la enmienda del 02/12/2026.
 - Las evidencias son visibles solo para los dos participantes y los moderadores autorizados; nunca para espectadores ni otros participantes.
 - El rival recibe notificación y puede **confirmar** o **disputar** (indicando un motivo breve).
 - Si no actúa en **24 horas** desde el reporte, el resultado se confirma automáticamente.

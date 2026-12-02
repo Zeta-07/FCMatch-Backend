@@ -1,5 +1,17 @@
 # Decisiones técnicas — Fase 0
 
+## Fase 5 — imágenes WebP y una evidencia nueva — 02/12/2026
+
+Autorización expresa del propietario, limitada al Backend antes de publicar Fase 5. Sustituye la política de carga 1–2 PNG/JPEG descrita abajo: **exactamente una** PNG/JPEG/WebP real y estática al crear o editar un reporte. Históricos de dos imágenes siguen legibles, moderables y sujetos a la misma retención. No hay conversión masiva, ediciones de migraciones anteriores ni escrituras en entornos personal/demo.
+
+Se reutiliza sharp 0.35.6 instalado (estable confirmado en npm/documentación oficial). Un procesador compartido aplica 5 MiB, 8192 por lado, 16.777.216 píxeles, rechazo APNG/WebP animado, decodificación estricta y orientación EXIF antes del recorte. Salida WebP sin metadatos: avatar cuadrado <=512, calidad80, recorte central si no se aporta región; evidencia <=1920, calidad90, proporción/contenido completo. Nunca amplía. Se conservan parámetros tras comparación visual y PSNR de muestras sintéticas/capturas demo; no garantiza legibilidad de originales ilegibles. Contrato de crop: JSON multipart opcional `{left,top,size}` entero sobre imagen orientada, validación estricta y de límites.
+
+Dos procesamientos simultáneos compartidos por ambos usos; cupos de reportes se liberan en finally real, no al desconectar el socket. Para evitar segunda generación WebP, el almacenamiento admite el resultado interno emitido por el procesador, validado por identidad WeakMap y SHA-256; copia defensiva antes del await S3. Llamadas sin resultado interno siguen validando/optimizando. Nuevas claves evidence terminan .webp; lectura/borrado admiten claves anteriores sin extensión. Reserva durable, compensaciones, sesión y permisos transaccionales no cambian.
+
+Migración aditiva `1796227200000_evidence_webp` amplía únicamente MIME de evidence_files; no impone cardinalidad retrospectiva. Solo se aplica a pruebas aisladas. Producción/personal/demo deben respaldarse y migrarse antes de usar el Backend nuevo, con autorización operativa posterior. Contrato generado solo en Backend; distribución y adaptación de clientes se deja explícitamente a DeepSeek (sin cambios visuales ni cambios en otros repositorios en este bloque).
+
+Preflight: Node26.14.0/npm12.2.3 locales, audit0. npm outdated detectó parches SDK S3/Redocly/correo y TS7 (incompatibilidad ya registrada). No se actualizan paquetes ajenos al procesamiento ni se altera lock por la autorización exclusiva de este bloque; sharp vigente se reutiliza sin nueva dependencia. Angular/Ionic no aplican al Backend. Windows verificado; precompilados Linux/Windows soportados por sharp, sin atribuir ejecución CI Linux/R2 real no realizada.
+
 ## Fase 5 Bloque A — competición transaccional y evidencias — 01/12/2026
 
 Autorizado solo Backend de eliminación directa/partidos, commits locales sin publicación ni Frontend. [Registro de entrega](fase-5-backend.md). Se conserva Node 26.14.0 local y excepción TypeScript ya documentada; SDK S3 estable 3.1183.0. Sin nuevas dependencias.
