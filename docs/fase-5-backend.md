@@ -32,10 +32,20 @@ Revisión de seguridad focal posterior: ambos hallazgos medios cerrados, sin nue
 
 ## Operación y pendientes deliberados
 
-- Las migraciones de Fase 5 se validan **solo en pruebas aisladas**; el entorno personal sigue en Fase 4, con ocho migraciones y API anterior funcionando. Su futura actualización requiere respaldo coherente y procedimiento documentado de continuidad; esta entrega no lo ejecuta.
+- Las migraciones de Fase 5 se validaron inicialmente en pruebas aisladas. Con la autorización del Bloque B se actualizó el entorno personal mediante respaldo previo y restauración verificada; ver la sección siguiente.
 - La prueba completa de API incorpora sesiones/CSRF, PostgreSQL y SeaweedFS reales. Las fixtures competitivas confirmadas persisten exclusivamente en la BD de pruebas, identificadas por UUID; no se trasladan a desarrollo.
 - Frontend de Fase 5 exige autorización posterior. No se distribuyen contratos a los clientes ni se cambia Arena Elite, temas, skills o funcionalidades publicadas.
 - Fase 3/RF-09, Liga/Fase 6, Grupos/Fase 7, estadísticas/resumen completo/Fase 8, R2 real y validación nativa permanecen fuera de esta entrega.
+
+## Actualización del entorno personal — Bloque B
+
+Con autorización explícita del propietario (02/12/2026) se migró el desarrollo personal sin reutilizar las pruebas:
+
+- Respaldo custom de `5550/fcmatch` en `.local/backups/phase5-personal-20261201-182209/fcmatch.dump` (58 648 bytes; catálogo de 104 entradas).
+- Restauración comprobada en un clúster PostgreSQL aislado temporal con las mismas 8 migraciones, 1 usuario, 1 torneo, 1 miembro, 76 sesiones, 8 tablas y huella de columnas idéntica. El clúster temporal se detuvo y eliminó.
+- Migraciones aditivas `1796140800000_competition` y `1796140801000_competition_integrity` aplicadas: 8 → 10 migraciones y 8 → 19 tablas, conservando usuarios, torneo, miembros, sesiones y secuencias.
+- API personal `3004` reiniciada con el código de Fase 5; salud correcta. No se modificaron el almacenamiento personal `31333/31888`, el correo ni los respaldos anteriores.
+- Las fixtures de aceptación y sus cuentas sintéticas permanecen únicamente en el perfil `_test` (5546), coherentes con la inmutabilidad de resultados confirmados.
 
 ## Verificación final del Bloque A
 
