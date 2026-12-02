@@ -31,9 +31,11 @@ export type MatchScoreRequest = {
 };
 
 /**
- * Campos evidence repetidos; 1 o 2 archivos PNG/JPEG reales, máximo 5242880 bytes cada uno.
+ * Exactamente un archivo evidence PNG/JPEG/WebP estático real, máximo 5242880 bytes, 8192 por lado y 16777216 píxeles. Se orienta y convierte a WebP calidad 90, máximo 1920 en lado mayor, sin ampliar ni recortar; contenido completo y sin metadatos. Lecturas históricas pueden devolver dos evidencias y MIME anteriores.
  */
-export type EvidenceUpload = Array<Blob | File>;
+export type EvidenceUpload = [
+    Blob | File
+];
 
 export type MatchReportRequest = {
     homeScore: Score;
@@ -122,7 +124,7 @@ export type Bracket = {
 export type MatchEvidence = {
     items: Array<{
         id: string;
-        contentType: 'image/png' | 'image/jpeg';
+        contentType: 'image/png' | 'image/jpeg' | 'image/webp';
         size: number;
         url: string;
         expiresAt: string;
@@ -1336,6 +1338,10 @@ export type DeleteMyAvatarResponse = DeleteMyAvatarResponses[keyof DeleteMyAvata
 export type ReplaceMyAvatarData = {
     body: {
         file: Blob | File;
+        /**
+         * JSON estricto {"left":0,"top":0,"size":512}; enteros, left/top >=0, size >=1, todos <=8192. Región cuadrada dentro de la imagen orientada. Campo opcional; no enviar objeto multipart ni coordenadas porcentuales.
+         */
+        crop?: string;
     };
     headers: {
         /**

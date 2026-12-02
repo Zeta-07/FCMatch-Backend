@@ -358,7 +358,10 @@ for (const disputed of [false, true]) {
       assert.equal(downloaded.status, 200);
       const downloadedBytes = Buffer.from(await downloaded.arrayBuffer());
       assert.equal(evidence.body.items[0].size, downloadedBytes.length);
-      assert.equal((await sharp(downloadedBytes).metadata()).format, 'jpeg');
+      assert.equal((await sharp(downloadedBytes).metadata()).format, 'webp');
+      assert.equal(downloaded.headers.get('content-type'), 'image/webp');
+      assert.equal(evidence.body.items[0].contentType, 'image/webp');
+      assert.match(signed.pathname, /\.webp$/);
       const unsigned = new URL(signed);
       unsigned.search = '';
       const denied = await fetch(unsigned);

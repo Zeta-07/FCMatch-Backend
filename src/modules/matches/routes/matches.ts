@@ -30,20 +30,16 @@ export function matchesRoutes(
     express.json({ limit: '8kb' })(req, res, next);
   };
   let uploads = 0;
-  const uploadLimit: express.RequestHandler = (_req, res, next) => {
+  const upload: express.RequestHandler = async (req, res) => {
     if (uploads >= 4)
       throw new ApiError(503, 'UPLOAD_BUSY', 'Inténtalo más tarde.');
     uploads++;
-    let released = false;
-    const release = () => {
-      if (!released) {
-        released = true;
-        uploads--;
-      }
-    };
-    res.once('finish', release);
-    res.once('close', release);
-    next();
+    // Desconectar el socket no termina el trabajo ni devuelve su cupo.
+    try {
+      await controller.report(req, res);
+    } finally {
+      uploads--;
+    }
   };
   const limited = rateLimit({
     windowMs: 900000,
@@ -76,20 +72,8 @@ export function matchesRoutes(
   router.get('/matches/:id', controller.detail);
   router.get('/matches/:id/evidence', controller.evidence);
   router.get('/matches/:id/audit', controller.audit);
-  router.post(
-    '/matches/:id/report',
-    limited,
-    mutation,
-    uploadLimit,
-    controller.report,
-  );
-  router.patch(
-    '/matches/:id/report',
-    limited,
-    mutation,
-    uploadLimit,
-    controller.report,
-  );
+  router.post('/matches/:id/report', limited, mutation, upload);
+  router.patch('/matches/:id/report', limited, mutation, upload);
   router.post('/matches/:id/confirm', mutation, json, controller.confirm);
   router.post('/matches/:id/dispute', mutation, json, controller.dispute);
   router.post('/matches/:id/resolve', mutation, json, controller.resolve);

@@ -560,6 +560,7 @@ export class MatchesService {
               keys[i]!,
               valid[i]!.body,
               valid[i]!.contentType,
+              valid[i]!,
             )
           )?.size ?? valid[i]!.size,
         );

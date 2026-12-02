@@ -489,6 +489,10 @@ paths:
         Validación real de contenido y decodificación en backend, no solo MIME o
         extensión declarados. Fallar no elimina el avatar anterior. No acepta URLs
         remotas ni claves de objetos proporcionadas por el cliente.
+        Salida única WebP, cuadrada, máximo 512x512, calidad 80, sin ampliar.
+        Recorte opcional en píxeles de la imagen tras aplicar orientación EXIF;
+        sin crop se usa el cuadrado central. Se eliminan metadatos y se rechazan
+        animaciones, dimensiones mayores de 8192 y más de 16777216 píxeles.
       security:
         - AccessToken: []
           BrowserCsrf: []
@@ -507,6 +511,10 @@ paths:
                   type: string
                   format: binary
                   x-max-file-size-bytes: 5242880
+                crop:
+                  type: string
+                  maxLength: 256
+                  description: 'JSON estricto {"left":0,"top":0,"size":512}; enteros, left/top >=0, size >=1, todos <=8192. Región cuadrada dentro de la imagen orientada. Campo opcional; no enviar objeto multipart ni coordenadas porcentuales.'
             encoding:
               file:
                 contentType: image/jpeg, image/png, image/webp
@@ -1537,7 +1545,7 @@ paths:
       operationId: reportMatch
       tags: [Partidos]
       x-implementation-status: implemented
-      summary: Reportar partido propio con una o dos evidencias
+      summary: Reportar partido propio con exactamente una evidencia
       description: PNG/JPEG reales de máximo 5 MiB cada una; backend valida contenido, cantidad y tamaño. Inicia plazo de autoconfirmación de 24 horas. No admite version en POST.
       security:
         - AccessToken: []
@@ -1983,7 +1991,7 @@ components:
             $ref: '#/components/schemas/MatchReportRequest'
           encoding:
             evidence:
-              contentType: image/png, image/jpeg
+              contentType: image/png, image/jpeg, image/webp
     MatchReportUpdate:
       required: true
       content:
@@ -1992,7 +2000,7 @@ components:
             $ref: '#/components/schemas/MatchReportUpdateRequest'
           encoding:
             evidence:
-              contentType: image/png, image/jpeg
+              contentType: image/png, image/jpeg, image/webp
     EmptyNotificationMutation:
       required: false
       description: Sin cuerpo o JSON vacío; no se admiten campos ni parámetros query. Máximo 1 KiB.
@@ -2378,12 +2386,12 @@ components:
     EvidenceUpload:
       type: array
       minItems: 1
-      maxItems: 2
+      maxItems: 1
       items:
         type: string
         format: binary
         x-max-file-size-bytes: 5242880
-      description: Campos evidence repetidos; 1 o 2 archivos PNG/JPEG reales, máximo 5242880 bytes cada uno.
+      description: Exactamente un archivo evidence PNG/JPEG/WebP estático real, máximo 5242880 bytes, 8192 por lado y 16777216 píxeles. Se orienta y convierte a WebP calidad 90, máximo 1920 en lado mayor, sin ampliar ni recortar; contenido completo y sin metadatos. Lecturas históricas pueden devolver dos evidencias y MIME anteriores.
     MatchReportRequest:
       type: object
       additionalProperties: false
@@ -2561,7 +2569,8 @@ components:
             required: [id, contentType, size, url, expiresAt]
             properties:
               id: { type: string, format: uuid }
-              contentType: { type: string, enum: [image/png, image/jpeg] }
+              contentType:
+                { type: string, enum: [image/png, image/jpeg, image/webp] }
               size: { type: integer, minimum: 1, maximum: 5242880 }
               url: { type: string, format: uri }
               expiresAt: { type: string, format: date-time }

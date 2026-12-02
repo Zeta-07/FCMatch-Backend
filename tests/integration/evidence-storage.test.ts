@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import sharp from 'sharp';
+import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import { loadConfig } from '../../src/shared/config/env.js';
 import {
   S3EvidenceStorage,
@@ -27,6 +28,16 @@ test('evidencias S3 real: privadas, firmadas 60s, contenido validado y borrado i
   assert.notEqual(new URL(config.S3_ENDPOINT).port, '31333');
   const storage = new S3EvidenceStorage(config),
     key = createEvidenceKey();
+  const legacyKey = key.replace('.webp', '');
+  const client = new S3Client({
+    endpoint: config.S3_ENDPOINT,
+    region: config.S3_REGION,
+    forcePathStyle: true,
+    credentials: {
+      accessKeyId: config.S3_ACCESS_KEY_ID,
+      secretAccessKey: config.S3_SECRET_ACCESS_KEY,
+    },
+  });
   try {
     const body = await sharp({
       create: {
@@ -45,11 +56,29 @@ test('evidencias S3 real: privadas, firmadas 60s, contenido validado y borrado i
     assert.equal(url.searchParams.get('response-cache-control'), 'no-store');
     const response = await fetch(url);
     assert.equal(response.status, 200);
-    assert.equal(response.headers.get('content-type'), 'image/png');
+    assert.equal(response.headers.get('content-type'), 'image/webp');
     const image = await sharp(
       Buffer.from(await response.arrayBuffer()),
     ).metadata();
     assert.equal(image.width, 3);
+    // Simular un objeto anterior sin recodificar ni migrar sus bytes.
+    await client.send(
+      new PutObjectCommand({
+        Bucket: config.S3_BUCKET,
+        Key: legacyKey,
+        Body: body,
+        ContentType: 'image/png',
+        IfNoneMatch: '*',
+      }),
+    );
+    const historical = await fetch((await storage.signedUrl(legacyKey)).url);
+    assert.equal(historical.status, 200);
+    assert.equal(historical.headers.get('content-type'), 'image/png');
+    assert.deepEqual(Buffer.from(await historical.arrayBuffer()), body);
+    await storage.delete(legacyKey);
+    const gone = await fetch((await storage.signedUrl(legacyKey)).url);
+    assert.equal(gone.status, 404);
+    await gone.body?.cancel();
     const unsigned = new URL(url);
     unsigned.search = '';
     const denied = await fetch(unsigned);
@@ -62,6 +91,8 @@ test('evidencias S3 real: privadas, firmadas 60s, contenido validado y borrado i
     await absent.body?.cancel();
   } finally {
     await storage.delete(key);
+    await storage.delete(legacyKey);
     storage.close();
+    client.destroy();
   }
 });

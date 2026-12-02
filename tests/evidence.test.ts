@@ -27,20 +27,13 @@ const image = (
 const status = (expected: number) => (error: unknown) =>
   error instanceof ApiError && error.status === expected;
 
-test('evidencias: una o dos imágenes PNG/JPEG, dimensiones y tamaño normalizados', async () => {
-  const png = await image();
-  const jpeg = await image('jpeg');
-  const one = await validateEvidenceImages([
-    { body: png, contentType: 'image/png' },
-  ]);
-  assert.equal(one.length, 1);
-  const two = await validateEvidenceImages([
-    { body: png, contentType: 'image/png' },
-    { body: jpeg, contentType: 'image/jpeg' },
-  ]);
-  assert.equal(two.length, 2);
-  for (const [index, value] of two.entries()) {
-    assert.equal(value.contentType, index ? 'image/jpeg' : 'image/png');
+test('evidencias: exactamente una PNG/JPEG/WebP se convierte a WebP sin ampliar', async () => {
+  for (const format of ['png', 'jpeg', 'webp'] as const) {
+    const [value] = await validateEvidenceImages([
+      { body: await image(format), contentType: `image/${format}` },
+    ]);
+    assert.ok(value);
+    assert.equal(value.contentType, 'image/webp');
     assert.equal(value.size, value.body.length);
     const metadata = await sharp(value.body).metadata();
     assert.equal(metadata.width, 32);
@@ -48,9 +41,10 @@ test('evidencias: una o dos imágenes PNG/JPEG, dimensiones y tamaño normalizad
   }
 });
 
-test('evidencias: exige 1..2 imágenes y limita bytes antes de decodificar', async () => {
+test('evidencias: exige exactamente una imagen y limita bytes antes de decodificar', async () => {
   for (const inputs of [
     [],
+    Array(2).fill({ body: Buffer.from('x'), contentType: 'image/png' }),
     Array(3).fill({ body: Buffer.from('x'), contentType: 'image/png' }),
   ])
     await assert.rejects(validateEvidenceImages(inputs), status(422));
@@ -61,10 +55,10 @@ test('evidencias: exige 1..2 imágenes y limita bytes antes de decodificar', asy
     );
 });
 
-test('evidencias: rechaza MIME falso, WebP, vídeo y datos truncados', async () => {
+test('evidencias: rechaza MIME falso, vídeo y datos truncados', async () => {
   for (const input of [
     { body: await image(), contentType: 'image/jpeg' },
-    { body: await image('webp'), contentType: 'image/webp' },
+    { body: await image('webp'), contentType: 'image/png' },
     { body: Buffer.from('video'), contentType: 'video/mp4' },
     { body: Buffer.from([255, 216, 255]), contentType: 'image/jpeg' },
     { body: (await image()).subarray(0, 40), contentType: 'image/png' },
@@ -86,7 +80,7 @@ test('evidencias: limita píxeles y dimensiones', async () => {
   }
 });
 
-test('evidencias: elimina metadatos y contenido añadido sin alterar píxeles PNG', async () => {
+test('evidencias: elimina metadatos y contenido añadido', async () => {
   const original = await image();
   const annotated = await sharp(original)
     .withExifMerge({ IFD0: { Artist: 'private-data' } })
@@ -99,10 +93,7 @@ test('evidencias: elimina metadatos y contenido añadido sin alterar píxeles PN
   assert.ok(result);
   assert.equal(result.body.includes(marker), false);
   assert.equal((await sharp(result.body).metadata()).exif, undefined);
-  assert.deepEqual(
-    await sharp(result.body).raw().toBuffer(),
-    await sharp(original).raw().toBuffer(),
-  );
+  assert.equal((await sharp(result.body).metadata()).format, 'webp');
 });
 
 test('evidencias: rechaza PNG animado aunque el decoder ignore cuadros', async () => {
@@ -132,26 +123,29 @@ test('evidencias: también elimina cargas añadidas de JPEG', async () => {
   ]);
   assert.ok(result);
   assert.equal(result.body.includes(marker), false);
-  assert.equal((await sharp(result.body).metadata()).format, 'jpeg');
+  assert.equal((await sharp(result.body).metadata()).format, 'webp');
 });
 
-test('evidencias: limita también el tamaño tras normalizar', async () => {
+test('evidencias: optimiza JPEG de alta entropía bajo el límite sin ampliar', async () => {
   const body = await sharp(randomBytes(2000 * 1500 * 3), {
     raw: { width: 2000, height: 1500, channels: 3 },
   })
     .jpeg({ quality: 70 })
     .toBuffer();
   assert.ok(body.length < EVIDENCE_MAX_BYTES);
-  await assert.rejects(
-    validateEvidenceImages([{ body, contentType: 'image/jpeg' }]),
-    status(413),
-  );
+  const [result] = await validateEvidenceImages([
+    { body, contentType: 'image/jpeg' },
+  ]);
+  assert.ok(result!.size <= EVIDENCE_MAX_BYTES);
+  const metadata = await sharp(result!.body).metadata();
+  assert.equal(metadata.width, 1920);
+  assert.equal(metadata.height, 1440);
 });
 
 test('evidencias: claves aleatorias opacas sin identificadores personales', () => {
   const keys = new Set(Array.from({ length: 100 }, createEvidenceKey));
   assert.equal(keys.size, 100);
-  for (const key of keys) assert.match(key, /^evidence\/[a-f0-9]{64}$/);
+  for (const key of keys) assert.match(key, /^evidence\/[a-f0-9]{64}\.webp$/);
 });
 
 test('evidencias: almacenamiento privado valida antes de enviar y firma GET por 60s sin red', async (t) => {
@@ -180,13 +174,23 @@ test('evidencias: almacenamiento privado valida antes de enviar y firma GET por 
     status(415),
   );
   assert.equal(commands.length, 0);
-  await storage.upload(key, await image(), 'image/png');
+  const [prepared] = await validateEvidenceImages([
+    { body: await image(), contentType: 'image/png' },
+  ]);
+  const bytes = Buffer.from(prepared!.body);
+  await storage.upload(key, prepared!.body, prepared!.contentType, prepared);
   const put = commands[0];
   assert.ok(put instanceof PutObjectCommand);
   assert.equal(put.input.CacheControl, 'no-store');
   assert.equal(put.input.IfNoneMatch, '*');
   assert.equal(put.input.ACL, undefined);
-  assert.equal(put.input.ContentType, 'image/png');
+  assert.equal(put.input.ContentType, 'image/webp');
+  assert.deepEqual(put.input.Body, bytes, 'Sin segunda generación WebP');
+  prepared!.body[0] = 0;
+  await assert.rejects(
+    storage.upload(createEvidenceKey(), prepared!.body, 'image/webp', prepared),
+  );
+  assert.deepEqual(put.input.Body, bytes, 'Copia defensiva antes del await S3');
   assert.equal(put.input.Bucket, 'evidence-test');
   const before = Date.now();
   const signed = await storage.signedUrl(key);
@@ -199,6 +203,10 @@ test('evidencias: almacenamiento privado valida antes de enviar y firma GET por 
   assert.equal(commands.length, 1);
   await storage.delete(key);
   assert.ok(commands[1] instanceof DeleteObjectCommand);
+  // Las claves sin extensión siguen siendo válidas para leer y borrar históricos.
+  const legacy = key.replace('.webp', '');
+  await storage.signedUrl(legacy);
+  await assert.rejects(storage.upload(legacy, await image(), 'image/png'));
   for (const invalid of ['avatars/test.png', '../secret', `${key}?x=1`]) {
     await assert.rejects(storage.signedUrl(invalid));
     await assert.rejects(storage.delete(invalid));

@@ -19,7 +19,7 @@ import {
   reportFields,
 } from '../src/modules/matches/dto/matches.js';
 
-async function fixture() {
+async function fixture(reportWork?: () => Promise<void>) {
   const config = {
     webOrigin: 'http://localhost:4200',
     mobileOrigin: 'http://localhost:8100',
@@ -48,6 +48,7 @@ async function fixture() {
       method,
       async (...args: unknown[]) => {
         calls.push({ method, args });
+        if (method === 'report') await reportWork?.();
         return { ok: true };
       },
     ]),
@@ -63,7 +64,8 @@ async function fixture() {
   app.get('/csrf', (req, res) => res.json(csrf.issue(req, res, randomUUID())));
   app.use(matchesRoutes(service, sessions, config));
   app.use(errorHandler);
-  const bootstrap = await request(app)
+  const server = reportWork ? app.listen(0, '127.0.0.1') : undefined;
+  const bootstrap = await request(server ?? app)
     .get('/csrf')
     .set('Origin', config.webOrigin)
     .expect(200);
@@ -72,14 +74,14 @@ async function fixture() {
     .filter((c) => c !== 'fcmatch_csrf_web=')
     .join('; ');
   const req = (method: 'get' | 'post' | 'put' | 'patch', path: string) => {
-    const agent = request(app);
+    const agent = request(server ?? app);
     return agent[method](path)
       .set('Origin', config.webOrigin)
       .set('Authorization', 'Bearer valid')
       .set('Cookie', cookies)
       .set('X-CSRF-Token', bootstrap.body.csrfToken);
   };
-  return { app, req, calls };
+  return { app, req, calls, server };
 }
 
 test('partidos DTO: rechaza asignación masiva, scores inválidos y versiones ausentes', () => {
@@ -125,6 +127,52 @@ test('partidos HTTP: exige CSRF y sesión antes de procesar multipart', async ()
     .expect(401);
   assert.deepEqual(f.calls, []);
 });
+test(
+  'partidos HTTP: desconectar no libera cupos mientras continúan reportes',
+  { timeout: 10000 },
+  async (t) => {
+    let enter!: () => void;
+    let release!: () => void;
+    let count = 0;
+    const entered = new Promise<void>((resolve) => {
+      enter = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const f = await fixture(async () => {
+      if (++count === 4) enter();
+      await gate;
+    });
+    t.after(() => {
+      release();
+      f.server?.closeAllConnections();
+      f.server?.close();
+    });
+    const path = `/matches/${randomUUID()}/report`;
+    const pending = Array.from({ length: 4 }, () =>
+      f
+        .req('post', path)
+        .field('homeScore', '1')
+        .field('awayScore', '0')
+        .attach('evidence', Buffer.from('fixture'), 'x.png'),
+    );
+    for (const req of pending) req.end(() => {});
+    try {
+      await entered;
+      for (const req of pending) req.abort();
+      await f
+        .req('post', path)
+        .field('homeScore', '1')
+        .field('awayScore', '0')
+        .attach('evidence', Buffer.from('fixture'), 'x.png')
+        .expect(503);
+      assert.equal(count, 4);
+    } finally {
+      release();
+    }
+  },
+);
 test('partidos HTTP: multipart válido, versión PATCH obligatoria y sin campos extra', async () => {
   const f = await fixture(),
     id = randomUUID(),
@@ -182,7 +230,6 @@ test('partidos HTTP: limita archivos, campos duplicados y tamaño antes del serv
     .field('awayScore', '0')
     .attach('evidence', Buffer.from('x'), '1.png')
     .attach('evidence', Buffer.from('x'), '2.png')
-    .attach('evidence', Buffer.from('x'), '3.png')
     .expect(422);
   await f
     .req('post', path)

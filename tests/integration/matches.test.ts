@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { after, before, test } from 'node:test';
 import type { Pool, PoolClient } from 'pg';
 import { runner } from 'node-pg-migrate';
@@ -134,8 +134,8 @@ async function fixture(label = 'Eliminatoria Fase 5') {
   const signed: string[] = [];
   const storage: EvidenceStorage = {
     async upload(key, body, contentType) {
-      assert.match(key, /^evidence\/[a-f0-9]{64}$/);
-      assert.equal((await sharp(body).metadata()).format, 'png');
+      assert.match(key, /^evidence\/[a-f0-9]{64}\.webp$/);
+      assert.equal((await sharp(body).metadata()).format, 'webp');
       objects.set(key, { body: Buffer.from(body), contentType });
     },
     async signedUrl(key) {
@@ -514,12 +514,12 @@ test('siembra PG: solo organizador, lista completa de member IDs, sin duplicados
   }
 });
 
-test('reportes PG: 1..2 PNG reales, MIME y tamaño; edición versionada reinicia 24 h y reemplaza evidencias', async () => {
+test('reportes PG: exactamente una imagen real, MIME y tamaño; edición reinicia 24 h y reemplaza evidencias', async () => {
   const f = await fixture();
   try {
     const t = await f.started();
     const m = await f.pending(t.id);
-    for (const images of [[], [image(), image(), image()]])
+    for (const images of [[], [image(), image()], [image(), image(), image()]])
       await rejects(
         f.matches.report(m.home_id, context, m.id, score, images),
         422,
@@ -565,12 +565,12 @@ test('reportes PG: 1..2 PNG reales, MIME y tamaño; edición versionada reinicia
       context,
       m.id,
       { homeScore: 4, awayScore: 2 },
-      [image(), image()],
+      [image()],
       1,
     );
     assert.equal(edited.version, 2);
     assert.ok(Date.parse(edited.autoConfirmAt) >= firstDue);
-    assert.equal((await f.repo.evidence(f.client, m.id)).length, 2);
+    assert.equal((await f.repo.evidence(f.client, m.id)).length, 1);
     assert.ok(
       (await f.repo.evidence(f.client, m.id)).every(
         (e) => !oldKeys.includes(e.object_key),
@@ -969,7 +969,7 @@ test('triggers PG: UPDATE/DELETE de confirmado y auditoría rechazados sin abort
   }
 });
 
-test('privacidad PG: espectador solo resultados públicos; evidencia solo jugadores/moderadores; cancelado conserva', async () => {
+test('privacidad PG: dos evidencias históricas siguen autorizadas y cancelado conserva', async () => {
   const f = await fixture();
   try {
     const t = await f.started();
@@ -979,6 +979,17 @@ test('privacidad PG: espectador solo resultados públicos; evidencia solo jugado
       (p) => ![m.home_id, m.away_id].includes(p.id),
     )!;
     await f.matches.report(m.home_id, context, m.id, score, [image()]);
+    // Fixture histórica explícita: no pasa por la nueva ruta de cargas.
+    const report = (await f.repo.report(f.client, m.id))!;
+    const legacyKey = `evidence/${randomBytes(32).toString('hex')}`;
+    f.objects.set(legacyKey, image());
+    await f.repo.addEvidence(
+      f.client,
+      report.id,
+      legacyKey,
+      'image/png',
+      png.length,
+    );
     assert.equal(
       ((await f.matches.spectator(t.inviteCode, page)) as { total: number })
         .total,
@@ -994,7 +1005,7 @@ test('privacidad PG: espectador solo resultados públicos; evidencia solo jugado
     assert.equal('dispute' in detail, false);
     for (const actor of [m.home_id, m.away_id, t.owner.id]) {
       const evidence = await f.matches.evidence(actor, context, m.id);
-      assert.equal(evidence.items.length, 1);
+      assert.equal(evidence.items.length, 2);
       assert.ok(
         Date.parse(evidence.items[0]!.expiresAt) <= Date.now() + 60_000,
       );
@@ -1014,7 +1025,7 @@ test('privacidad PG: espectador solo resultados públicos; evidencia solo jugado
     assert.equal((await f.matches.cleanupEvidence()).deleted, 0);
     assert.equal(
       (await f.matches.evidence(m.home_id, context, m.id)).items.length,
-      1,
+      2,
     );
   } finally {
     await f.close();
@@ -1094,16 +1105,19 @@ for (const ending of ['cancel', 'finish'] as const) {
       const m = await f.pending(t.id);
       await f.matches.report(m.home_id, context, m.id, score, [image()]);
       const originalKey = [...f.objects.keys()][0]!;
-      await f.matches.report(
-        m.home_id,
-        context,
-        m.id,
-        score,
-        [image(), image()],
-        1,
+      const legacyKey = `evidence/${randomBytes(32).toString('hex')}`;
+      f.objects.set(legacyKey, image());
+      const legacyReport = (await f.repo.report(f.client, m.id))!;
+      await f.repo.addEvidence(
+        f.client,
+        legacyReport.id,
+        legacyKey,
+        'image/png',
+        png.length,
       );
+      await f.matches.report(m.home_id, context, m.id, score, [image()], 1);
       assert.equal(f.objects.size, 3);
-      assert.equal((await f.repo.evidence(f.client, m.id)).length, 2);
+      assert.equal((await f.repo.evidence(f.client, m.id)).length, 1);
       assert.equal((await f.matches.cleanupEvidence()).deleted, 0);
       assert.ok(f.objects.has(originalKey), 'Obsoleta no se elimina en curso');
       if (ending === 'cancel') {

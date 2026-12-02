@@ -36,9 +36,9 @@ export function readMatchReport(
       parser = Busboy({
         headers: req.headers,
         limits: {
-          files: 2,
+          files: 1,
           fields: 3,
-          parts: 6,
+          parts: 5,
           fileSize: 5242881,
           fieldSize: 32,
           headerPairs: 20,
@@ -68,7 +68,7 @@ export function readMatchReport(
     };
     const count = (chunk: Buffer) => {
       total += chunk.length;
-      if (total > 10485760 + 16384) {
+      if (total > 5242880 + 16384) {
         large();
         req.unpipe(parser);
         parser.destroy();

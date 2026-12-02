@@ -114,7 +114,7 @@ test('contrato Fase 5: reportes versionados y límites de evidencias y marcador'
   assert.equal(schemas.Score!.minimum, 0);
   assert.equal(schemas.Score!.maximum, 999);
   assert.equal(schemas.EvidenceUpload!.minItems, 1);
-  assert.equal(schemas.EvidenceUpload!.maxItems, 2);
+  assert.equal(schemas.EvidenceUpload!.maxItems, 1);
   assert.equal(
     schemas.EvidenceUpload!.items!['x-max-file-size-bytes'],
     5242880,
