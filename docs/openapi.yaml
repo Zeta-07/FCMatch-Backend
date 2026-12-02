@@ -1202,11 +1202,12 @@ paths:
       x-implementation-status: implemented
       summary: Confirmar retiro, expulsión o descalificación antes del inicio
       description: |
-        Retiro propio; expulsión/descalificación solo por el organizador, con torneo
-        abierto. El organizador o colaborador puede dejar de participar sin perder
-        su función de moderación; conserva membresía activa y deja de ocupar cupo.
-        No aplica W.O., cancela partidos
-        ni recalcula tablas en Fase 4; las operaciones en curso requieren los motores posteriores.
+        Retiro propio con torneo abierto o en curso; expulsión/descalificación solo
+        por el organizador. Antes del inicio libera el cupo y cancela partidos
+        pendientes. En curso, el rival avanza por W.O. en los cruces pendientes y
+        se conservan los resultados confirmados, el historial y la auditoría; no se
+        inventan marcadores. El organizador o colaborador puede dejar de participar
+        sin perder su función de moderación; conserva membresía activa.
       security:
         - AccessToken: []
           BrowserCsrf: []
@@ -1292,9 +1293,11 @@ paths:
       x-implementation-status: implemented
       summary: Cancelar como organizador con confirmación explícita
       description: |
-        Solo borrador/abierto en este incremento. La cancelación en curso RF-14 queda
-        pendiente de los motores posteriores. No elimina el torneo ni genera
-        resultados, puntos o estadísticas ficticias.
+        Cancelación por el organizador en borrador, abierto o en curso. En curso
+        detiene la competición y cancela los partidos sin confirmar; conserva los
+        resultados confirmados, el W.O., el historial y la auditoría, y mantiene las
+        evidencias privadas mientras el torneo esté cancelado. No elimina el torneo
+        ni genera resultados, puntos o estadísticas ficticias.
       security:
         - AccessToken: []
           BrowserCsrf: []
