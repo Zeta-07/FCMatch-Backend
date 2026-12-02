@@ -209,7 +209,7 @@ Al iniciar, el sistema genera todas las jornadas y partidos de la fase regular. 
 
 **Estados de partido:** `bloqueado` → `pendiente` → `reportado` → `confirmado`; ramas `en_disputa` (desde reportado), `cancelado` (retiro) y `wo`. `confirmado` es **inmutable**.
 
-**Reporte:** cualquiera de los dos jugadores reporta marcador con **1 o 2 imágenes obligatorias** (JPG, JPEG, PNG; sin video). El rival recibe notificación y **confirma** o **disputa** (motivo breve). Sin respuesta en **24 horas** desde el reporte, se **confirma automáticamente**. Quien reportó puede editar mientras el rival no haya actuado; la edición actualiza la notificación y **reinicia el plazo de 24 h**. Un moderador puede registrar o corregir un resultado directamente (sin evidencia obligatoria) mientras no esté confirmado; el registro directo queda confirmado de inmediato.
+**Reporte:** cualquiera de los dos jugadores reporta marcador con **exactamente una imagen obligatoria** (JPG, JPEG, PNG o WebP estático; sin video). La imagen se conserva completa y el Backend la procesa a WebP con máximo de 1920 px en el lado mayor; la lectura histórica mantiene hasta dos evidencias. El rival recibe notificación y **confirma** o **disputa** (motivo breve). Sin respuesta en **24 horas** desde el reporte, se **confirma automáticamente**. Quien reportó puede editar mientras el rival no haya actuado; la edición actualiza la notificación y **reinicia el plazo de 24 h**. Un moderador puede registrar o corregir un resultado directamente (sin evidencia obligatoria) mientras no esté confirmado; el registro directo queda confirmado de inmediato.
 
 **Disputa:** un moderador distinto de los jugadores revisa evidencias y fija el marcador final, que queda confirmado y bloqueado.
 
