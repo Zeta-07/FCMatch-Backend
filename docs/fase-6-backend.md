@@ -65,3 +65,45 @@ Primer control integrado: **213/213** unitarias/HTTP/contrato y **146/147** inte
 Se amplía HTTP con una barrera después del bloqueo de usuario en la autorización transaccional real (no la autenticación corta del preflight), dos conexiones y observación de bloqueos PostgreSQL. La versión anterior reproduce `40P01`: retiro200/resultado503 y espera FK. Se corrige exclusivamente el bloqueo de usuario de `SessionsRepository` a `FOR NO KEY UPDATE`, sin cambiar autenticación, rotación de refresh, permisos ni locks de familia/sesión. La fuerza conserva exclusión entre operaciones del mismo usuario, DELETE y actualizaciones de claves; deja de bloquear el `KEY SHARE` necesario para las FK de destinatarios.
 
 Regresión determinista corregida: **1/1**, retiro200/resultado200, ningún SQLSTATE, sin espera FK; confirma resultado histórico conservado, retirada excluida de tabla, auditoría e inmutabilidad y notificaciones sin duplicados (`.local/phase6-session-lock-fixed.log`). Una invocación previa con filtro de nombre que no coincidía no ejecutó este escenario y no se cuenta como verificación. Revisión estática independiente confirma la seguridad de esta fuerza para los consumidores actuales de sesiones; no es garantía global contra deadlocks de otros flujos.
+
+## Verificación final y entrega local
+
+**Resultado: Fase 6 Bloque A Backend implementado y verificado localmente.** No cierra la integración de Fase 6 en clientes, no activa personal/demo, no publica y no inicia Fase 7.
+
+| Control                  | Resultado efectivo                                                                                                                                                                                                                           |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run check` completo | Salida 0, **213/213** unitarias/HTTP/contrato y **148/148** integraciones reales; cero fallos, canceladas u omitidas. Incluye skills, TypeScript, ESLint, Prettier, OpenAPI y build.                                                         |
+| Liga específica          | 27 pruebas puras de calendario/tablas/cuadro, 24 integraciones PG y 6 HTTP; están incluidas en el control completo, no se suman nuevamente.                                                                                                  |
+| Concurrencia             | Dos conexiones distintas por inicio, últimos resultados clasificatorios y retiro frente a resultado. La prueba adicional con autorización HTTP real también pasa en el check completo: retiro200/resultado200, sin SQLSTATE ni espera FK.    |
+| Contrato                 | OpenAPI válido, 10 advertencias `no-ambiguous-paths` (8 previas y 2 nuevas), sin desactivar reglas. UUID, capability y orden/longitud de rutas se verifican en ejecución.                                                                    |
+| Generación               | Generación independiente en directorio ignorado nuevo: **2/2** archivos idénticos a `src/shared/api`, sin reescribir fuentes durante el check.                                                                                               |
+| Dependencias             | Auditoría completa cero vulnerabilidades; `npm outdated` solo mantiene TypeScript7 fuera del rango compatible. Peer oficial de typescript-eslint exige `<6.1.0`; se conserva TS6.0.3, sin betas ni nuevas dependencias.                      |
+| Persistencia y alcance   | Solo migración aditiva `1796400000000_league`, aplicada en PostgreSQL aislado `5546/fcmatch_phase4_test`. Repetir Up no aplica cambios. Personal5550/demo5560 y sus APIs/almacenamientos no se migran, escriben ni reinician por esta tarea. |
+| Regresión                | Ciclo de partidos/evidencias/seguridad/sesiones/notificaciones/torneos previo incluido en el control completo, con resultados confirmados y auditoría inmutables.                                                                            |
+
+Comando del check desde Backend, con Node local 26.14.0 y npm12.2.3 en PATH:
+
+```text
+node .local/phase4-acceptance-run.mjs run ../.tools/node-v26.14.0-win-x64/node_modules/npm/bin/npm-cli.js run check
+```
+
+Evidencia privada ignorada: `.local/phase6-complete-check.log`, `.local/phase6-generated-idempotence.log`, `.local/phase6-session-lock-fixed.log`, `.local/phase6-core-check.log` y `.local/phase6-catalog-check.log`. Los intentos fallidos anteriores se conservan como historia, no como verificaciones exitosas. El último check completo sustituye los intentos previos fallidos. Windows/PostgreSQL/SeaweedFS y sesiones reales verificados; no se atribuye ejecución remota CI/Linux, Cloudflare R2 real ni validación móvil nativa.
+
+### Commits por etapa
+
+| Commit local | Contenido                                                                               |
+| ------------ | --------------------------------------------------------------------------------------- |
+| `ee94f87`    | Inicio desde último Fase 5 local `62fb3d3` y consulta de reglas.                        |
+| `e1b83eb`    | Siete parches estables de dependencias, sin paquetes nuevos.                            |
+| `53fd832`    | Migración aditiva, persistencia, calendario circular, tablas y cuadro con plazas fijas. |
+| `e3ef423`    | Servicio transaccional, API, notificaciones, contrato y pruebas PG.                     |
+| `f8802ab`    | Corrección de deadlock sesión/FK y seis recorridos HTTP reales.                         |
+
+El registro final de entrega y la precisión sobre motivos históricos se incorporan en un commit documental posterior, sin cambios funcionales tras el check completo.
+
+### Operación posterior
+
+- Frontend, AdminWeb y prototipo independiente permanecen fuera de esta tarea. Guía y OpenAPI preparados para integración posterior autorizada, sin distribución de fuentes entre repositorios.
+- Las ampliaciones aprobadas están en el DERCAS Backend; sincronizar Contexto/documentos de otros repositorios queda pendiente por la prohibición expresa de modificarlos aquí.
+- Antes de activar código en personal/demo/despliegue, obtener autorización operativa, respaldar y aplicar las migraciones pendientes. No usar los datos sintéticos de pruebas como datos personales o demo.
+- Ramas sin publicación ni fusión. Esperar autorización para cualquier publicación, integración de clientes o Fase 7.

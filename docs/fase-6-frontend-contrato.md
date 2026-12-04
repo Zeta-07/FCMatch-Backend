@@ -40,6 +40,8 @@ El cuadro se genera automáticamente al terminar la regular; no requiere validac
 
 No inferir que todo torneo finalizado tiene cuadro o campeón. Dos elegibles disputan directamente la final; uno/cero no generan partidos ni resultados ficticios. La tabla regular se congela al resolver la clasificación: los retiros en eliminatorias aplican W.O. sin alterar esa historia.
 
+Los torneos históricos finalizados antes de esta migración pueden conservar `completionReason: null`; no se reescribe su historia para rellenarlo. El estado y el campeón existentes siguen siendo la referencia para esos registros.
+
 ## Integración y operación
 
 - Mantener la vista general única del torneo; no crear «Mis partidos» ni otra sección de historial.
