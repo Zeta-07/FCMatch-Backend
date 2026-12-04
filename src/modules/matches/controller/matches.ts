@@ -127,6 +127,36 @@ export function matchesController(
   const read = (req: Request) => ({ ...csrf.context(req), csrfFamily: '' });
   const noQuery = (req: Request) => parseDto(emptyMatchInput, req.query);
   return {
+    async standings(req: Request, res: Response) {
+      noQuery(req);
+      res.json(
+        await service.standings(tournamentsAccess(req), read(req), id(req)),
+      );
+    },
+    async schedule(req: Request, res: Response) {
+      noQuery(req);
+      res.json(
+        await service.schedule(tournamentsAccess(req), read(req), id(req)),
+      );
+    },
+    async spectatorStandings(req: Request, res: Response) {
+      noQuery(req);
+      res.json(
+        await service.spectatorLeague(
+          parseDto(tournamentCode, req.params['code']),
+          'standings',
+        ),
+      );
+    },
+    async spectatorSchedule(req: Request, res: Response) {
+      noQuery(req);
+      res.json(
+        await service.spectatorLeague(
+          parseDto(tournamentCode, req.params['code']),
+          'schedule',
+        ),
+      );
+    },
     async bracket(req: Request, res: Response) {
       noQuery(req);
       res.json(

@@ -38,6 +38,8 @@ export type TournamentRow = {
   created_at: Date;
   updated_at: Date;
   participant_count: number;
+  completion_reason:
+    'no_eligible_players' | 'sole_eligible_player' | 'final_resolved' | null;
 };
 export type TournamentConfiguration = Pick<
   TournamentRow,

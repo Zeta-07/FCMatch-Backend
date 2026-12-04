@@ -131,7 +131,8 @@ export class MatchesRepository {
   ) {
     return (
       await c.query<MatchRow>(
-        'INSERT INTO fcmatch.matches(tournament_id,tie_id,leg,home_id,away_id,status) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',
+        `INSERT INTO fcmatch.matches(tournament_id,tie_id,leg,home_id,away_id,status) VALUES($1,$2,$3,$4,$5,$6)
+         RETURNING *, (SELECT r.number FROM fcmatch.ties t JOIN fcmatch.rounds r ON r.id=t.round_id WHERE t.id=$2) AS round_number, 'knockout'::text AS stage_kind`,
         [tournament, tie, leg, home, away, status],
       )
     ).rows[0]!;
@@ -319,12 +320,13 @@ export class MatchesRepository {
     tournament: string,
     stage: string,
     ids: string[],
+    slots: number,
     seed: string,
     order: string[],
   ) {
     await c.query(
       `INSERT INTO fcmatch.league_state(tournament_id,stage_id,initial_count,qualification_slots,lot_seed,lot_order) VALUES($1,$2,$3,$4,$5,$6)`,
-      [tournament, stage, ids.length, ids.length <= 12 ? 4 : 8, seed, order],
+      [tournament, stage, ids.length, slots, seed, order],
     );
   }
   async qualifyLeague(

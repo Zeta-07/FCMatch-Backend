@@ -687,12 +687,12 @@ test('torneos reales: retiro propio, expulsión/descalificación por owner y pro
   }
 });
 
-test('torneos reales: cancelación confirmada cierra inscripción; start no genera competición ni avisos', async () => {
+test('torneos reales: cancelación confirmada cierra inscripción; Grupos aún no genera competición ni avisos', async () => {
   const f = await fixture();
   try {
     const owner = await f.user();
     const outsider = await f.user();
-    const tournament = await create(owner);
+    const tournament = await create(owner, { ...complete, format: 'groups' });
     const path = `/${tournament.id}`;
     const before = await pool.query(
       'SELECT * FROM fcmatch.tournaments WHERE id=$1',

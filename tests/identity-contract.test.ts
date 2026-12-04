@@ -132,7 +132,7 @@ function fields(value: Schema, seen = new Set<string>()): string[] {
   ];
 }
 
-test('contrato API: conserva identidad/notificaciones y limita la ampliación a Fase 5 Backend', () => {
+test('contrato API: conserva identidad/notificaciones y limita la ampliación a Fase 6 Backend', () => {
   const ids = Object.values(contract.paths).flatMap((path) =>
     operationEntries(path).map(([, item]) => item.operationId),
   );
@@ -182,6 +182,10 @@ test('contrato API: conserva identidad/notificaciones y limita la ampliación a 
       'setTournamentSeeding',
       'spectateTournamentBracket',
       'spectateTournamentMatches',
+      'getTournamentStandings',
+      'spectateTournamentStandings',
+      'getTournamentSchedule',
+      'spectateTournamentSchedule',
       'getMatch',
       'reportMatch',
       'updateMatchReport',
@@ -386,7 +390,16 @@ test('contrato identidad: declarar operaciones planned no las implementa ni modi
   const database = {
     query: async () => ({ rows: [{ '?column?': 1 }] }),
   } as unknown as Pick<Pool, 'query'>;
-  const app = createApp(loadConfig(), database);
+  const app = createApp(
+    loadConfig({
+      NODE_ENV: 'test',
+      CORS_ORIGINS: 'http://localhost:8100',
+      DATABASE_URL: 'postgresql://localhost:1/unused_contract_database',
+      SMTP_HOST: 'localhost',
+      SMTP_FROM: 'contrato@fcmatch.test',
+    }),
+    database,
+  );
   await request(app).get('/api/v1/health').expect(200);
   for (const [path, methods] of Object.entries(contract.paths)) {
     for (const [method, item] of operationEntries(methods)) {

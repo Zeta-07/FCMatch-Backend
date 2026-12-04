@@ -64,14 +64,79 @@ export type MatchDelegationRequest = {
 };
 
 /**
+ * Solo resultados confirmados regulares entre elegibles: victoria 3, empate 1,
+ * derrota 0. Retirados/descalificados quedan excluidos de tabla y clasificación;
+ * sus resultados reales se conservan en historial y auditoría sin puntos ficticios.
+ * Orden por puntos, diferencia de goles, goles a favor y enfrentamiento directo.
+ * Tres o más empatados usan minitabla de puntos/DG/GF y recálculo de subconjuntos
+ * estrictamente menores; si no se reduce el empate, sorteo determinista final
+ * sha256-v1 con semilla y orden persistidos y auditados, nunca sorteado por el cliente.
+ * Las plazas 4 (8–12 inscritos) u 8 (13–20) quedan fijas al iniciar, sin recalcular
+ * por retiros. Con menos elegibles se conservan plazas y byes para los mejores;
+ * dos elegibles juegan directamente la final ida/vuelta, uno es campeón sin
+ * partidos ni resultados inventados, cero finaliza sin campeón con motivo registrado.
+ *
+ */
+export type StandingsView = {
+    stageId: string | null;
+    /**
+     * Plazas fijadas al iniciar la Liga; null sin fase regular iniciada.
+     */
+    qualificationSlots: 4 | 8 | null;
+    /**
+     * Orden definitivo de clasificados cuando se resuelve la fase; null antes de resolverla.
+     */
+    qualifiedPublicIds: Array<string> | null;
+    rows: Array<StandingRow>;
+    lottery: StandingsLottery | null;
+    /**
+     * Motivo registrado de finalización excepcional; null si no procede.
+     */
+    completionReason: string | null;
+};
+
+export type StandingRow = {
+    publicId: string;
+    username: string;
+    position: number;
+    played: number;
+    won: number;
+    drawn: number;
+    lost: number;
+    goalsFor: number;
+    goalsAgainst: number;
+    goalDifference: number;
+    points: number;
+};
+
+export type StandingsLottery = {
+    algorithm: 'sha256-v1';
+    /**
+     * Semilla hexadecimal persistida. Orden ascendente del SHA-256 UTF-8 de seed + ':' + publicId; los criterios deportivos tienen precedencia.
+     */
+    seed: string;
+    orderPublicIds: Array<string>;
+};
+
+export type ScheduleView = {
+    rounds: Array<{
+        number: number;
+        restingPublicIds: Array<string>;
+        matches: Array<MatchView>;
+    }>;
+};
+
+/**
  * Proyección compartible sin reporte, motivo de disputa ni evidencias.
  */
 export type MatchView = {
     id: string;
     tournamentId: string;
-    tieId: string;
+    tieId: string | null;
+    stage: 'regular' | 'knockout';
+    round: number;
     /**
-     * 1 ida, 2 vuelta; 3 y siguientes partidos adicionales de desempate.
+     * Fase regular siempre 1 y tieId null. Eliminatorias 1 ida, 2 vuelta; 3 y siguientes partidos adicionales de desempate.
      */
     leg: number;
     homePublicId: string;
@@ -106,6 +171,7 @@ export type MatchesPage = {
 };
 
 export type Bracket = {
+    completionReason: string | null;
     championPublicId: string | null;
     runnerUpPublicId: string | null;
     rounds: Array<{
@@ -587,7 +653,15 @@ export type MatchId = string;
  */
 export type MatchParticipant = string;
 
+/**
+ * Jornada regular o ronda eliminatoria; combinar con phase para desambiguar.
+ */
 export type MatchRound = number;
+
+/**
+ * Filtro opcional de fase; omitirlo conserva la consulta de ambas fases.
+ */
+export type MatchPhase = 'regular' | 'knockout';
 
 export type MatchStatus2 = MatchStatus;
 
@@ -2636,7 +2710,14 @@ export type ListTournamentMatchesData = {
          * UUID public_id del jugador, no publicNumber ni UUID de membresía.
          */
         participant?: string;
+        /**
+         * Jornada regular o ronda eliminatoria; combinar con phase para desambiguar.
+         */
         round?: number;
+        /**
+         * Filtro opcional de fase; omitirlo conserva la consulta de ambas fases.
+         */
+        phase?: 'regular' | 'knockout';
         status?: MatchStatus;
     };
     url: '/tournaments/{id}/matches';
@@ -2782,7 +2863,14 @@ export type SpectateTournamentMatchesData = {
          * UUID public_id del jugador, no publicNumber ni UUID de membresía.
          */
         participant?: string;
+        /**
+         * Jornada regular o ronda eliminatoria; combinar con phase para desambiguar.
+         */
         round?: number;
+        /**
+         * Filtro opcional de fase; omitirlo conserva la consulta de ambas fases.
+         */
+        phase?: 'regular' | 'knockout';
         status?: MatchStatus;
     };
     url: '/tournaments/spectate/{code}/matches';
@@ -2813,6 +2901,180 @@ export type SpectateTournamentMatchesResponses = {
 };
 
 export type SpectateTournamentMatchesResponse = SpectateTournamentMatchesResponses[keyof SpectateTournamentMatchesResponses];
+
+export type GetTournamentStandingsData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/tournaments/{id}/standings';
+};
+
+export type GetTournamentStandingsErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type GetTournamentStandingsError = GetTournamentStandingsErrors[keyof GetTournamentStandingsErrors];
+
+export type GetTournamentStandingsResponses = {
+    /**
+     * Tabla de Liga y clasificación calculadas en backend.
+     */
+    200: StandingsView;
+};
+
+export type GetTournamentStandingsResponse = GetTournamentStandingsResponses[keyof GetTournamentStandingsResponses];
+
+export type SpectateTournamentStandingsData = {
+    body?: never;
+    path: {
+        /**
+         * Código opaco de acceso por enlace; no registrar ni publicar en catálogos.
+         */
+        code: TournamentCode;
+    };
+    query?: never;
+    url: '/tournaments/spectate/{code}/standings';
+};
+
+export type SpectateTournamentStandingsErrors = {
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type SpectateTournamentStandingsError = SpectateTournamentStandingsErrors[keyof SpectateTournamentStandingsErrors];
+
+export type SpectateTournamentStandingsResponses = {
+    /**
+     * Tabla de Liga y clasificación calculadas en backend.
+     */
+    200: StandingsView;
+};
+
+export type SpectateTournamentStandingsResponse = SpectateTournamentStandingsResponses[keyof SpectateTournamentStandingsResponses];
+
+export type GetTournamentScheduleData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/tournaments/{id}/schedule';
+};
+
+export type GetTournamentScheduleErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type GetTournamentScheduleError = GetTournamentScheduleErrors[keyof GetTournamentScheduleErrors];
+
+export type GetTournamentScheduleResponses = {
+    /**
+     * Jornadas regulares y descansos; proyección de partidos según autorización.
+     */
+    200: ScheduleView;
+};
+
+export type GetTournamentScheduleResponse = GetTournamentScheduleResponses[keyof GetTournamentScheduleResponses];
+
+export type SpectateTournamentScheduleData = {
+    body?: never;
+    path: {
+        /**
+         * Código opaco de acceso por enlace; no registrar ni publicar en catálogos.
+         */
+        code: TournamentCode;
+    };
+    query?: never;
+    url: '/tournaments/spectate/{code}/schedule';
+};
+
+export type SpectateTournamentScheduleErrors = {
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type SpectateTournamentScheduleError = SpectateTournamentScheduleErrors[keyof SpectateTournamentScheduleErrors];
+
+export type SpectateTournamentScheduleResponses = {
+    /**
+     * Jornadas regulares y descansos; proyección de partidos según autorización.
+     */
+    200: ScheduleView;
+};
+
+export type SpectateTournamentScheduleResponse = SpectateTournamentScheduleResponses[keyof SpectateTournamentScheduleResponses];
 
 export type GetMatchData = {
     body?: never;

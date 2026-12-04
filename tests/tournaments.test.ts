@@ -195,6 +195,7 @@ function fixture() {
     created_at: now,
     updated_at: now,
     participant_count: 0,
+    completion_reason: null,
   };
   const members: MemberRow[] = [];
   const calls: string[] = [];

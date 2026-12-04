@@ -36,3 +36,26 @@ Calendario circular y tablas en motor puro; el motor eliminatorio existente admi
 Verificación focal efectiva: **60/60** pruebas de motores Liga/cuadro y regresión PG de partidos/torneos, cero fallos/omitidas/canceladas (`.local/phase6-core-check.log`). Typecheck y ESLint correctos tras la integración inicial. El primer ensayo focal falló por contaminación de reservas huérfanas históricas en almacenamiento simulado y una comparación entre relojes distintos; el arnés ahora limita huérfanos a sus objetos y verifica el plazo con el reloj autoritativo PostgreSQL, sin cambiar el plazo productivo ni relajar inmutabilidad. La prueba antigua de inicio no disponible se conserva para Grupos, aún fuera de alcance.
 
 Mantenimiento de dependencias en commit separado `e1b83eb`: siete parches compatibles, build y auditoría cero correctos. No se atribuye éxito al primer check completo que falló por infraestructura apagada; el control integrado final queda pendiente.
+
+## Etapa 2 — servicio, API y transición competitiva
+
+Inicio Liga real con 8–20 inscritos (no requiere llenar la capacidad), fecha informativa y modalidades aprobadas. Se generan todas las jornadas de una vez; Ritmo Libre habilita un partido cuando ambos jugadores han cerrado sus anteriores, y Por Jornadas espera los pendientes de la jornada vigente. Descansos y cancelaciones no bloquean artificialmente. Confirmación por rival, directa o automática y resolución de disputa reutilizan la misma vía de avance de Fase 5.
+
+Los retiros/descalificaciones de fase regular conservan confirmados, excluyen todos los resultados contra el retirado del cómputo y cancelan sus restantes partidos, sin goles ni puntos ficticios. Al cerrar la regular, se congela la tabla y los clasificados, se audita la decisión y se crea el cuadro compartido. Con tres elegibles en ocho plazas se distinguen vacantes estructurales de W.O.: pases iniciales y derivados son `bye`; con dos se crea únicamente la final. Uno/cero elegibles finalizan sin generar partidos y con motivo durable. Retiros durante eliminatorias usan W.O. y no reescriben la tabla regular congelada.
+
+Endpoints nuevos, todos sin query:
+
+- `GET /api/v1/tournaments/:id/standings` y `/schedule`: sesión vigente y membresía comprobadas por Backend.
+- `GET /api/v1/tournaments/spectate/:code/standings` y `/schedule`: capability existente, sin datos privados; calendario público solo publica confirmados.
+- Listado de partidos existente admite filtro `phase=regular|knockout` y jornadas hasta 20. Las proyecciones incluyen fase, jornada y cruce nullable para regulares. Los partidos cancelados regulares se conservan en BD, pero no se ofrecen en calendario/listado.
+- Cuadro y clasificación devuelven `completionReason`: `final_resolved`, `sole_eligible_player`, `no_eligible_players` o null mientras no exista resolución.
+
+OpenAPI y tipos generados únicamente en Backend. No se distribuyen ni cambian contratos de clientes durante este bloque. El contrato conserva las operaciones Fase 5 y no implementa Grupos, estadísticas ni resumen final.
+
+Revisión independiente focal identificó una omisión de proyección: `completion_reason` se persistía, pero la consulta de torneos no lo seleccionaba. Corregida la columna y su tipo explícito; las regresiones cubren su exposición privada/pública. La revisión es acotada y no equivale a una auditoría global de seguridad.
+
+Verificación focal de Liga: **24/24** integraciones PostgreSQL y **5/5** recorridos HTTP con sesiones reales; sin fallos. Cubren 8/9/12/13/20 en ambas modalidades, descanso y desbloqueos, tablas/sorteo reproducible e inmutable, permisos, retiros y descalificaciones, reducción a 5/3/2/1/0, W.O. durante eliminatorias, cancelación en ambas fases y carreras en conexiones distintas por inicio, últimos resultados y retiro frente a resultado. HTTP cubre regular → eliminatorias → campeón, reporte con una evidencia S3 privada y confirmación, auditoría, inmutabilidad y motivo terminal visible para miembros y espectadores. Las fixtures sin elegibles simulan la salida atómica de todos antes del resolvedor bajo lock padre: la API ordinaria finaliza inmediatamente al quedar uno, sin dejar ventana para retirar al último tras finalizar.
+
+Guía de integración posterior: [`fase-6-frontend-contrato.md`](fase-6-frontend-contrato.md). Ningún cliente se ha modificado. El control completo del repositorio se registra a continuación cuando termine; los conteos focales se solapan y no deben sumarse al control completo.
+
+Primer control integrado: **213/213** unitarias/HTTP/contrato y **146/147** integraciones. El único fallo fue el catálogo estricto heredado que todavía esperaba solo las tablas hasta Fase 5; se añaden explícitamente `league_state` y `league_rests` sin sustituir la comparación exacta. Regresión focal del catálogo **1/1**, incluida repetición idempotente de migraciones. Typecheck, ESLint y build correctos tras esta corrección. Este intento no se declara check completo satisfactorio.

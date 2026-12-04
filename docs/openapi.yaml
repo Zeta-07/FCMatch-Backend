@@ -9,8 +9,9 @@ info:
     Identidad, perfiles, health y bandeja están implementados; los productores
     de amigos y partidos se integrarán en sus fases, sin completar aún RF-19/RF-20.
     Fase 5 incorpora cuadro, partidos, evidencias, disputas y resultados de knockout.
-    Liga y grupos conservan inicio diferido con 409; RF-09, invitaciones directas,
-    motores Fase 6–7 y clientes quedan fuera de este incremento.
+    Fase 6 incorpora Liga, calendario, tabla y clasificación al motor eliminatorio compartido.
+    Grupos conserva inicio diferido con 409; RF-09, invitaciones directas,
+    motor de grupos de Fase 7 y clientes quedan fuera de este incremento.
     El estado por operación se indica mediante x-implementation-status.
     Web Cliente y móvil en navegador usan access en memoria y refresh en cookie
     HttpOnly. Android/iOS y almacenamiento seguro nativo se validarán en Fase 11.
@@ -1338,12 +1339,15 @@ paths:
       operationId: startTournament
       tags: [Torneos]
       x-implementation-status: implemented
-      summary: Iniciar torneo de eliminación directa
+      summary: Iniciar torneo de Liga o eliminación directa
       description: |
-        Solo organizador, torneo abierto knockout y entre 8 y 64 participantes activos.
-        Genera cuadro con byes según siembra y series a ida/vuelta incluida la final,
-        partidos y aviso agrupado de fase en una transacción; pasa a en curso.
-        Liga y grupos devuelven 409 COMPETITION_NOT_AVAILABLE sin cambios.
+        Solo organizador y torneo abierto: knockout con 8–64 participantes activos
+        o Liga con 8–20. Knockout genera cuadro con byes según siembra y series
+        a ida/vuelta incluida la final. Liga genera todas las jornadas con el método
+        del círculo y descansos para número impar; admite Ritmo Libre y Por Jornadas.
+        Las plazas de Liga quedan fijadas al inicio: 4 con 8–12 inscritos, 8 con 13–20.
+        Partidos, fase y aviso agrupado se guardan en una transacción; pasa a en curso.
+        Grupos devuelve 409 COMPETITION_NOT_AVAILABLE sin cambios.
         La fecha de inicio informativa no es una barrera temporal.
       security:
         - AccessToken: []
@@ -1422,6 +1426,7 @@ paths:
         - $ref: '#/components/parameters/TournamentLimit'
         - $ref: '#/components/parameters/MatchParticipant'
         - $ref: '#/components/parameters/MatchRound'
+        - $ref: '#/components/parameters/MatchPhase'
         - $ref: '#/components/parameters/MatchStatus'
       responses:
         '200':
@@ -1508,10 +1513,95 @@ paths:
         - $ref: '#/components/parameters/TournamentLimit'
         - $ref: '#/components/parameters/MatchParticipant'
         - $ref: '#/components/parameters/MatchRound'
+        - $ref: '#/components/parameters/MatchPhase'
         - $ref: '#/components/parameters/MatchStatus'
       responses:
         '200':
           $ref: '#/components/responses/MatchesPage'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /tournaments/{id}/standings:
+    get:
+      operationId: getTournamentStandings
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Consultar tabla de Liga como miembro con sesión
+      description: Exige sesión y pertenencia al torneo; no admite query. Cálculos, desempates y clasificación exclusivamente en backend.
+      parameters:
+        - $ref: '#/components/parameters/TournamentId'
+        - $ref: '#/components/parameters/BrowserOrigin'
+      responses:
+        '200':
+          $ref: '#/components/responses/Standings'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /tournaments/spectate/{code}/standings:
+    get:
+      operationId: spectateTournamentStandings
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Consultar tabla de Liga mediante código capability
+      description: Solo lectura mediante código capability, sin sesión ni query; sin datos privados de resultados o disputas.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/TournamentCapabilityCode'
+      responses:
+        '200':
+          $ref: '#/components/responses/Standings'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /tournaments/{id}/schedule:
+    get:
+      operationId: getTournamentSchedule
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Consultar calendario de Liga como miembro con sesión
+      description: Exige sesión y pertenencia al torneo; sin query. Incluye descansos y todos los partidos regulares no cancelados, sin reportes ni disputas privados.
+      parameters:
+        - $ref: '#/components/parameters/TournamentId'
+        - $ref: '#/components/parameters/BrowserOrigin'
+      responses:
+        '200':
+          $ref: '#/components/responses/Schedule'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /tournaments/spectate/{code}/schedule:
+    get:
+      operationId: spectateTournamentSchedule
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Consultar calendario público mediante código capability
+      description: Sin sesión ni query. Solo partidos regulares confirmados; conserva visibles las jornadas y sus descansos incluso si no hay partidos confirmados. Sin reportes, disputas ni evidencias.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/TournamentCapabilityCode'
+      responses:
+        '200':
+          $ref: '#/components/responses/Schedule'
         '404':
           $ref: '#/components/responses/TournamentNotFound'
         '422':
@@ -1897,7 +1987,14 @@ components:
     MatchRound:
       name: round
       in: query
-      schema: { type: integer, minimum: 1, maximum: 6 }
+      description: Jornada regular o ronda eliminatoria; combinar con phase para desambiguar.
+      schema: { type: integer, minimum: 1, maximum: 20 }
+    MatchPhase:
+      name: phase
+      in: query
+      required: false
+      description: Filtro opcional de fase; omitirlo conserva la consulta de ambas fases.
+      schema: { type: string, enum: [regular, knockout] }
     MatchStatus:
       name: status
       in: query
@@ -2075,6 +2172,24 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/MatchesPage'
+    Standings:
+      description: Tabla de Liga y clasificación calculadas en backend.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/StandingsView'
+    Schedule:
+      description: Jornadas regulares y descansos; proyección de partidos según autorización.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ScheduleView'
     MatchDetail:
       description: Detalle del partido con proyección privada solo si está autorizado.
       headers:
@@ -2440,6 +2555,121 @@ components:
       required: [publicId]
       properties:
         publicId: { type: string, format: uuid }
+    StandingsView:
+      type: object
+      additionalProperties: false
+      description: |
+        Solo resultados confirmados regulares entre elegibles: victoria 3, empate 1,
+        derrota 0. Retirados/descalificados quedan excluidos de tabla y clasificación;
+        sus resultados reales se conservan en historial y auditoría sin puntos ficticios.
+        Orden por puntos, diferencia de goles, goles a favor y enfrentamiento directo.
+        Tres o más empatados usan minitabla de puntos/DG/GF y recálculo de subconjuntos
+        estrictamente menores; si no se reduce el empate, sorteo determinista final
+        sha256-v1 con semilla y orden persistidos y auditados, nunca sorteado por el cliente.
+        Las plazas 4 (8–12 inscritos) u 8 (13–20) quedan fijas al iniciar, sin recalcular
+        por retiros. Con menos elegibles se conservan plazas y byes para los mejores;
+        dos elegibles juegan directamente la final ida/vuelta, uno es campeón sin
+        partidos ni resultados inventados, cero finaliza sin campeón con motivo registrado.
+      required:
+        [
+          stageId,
+          qualificationSlots,
+          qualifiedPublicIds,
+          rows,
+          lottery,
+          completionReason,
+        ]
+      properties:
+        stageId: { type: [string, 'null'], format: uuid }
+        qualificationSlots:
+          type: [integer, 'null']
+          enum: [4, 8, null]
+          description: Plazas fijadas al iniciar la Liga; null sin fase regular iniciada.
+        qualifiedPublicIds:
+          type: [array, 'null']
+          description: Orden definitivo de clasificados cuando se resuelve la fase; null antes de resolverla.
+          maxItems: 8
+          uniqueItems: true
+          items: { type: string, format: uuid }
+        rows:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/StandingRow'
+        lottery:
+          oneOf:
+            - $ref: '#/components/schemas/StandingsLottery'
+            - type: 'null'
+        completionReason:
+          type: [string, 'null']
+          description: Motivo registrado de finalización excepcional; null si no procede.
+    StandingRow:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          publicId,
+          username,
+          position,
+          played,
+          won,
+          drawn,
+          lost,
+          goalsFor,
+          goalsAgainst,
+          goalDifference,
+          points,
+        ]
+      properties:
+        publicId: { type: string, format: uuid }
+        username: { type: string }
+        position: { type: integer, minimum: 1, maximum: 20 }
+        played: { type: integer, minimum: 0 }
+        won: { type: integer, minimum: 0 }
+        drawn: { type: integer, minimum: 0 }
+        lost: { type: integer, minimum: 0 }
+        goalsFor: { type: integer, minimum: 0 }
+        goalsAgainst: { type: integer, minimum: 0 }
+        goalDifference: { type: integer }
+        points: { type: integer, minimum: 0 }
+    StandingsLottery:
+      type: object
+      additionalProperties: false
+      required: [algorithm, seed, orderPublicIds]
+      properties:
+        algorithm: { type: string, enum: [sha256-v1] }
+        seed:
+          type: string
+          description: Semilla hexadecimal persistida. Orden ascendente del SHA-256 UTF-8 de seed + ':' + publicId; los criterios deportivos tienen precedencia.
+        orderPublicIds:
+          type: array
+          maxItems: 20
+          uniqueItems: true
+          items: { type: string, format: uuid }
+    ScheduleView:
+      type: object
+      additionalProperties: false
+      required: [rounds]
+      properties:
+        rounds:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required: [number, restingPublicIds, matches]
+            properties:
+              number: { type: integer, minimum: 1, maximum: 20 }
+              restingPublicIds:
+                type: array
+                uniqueItems: true
+                items: { type: string, format: uuid }
+              matches:
+                type: array
+                items:
+                  allOf:
+                    - $ref: '#/components/schemas/MatchView'
+                  unevaluatedProperties: false
     MatchView:
       type: object
       description: Proyección compartible sin reporte, motivo de disputa ni evidencias.
@@ -2448,6 +2678,8 @@ components:
           id,
           tournamentId,
           tieId,
+          stage,
+          round,
           leg,
           homePublicId,
           awayPublicId,
@@ -2461,11 +2693,13 @@ components:
       properties:
         id: { type: string, format: uuid }
         tournamentId: { type: string, format: uuid }
-        tieId: { type: string, format: uuid }
+        tieId: { type: [string, 'null'], format: uuid }
+        stage: { type: string, enum: [regular, knockout] }
+        round: { type: integer, minimum: 1, maximum: 20 }
         leg:
           type: integer
           minimum: 1
-          description: 1 ida, 2 vuelta; 3 y siguientes partidos adicionales de desempate.
+          description: Fase regular siempre 1 y tieId null. Eliminatorias 1 ida, 2 vuelta; 3 y siguientes partidos adicionales de desempate.
         homePublicId: { type: string, format: uuid }
         awayPublicId: { type: string, format: uuid }
         homeUsername: { type: string }
@@ -2520,8 +2754,9 @@ components:
     Bracket:
       type: object
       additionalProperties: false
-      required: [rounds, championPublicId, runnerUpPublicId]
+      required: [rounds, championPublicId, runnerUpPublicId, completionReason]
       properties:
+        completionReason: { type: [string, 'null'] }
         championPublicId: { type: [string, 'null'], format: uuid }
         runnerUpPublicId: { type: [string, 'null'], format: uuid }
         rounds:

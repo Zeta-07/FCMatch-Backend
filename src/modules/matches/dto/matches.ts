@@ -26,7 +26,8 @@ export const matchPage = z.strictObject({
 });
 export const matchQuery = matchPage.extend({
   participant: publicId.optional(),
-  round: z.coerce.number().int().min(1).max(6).optional(),
+  round: z.coerce.number().int().min(1).max(20).optional(),
+  phase: z.enum(['regular', 'knockout']).optional(),
   status: z
     .enum([
       'blocked',

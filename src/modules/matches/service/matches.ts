@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { createHash, randomBytes } from 'node:crypto';
 import { ApiError } from '../../../shared/errors/api-error.js';
 import type { BrowserContext } from '../../../shared/types/browser-context.js';
 import {
@@ -21,6 +22,7 @@ import {
   resolveEliminationSeries,
 } from './elimination-engine.js';
 import type { MatchQuery, MatchRow, Score } from '../types.js';
+import { buildLeagueSchedule, rankLeague } from './league-engine.js';
 
 const conflict = (
   message = 'El estado o la versión del partido ha cambiado.',
@@ -175,6 +177,10 @@ export class MatchesService {
   // Called only by the tournament service after owner authorization, under its parent lock.
   async start(c: PoolClient, id: string, actor: string) {
     const ctx = await this.context(c, id, actor);
+    if (ctx.tournament.format === 'league') {
+      await this.startLeague(c, id, actor);
+      return;
+    }
     if (
       ctx.tournament.format !== 'knockout' ||
       ctx.tournament.status !== 'open'
@@ -200,9 +206,26 @@ export class MatchesService {
       ? players.map((m) => m.user_id)
       : randomizeEliminationSeeds(players.map((m) => m.user_id));
     await this.repo.seed(c, id, ids);
+    const stage = await this.createBracket(c, id, ids);
+    await this.repo.start(c, id);
+    await emitPhaseStarted(c, {
+      tournamentId: id,
+      phaseId: stage,
+      moderatorIds: this.moderators(ctx),
+      participantIds: ids,
+    });
+    await this.advance(c, id);
+  }
+
+  private async createBracket(
+    c: PoolClient,
+    id: string,
+    ids: string[],
+    size?: number,
+  ) {
     const stage = await this.repo.stage(c, id);
     const positions = new Map<number, string>();
-    for (const round of buildEliminationBracket(ids)) {
+    for (const round of buildEliminationBracket(ids, size)) {
       const rid = await this.repo.round(c, stage, round.roundNumber);
       for (const tie of round.ties)
         positions.set(
@@ -218,6 +241,53 @@ export class MatchesService {
           ),
         );
     }
+    return stage;
+  }
+
+  private async startLeague(c: PoolClient, id: string, actor: string) {
+    const ctx = await this.context(c, id, actor);
+    const ids = ctx.members
+      .filter((m) => m.is_participant && m.status === 'active')
+      .map((m) => m.user_id);
+    if (ctx.tournament.status !== 'open') throw conflict();
+    if (
+      ids.length < 8 ||
+      ids.length > 20 ||
+      ids.length > ctx.tournament.max_participants! ||
+      !ctx.tournament.advance_mode
+    )
+      throw invalid();
+    const stage = await this.repo.stage(c, id, 'regular');
+    const seed = randomBytes(32).toString('hex');
+    const hash = (uid: string) =>
+      createHash('sha256')
+        .update(
+          `${seed}:${ctx.members.find((m) => m.user_id === uid)!.public_id}`,
+        )
+        .digest('hex');
+    const order = [...ids].sort(
+      (a, b) => hash(a).localeCompare(hash(b)) || a.localeCompare(b),
+    );
+    await this.repo.createLeague(
+      c,
+      id,
+      stage,
+      ids,
+      ids.length <= 12 ? 4 : 8,
+      seed,
+      order,
+    );
+    await this.repo.tournamentAudit(c, id, actor, 'league_lottery_committed', {
+      algorithm: 'sha256-v1',
+      seed,
+      order,
+    });
+    for (const round of buildLeagueSchedule(ids)) {
+      const rid = await this.repo.round(c, stage, round.roundNumber);
+      for (const match of round.matches)
+        await this.repo.regularMatch(c, id, rid, match.homeId, match.awayId);
+      for (const uid of round.restingIds) await this.repo.rest(c, rid, uid);
+    }
     await this.repo.start(c, id);
     await emitPhaseStarted(c, {
       tournamentId: id,
@@ -225,7 +295,104 @@ export class MatchesService {
       moderatorIds: this.moderators(ctx),
       participantIds: ids,
     });
-    await this.advance(c, id);
+    await this.advanceLeague(c, id);
+  }
+
+  private async leagueTable(c: PoolClient, id: string) {
+    const state = await this.repo.league(c, id);
+    if (!state) return { state, rows: [] };
+    if (state.final_table) return { state, rows: state.final_table };
+    const ids = (await this.repo.participants(c, id))
+      .filter((m) => m.status === 'active' && m.is_participant)
+      .map((m) => m.user_id);
+    const games = (await this.repo.matches(c, id))
+      .filter((m) => m.regular_round_id !== null && m.status === 'confirmed')
+      .map((m) => ({
+        homeId: m.home_id,
+        awayId: m.away_id,
+        homeGoals: m.home_score!,
+        awayGoals: m.away_score!,
+      }));
+    return {
+      state,
+      rows: rankLeague(
+        ids,
+        games,
+        state.lot_order.filter((uid) => ids.includes(uid)),
+      ),
+    };
+  }
+
+  private async advanceLeague(c: PoolClient, id: string) {
+    const { state, rows } = await this.leagueTable(c, id);
+    if (!state || state.qualified_ids !== null) return;
+    const ctx = await this.context(c, id);
+    const games = (await this.repo.matches(c, id)).filter(
+      (m) => m.regular_round_id !== null,
+    );
+    const terminal = (m: MatchRow) =>
+      ['confirmed', 'cancelled'].includes(m.status);
+    const unresolved = games.filter((m) => !terminal(m));
+    if (!unresolved.length) {
+      const ids = rows.slice(0, state.qualification_slots).map((r) => r.userId);
+      await this.repo.qualifyLeague(c, id, ids, rows);
+      await this.repo.tournamentAudit(c, id, null, 'league_qualified', {
+        qualifiedIds: ids,
+        table: rows,
+        lotteryOrder: state.lot_order,
+      });
+      if (ids.length < 2) {
+        const reason = ids.length
+          ? 'sole_eligible_player'
+          : 'no_eligible_players';
+        await this.repo.finish(c, id, ids[0] ?? null, null, reason);
+        await this.repo.tournamentAudit(c, id, null, 'league_finished', {
+          reason,
+          championId: ids[0] ?? null,
+        });
+        return;
+      }
+      const stage = await this.createBracket(
+        c,
+        id,
+        ids,
+        ids.length === 2 ? 2 : state.qualification_slots,
+      );
+      await emitPhaseStarted(c, {
+        tournamentId: id,
+        phaseId: stage,
+        moderatorIds: this.moderators(ctx),
+        participantIds: ids,
+      });
+      await this.advance(c, id);
+      return;
+    }
+    const earliest = Math.min(...unresolved.map((m) => m.round_number));
+    for (const m of unresolved.filter((m) => m.status === 'blocked')) {
+      const ready =
+        ctx.tournament.advance_mode === 'rounds'
+          ? m.round_number === earliest
+          : !unresolved.some(
+              (p) =>
+                p.round_number < m.round_number &&
+                (p.home_id === m.home_id ||
+                  p.away_id === m.home_id ||
+                  p.home_id === m.away_id ||
+                  p.away_id === m.away_id),
+            );
+      if (!ready) continue;
+      await this.repo.status(c, m.id, 'pending');
+      await this.notify(c, m, 'match_created', `match:${m.id}`, [
+        m.home_id,
+        m.away_id,
+      ]);
+      await emit(c, {
+        eventKey: `round:${m.regular_round_id}`,
+        type: 'round_started',
+        target: { kind: 'tournament', id, section: 'matches' },
+        recipientIds: [m.home_id, m.away_id],
+      });
+    }
   }
 
   private async advance(c: PoolClient, id: string) {
@@ -255,7 +422,19 @@ export class MatchesService {
         if (tie.away_id && !active.has(tie.away_id)) tie.away_id = null;
         if (!tie.home_id || !tie.away_id) {
           tie.winner_id = tie.home_id ?? tie.away_id;
-          tie.status = tie.winner_id ? (hs || as ? 'wo' : 'bye') : 'empty';
+          // A structurally vacant branch is a bye, not a withdrawal/W.O.
+          const vacant = (source: typeof hs): boolean =>
+            !source ||
+            (source.status === 'empty' &&
+              (source.home_source || source.away_source
+                ? vacant(ties.find((t) => t.id === source.home_source)) &&
+                  vacant(ties.find((t) => t.id === source.away_source))
+                : source.home_id === null && source.away_id === null));
+          tie.status = tie.winner_id
+            ? vacant(tie.home_id ? as : hs)
+              ? 'bye'
+              : 'wo'
+            : 'empty';
           await this.repo.setTie(
             c,
             tie.id,
@@ -366,6 +545,12 @@ export class MatchesService {
         final.winner_id,
         final.home_id === final.winner_id ? final.away_id : final.home_id,
       );
+    else if (final?.status === 'empty' && (await this.repo.league(c, id))) {
+      await this.repo.finish(c, id, null, null, 'no_eligible_players');
+      await this.repo.tournamentAudit(c, id, null, 'league_finished', {
+        reason: 'no_eligible_players',
+      });
+    }
   }
 
   private async confirmed(
@@ -389,7 +574,8 @@ export class MatchesService {
       m.away_id,
       ...this.moderators(ctx),
     ]);
-    await this.advance(c, m.tournament_id);
+    if (m.regular_round_id) await this.advanceLeague(c, m.tournament_id);
+    else await this.advance(c, m.tournament_id);
   }
   async confirm(
     access: string,
@@ -623,6 +809,29 @@ export class MatchesService {
   }
 
   async withdraw(c: PoolClient, id: string, userId: string, actor: string) {
+    const state = await this.repo.league(c, id);
+    if (state && state.qualified_ids === null) {
+      for (const m of await this.repo.matches(c, id)) {
+        if (
+          m.regular_round_id &&
+          (m.home_id === userId || m.away_id === userId) &&
+          !['confirmed', 'cancelled'].includes(m.status)
+        ) {
+          await this.repo.status(c, m.id, 'cancelled');
+          await this.repo.endDelegation(c, m.id);
+          await this.repo.audit(c, m.id, actor, 'league_withdrawal_cancelled');
+        }
+      }
+      await this.repo.tournamentAudit(
+        c,
+        id,
+        actor,
+        'league_participant_removed',
+        { userId },
+      );
+      await this.advanceLeague(c, id);
+      return;
+    }
     const ties = await this.repo.ties(c, id);
     const games = await this.repo.matches(c, id);
     for (const tie of ties.filter(
@@ -666,6 +875,8 @@ export class MatchesService {
       id: m.id,
       tournamentId: m.tournament_id,
       tieId: m.tie_id,
+      stage: m.stage_kind,
+      round: m.round_number,
       leg: m.leg,
       homePublicId: identity(m.home_id)!.public_id,
       awayPublicId: identity(m.away_id)!.public_id,
@@ -704,6 +915,76 @@ export class MatchesService {
   async bracket(access: string, context: BrowserContext, id: string) {
     return this.read(access, context, id, (c) => this.bracketView(c, id));
   }
+  async standings(access: string, context: BrowserContext, id: string) {
+    return this.read(access, context, id, (c) => this.standingsView(c, id));
+  }
+  private async standingsView(c: PoolClient, id: string) {
+    await this.tournaments.competitionContext(c, id, true);
+    const ctx = await this.projections(c, id);
+    if (ctx.tournament.format !== 'league')
+      throw conflict(
+        'La clasificación regular solo está disponible para Liga.',
+      );
+    const { state, rows } = await this.leagueTable(c, id);
+    return {
+      stageId: state?.stage_id ?? null,
+      qualificationSlots: state?.qualification_slots ?? null,
+      qualifiedPublicIds:
+        state?.qualified_ids?.map((uid) => ctx.identity(uid)!.public_id) ??
+        null,
+      rows: rows.map(({ userId, ...row }, index) => ({
+        ...row,
+        publicId: ctx.identity(userId)!.public_id,
+        username: ctx.identity(userId)!.username,
+        position: index + 1,
+      })),
+      lottery: state
+        ? {
+            algorithm: 'sha256-v1' as const,
+            seed: state.lot_seed,
+            orderPublicIds: state.lot_order.map(
+              (uid) => ctx.identity(uid)!.public_id,
+            ),
+          }
+        : null,
+      completionReason: ctx.tournament.completion_reason,
+    };
+  }
+  async schedule(access: string, context: BrowserContext, id: string) {
+    return this.read(access, context, id, (c) => this.scheduleView(c, id));
+  }
+  private async scheduleView(c: PoolClient, id: string, spectator = false) {
+    await this.tournaments.competitionContext(c, id, true);
+    const ctx = await this.projections(c, id);
+    if (ctx.tournament.format !== 'league')
+      throw conflict('El calendario regular solo está disponible para Liga.');
+    const games = (await this.repo.matches(c, id)).filter(
+      (m) =>
+        m.regular_round_id !== null &&
+        m.status !== 'cancelled' &&
+        (!spectator || m.status === 'confirmed'),
+    );
+    return {
+      rounds: (await this.repo.regularRounds(c, id)).map((r) => ({
+        number: r.number,
+        restingPublicIds: r.resting_ids.map(
+          (uid) => ctx.identity(uid)!.public_id,
+        ),
+        matches: games.filter((m) => m.regular_round_id === r.id).map(ctx.view),
+      })),
+    };
+  }
+  async spectatorLeague(code: string, view: 'standings' | 'schedule') {
+    return this.safe(() =>
+      this.repo.transaction(async (c) => {
+        const t = await this.tournaments.competitionByCode(c, code);
+        if (!t || t.status === 'draft') throw missing();
+        return view === 'standings'
+          ? this.standingsView(c, t.id)
+          : this.scheduleView(c, t.id, true);
+      }),
+    );
+  }
   private async bracketView(c: PoolClient, id: string) {
     const ctx = await this.projections(c, id);
     const ties = await this.repo.ties(c, id);
@@ -728,6 +1009,7 @@ export class MatchesService {
       rounds,
       championPublicId: ctx.identity(t.champion_id ?? null)?.public_id ?? null,
       runnerUpPublicId: ctx.identity(t.runner_up_id ?? null)?.public_id ?? null,
+      completionReason: ctx.tournament.completion_reason,
     };
   }
   private async listView(
@@ -737,8 +1019,11 @@ export class MatchesService {
     spectator = false,
   ) {
     const ctx = await this.projections(c, id);
-    const ties = await this.repo.ties(c, id);
     let rows = await this.repo.matches(c, id);
+    if (q.phase) rows = rows.filter((m) => m.stage_kind === q.phase);
+    rows = rows.filter(
+      (m) => m.regular_round_id === null || m.status !== 'cancelled',
+    );
     if (q.participant) {
       const uid = ctx.members.find(
         (m) => m.public_id === q.participant,
@@ -746,10 +1031,7 @@ export class MatchesService {
       rows = rows.filter((m) => m.home_id === uid || m.away_id === uid);
     }
     if (q.status) rows = rows.filter((m) => m.status === q.status);
-    if (q.round)
-      rows = rows.filter(
-        (m) => ties.find((t) => t.id === m.tie_id)?.number === q.round,
-      );
+    if (q.round) rows = rows.filter((m) => m.round_number === q.round);
     if (spectator)
       rows = rows.filter((m) =>
         ['confirmed', 'wo', 'cancelled'].includes(m.status),

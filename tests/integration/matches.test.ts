@@ -91,6 +91,10 @@ async function fixture(label = 'Eliminatoria Fase 5') {
   }
   // Only the transaction boundary changes. Every repository query/constraint/trigger runs in PG.
   class RollbackMatchesRepository extends MatchesRepository {
+    // Persisted orphan reservations from older suites must not be consumed by fake storage.
+    override async orphanUploads(c: PoolClient) {
+      return (await super.orphanUploads(c)).filter((key) => objects.has(key));
+    }
     // Fake storage must never mark objects from another real-storage suite deleted.
     override async garbage(c: PoolClient) {
       return (
@@ -549,8 +553,15 @@ test('reportes PG: exactamente una imagen real, MIME y tamaño; edición reinici
     assert.equal(first.version, 1);
     const oldKeys = [...f.objects.keys()];
     const firstDue = Date.parse(first.autoConfirmAt);
-    assert.ok(
-      firstDue > Date.now() + 86_300_000 && firstDue <= Date.now() + 86_400_000,
+    // Compare against the same authoritative clock used to schedule confirmation.
+    assert.equal(
+      (
+        await f.client.query<{ valid: boolean }>(
+          `SELECT auto_confirm_at > clock_timestamp()+interval '86300 seconds' AND auto_confirm_at <= clock_timestamp()+interval '24 hours' AS valid FROM fcmatch.match_reports WHERE match_id=$1`,
+          [m.id],
+        )
+      ).rows[0]!.valid,
+      true,
     );
     await f.client.query(
       "UPDATE fcmatch.match_reports SET auto_confirm_at=clock_timestamp()+interval '1 hour' WHERE match_id=$1",
