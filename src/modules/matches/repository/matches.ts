@@ -7,6 +7,20 @@ import type {
   TieRow,
 } from '../types.js';
 
+export type LeagueState = {
+  tournament_id: string;
+  stage_id: string;
+  initial_count: number;
+  qualification_slots: number;
+  lot_seed: string;
+  lot_order: string[];
+  qualified_ids: string[] | null;
+  final_table: import('../service/league-engine.js').LeagueStanding[] | null;
+};
+const matchProjection = `SELECT m.*,r.number AS round_number,s.kind AS stage_kind FROM fcmatch.matches m
+  LEFT JOIN fcmatch.ties t ON t.id=m.tie_id JOIN fcmatch.rounds r ON r.id=COALESCE(m.regular_round_id,t.round_id)
+  JOIN fcmatch.stages s ON s.id=r.stage_id`;
+
 export class MatchesRepository {
   async endDelegation(c: PoolClient, match: string) {
     await c.query(
@@ -30,9 +44,8 @@ export class MatchesRepository {
     }
   }
   async match(c: PoolClient, id: string) {
-    return (
-      await c.query<MatchRow>('SELECT * FROM fcmatch.matches WHERE id=$1', [id])
-    ).rows[0];
+    return (await c.query<MatchRow>(`${matchProjection} WHERE m.id=$1`, [id]))
+      .rows[0];
   }
   async ties(c: PoolClient, tournament: string) {
     return (
@@ -45,7 +58,7 @@ export class MatchesRepository {
   async matches(c: PoolClient, tournament: string) {
     return (
       await c.query<MatchRow>(
-        'SELECT * FROM fcmatch.matches WHERE tournament_id=$1 ORDER BY created_at,id',
+        `${matchProjection} WHERE m.tournament_id=$1 ORDER BY s.created_at,r.number,m.created_at,m.id`,
         [tournament],
       )
     ).rows;
@@ -58,11 +71,15 @@ export class MatchesRepository {
       )
     ).rows[0];
   }
-  async stage(c: PoolClient, tournament: string) {
+  async stage(
+    c: PoolClient,
+    tournament: string,
+    kind: 'regular' | 'knockout' = 'knockout',
+  ) {
     return (
       await c.query<{ id: string }>(
-        `INSERT INTO fcmatch.stages(tournament_id,kind) VALUES($1,'knockout') RETURNING id`,
-        [tournament],
+        `INSERT INTO fcmatch.stages(tournament_id,kind) VALUES($1,$2) RETURNING id`,
+        [tournament, kind],
       )
     ).rows[0]!.id;
   }
@@ -280,12 +297,83 @@ export class MatchesRepository {
   async finish(
     c: PoolClient,
     tournament: string,
-    champion: string,
+    champion: string | null,
     runnerUp: string | null,
+    reason = 'final_resolved',
   ) {
     await c.query(
-      `UPDATE fcmatch.tournaments SET status='finished',champion_id=$2,runner_up_id=$3 WHERE id=$1`,
-      [tournament, champion, runnerUp],
+      `UPDATE fcmatch.tournaments SET status='finished',champion_id=$2,runner_up_id=$3,completion_reason=$4 WHERE id=$1`,
+      [tournament, champion, runnerUp, reason],
+    );
+  }
+  async league(c: PoolClient, tournament: string) {
+    return (
+      await c.query<LeagueState>(
+        'SELECT * FROM fcmatch.league_state WHERE tournament_id=$1',
+        [tournament],
+      )
+    ).rows[0];
+  }
+  async createLeague(
+    c: PoolClient,
+    tournament: string,
+    stage: string,
+    ids: string[],
+    seed: string,
+    order: string[],
+  ) {
+    await c.query(
+      `INSERT INTO fcmatch.league_state(tournament_id,stage_id,initial_count,qualification_slots,lot_seed,lot_order) VALUES($1,$2,$3,$4,$5,$6)`,
+      [tournament, stage, ids.length, ids.length <= 12 ? 4 : 8, seed, order],
+    );
+  }
+  async qualifyLeague(
+    c: PoolClient,
+    tournament: string,
+    ids: string[],
+    table: NonNullable<LeagueState['final_table']>,
+  ) {
+    await c.query(
+      'UPDATE fcmatch.league_state SET qualified_ids=$2,qualified_at=clock_timestamp(),final_table=$3 WHERE tournament_id=$1 AND qualified_at IS NULL',
+      [tournament, ids, JSON.stringify(table)],
+    );
+  }
+  async regularMatch(
+    c: PoolClient,
+    tournament: string,
+    round: string,
+    home: string,
+    away: string,
+  ) {
+    await c.query(
+      `INSERT INTO fcmatch.matches(tournament_id,regular_round_id,leg,home_id,away_id,status) VALUES($1,$2,1,$3,$4,'blocked')`,
+      [tournament, round, home, away],
+    );
+  }
+  async rest(c: PoolClient, round: string, user: string) {
+    await c.query(
+      'INSERT INTO fcmatch.league_rests(round_id,user_id) VALUES($1,$2)',
+      [round, user],
+    );
+  }
+  async regularRounds(c: PoolClient, tournament: string) {
+    return (
+      await c.query<{ id: string; number: number; resting_ids: string[] }>(
+        `SELECT r.id,r.number,COALESCE(array_agg(l.user_id) FILTER(WHERE l.user_id IS NOT NULL),'{}'::uuid[]) AS resting_ids FROM fcmatch.rounds r JOIN fcmatch.stages s ON s.id=r.stage_id LEFT JOIN fcmatch.league_rests l ON l.round_id=r.id WHERE s.tournament_id=$1 AND s.kind='regular' GROUP BY r.id ORDER BY r.number`,
+        [tournament],
+      )
+    ).rows;
+  }
+  async tournamentAudit(
+    c: PoolClient,
+    tournament: string,
+    actor: string | null,
+    action: string,
+    data: object,
+  ) {
+    await c.query(
+      'INSERT INTO fcmatch.audit_log(tournament_id,actor_id,action,data) VALUES($1,$2,$3,$4)',
+      [tournament, actor, action, JSON.stringify(data)],
     );
   }
   async userByPublicId(c: PoolClient, publicId: string) {

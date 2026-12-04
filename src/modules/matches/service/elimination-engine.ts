@@ -65,9 +65,15 @@ export function randomizeEliminationSeeds(seeds: readonly string[]): string[] {
  */
 export function buildEliminationBracket(
   seeds: readonly string[],
+  bracketSize?: number,
 ): EliminationRound[] {
   validateSeeds(seeds);
-  const size = 2 ** Math.ceil(Math.log2(seeds.length));
+  const size = bracketSize ?? 2 ** Math.ceil(Math.log2(seeds.length));
+  if (![2, 4, 8, 16, 32, 64].includes(size) || size < seeds.length) {
+    throw new RangeError(
+      'El tamaño del cuadro debe ser una potencia de dos suficiente.',
+    );
+  }
   let ranking = [1, 2];
   for (let width = 4; width <= size; width *= 2) {
     ranking = ranking.flatMap((seed) => [seed, width + 1 - seed]);

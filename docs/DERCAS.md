@@ -141,6 +141,15 @@ Ver sección 6.
 - Eliminatorias: semifinales y final (4) o cuartos, semifinales y final (8), todas a ida y vuelta.
 - Emparejamiento: 1.º vs último, 2.º vs penúltimo, etc.
 
+#### Ampliación aprobada por el propietario — 04/12/2026 (Fase 6 Backend)
+
+- Las 4 u 8 plazas se fijan según los participantes al iniciar la Liga y no se recalculan por retiros o descalificaciones. Los retirados y descalificados no clasifican.
+- Con menos elegibles que plazas se conservan las plazas y se asignan pases directos a los mejores clasificados utilizando el motor eliminatorio compartido. Excepción: con dos elegibles se disputa directamente la final a ida y vuelta; con uno se declara campeón sin generar partidos ni resultados; con ninguno se finaliza sin campeón, registrando el motivo.
+- Se conservan todos los resultados confirmados, el historial y la auditoría.
+- En el criterio de enfrentamientos directos, tres o más empatados se ordenan mediante minitabla de puntos, diferencia de goles y goles a favor. Si queda un empate parcial, se recalcula solo entre quienes continúan empatados. Si el subconjunto no se reduce, no se repite indefinidamente: se usa el sorteo determinista persistido y auditable cuando los criterios deportivos no resuelven el empate. Se mantiene el orden general de criterios de la sección 5.4.
+
+Esta ampliación está autorizada para Backend; su sincronización documental hacia otros repositorios queda pendiente porque la tarea prohíbe modificarlos.
+
 ### 5.2 Eliminación directa pura (8–64)
 
 - Cuadro de eliminación directa; si no es potencia de dos se asignan *byes* automáticamente a las mejores siembras.

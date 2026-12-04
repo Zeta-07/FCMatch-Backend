@@ -1,5 +1,17 @@
 # Decisiones técnicas — Fase 0
 
+## Fase 6 Bloque A — ampliación de Liga aprobada — 04/12/2026
+
+Se implementa exclusivamente Backend sobre el último Fase 5 local `62fb3d3`, en `feature/fase-6-backend`; sin publicación, fusiones, clientes, prototipo móvil ni Grupos/Fase 7. Las precisiones competitivas del propietario se incorporan a `docs/DERCAS.md`: minitabla puntos/DG/GF, recálculo solo de subconjuntos menores y sorteo final; plazas 4/8 inmutables al iniciar, retirados/descalificados excluidos, pases directos según clasificación; dos elegibles disputan final, uno campeón sin partidos y cero finalización sin campeón con motivo. La sincronización documental a Contexto y otros repositorios queda pendiente por el alcance exclusivo Backend.
+
+El calendario circular conserva descansos como registros de jornada, nunca como partidos. Los partidos regulares usan el mismo ciclo, evidencias, auditoría y jobs de Fase 5, con referencia exclusiva a jornada o cruce. Todas las mutaciones, incluida la transición regular/eliminatoria, usan el bloqueo padre del torneo y una sola transacción con notificaciones. Ritmo Libre exige que ambos jugadores hayan cerrado sus partidos previos (los cancelados por retiro dejan de bloquear); no espera partidos ajenos. Por Jornadas omite jornadas sin pendientes válidos tras retiros. Los pendientes cancelados por retiro no aparecen en calendario/listados, pero permanecen en BD y auditoría; los confirmados nunca se editan ni borran.
+
+El sorteo se compromete al iniciar: semilla criptográfica de 256 bits, orden ascendente de SHA-256 UTF-8 de `seed + ':' + publicId`. La semilla y la permutación se persisten y auditan en la misma transacción. No se vuelve a sortear al consultar o retirar jugadores; se restringe el orden original a los elegibles. La clasificación definitiva y su orden se auditan y congelan al pasar a eliminatorias: un retiro posterior se resuelve por W.O. y no reescribe la fase regular ni la siembra histórica. Las lecturas de tabla/calendario también toman el bloqueo del torneo para evitar proyecciones mixtas durante una transición concurrente.
+
+El motor eliminatorio compartido acepta opcionalmente un tamaño fijo (potencia de dos), sin duplicar cruces ni series. Liga conserva 4/8 plazas aunque haya huecos, salvo la final directa de dos elegibles. La clasificación regular se expone separada del cuadro; no se implementan estadísticas ni resumen final de Fase 8. Los modelos generados permanecen exclusivamente en Backend.
+
+Mantenimiento previo: lock actualizado con siete parches estables sin dependencias nuevas; Node local 26.14.0 y excepción TypeScript 6/7 conservados. El primer check alcanzó integración tras pasar controles estáticos y unitarios, pero falló por PostgreSQL aislado apagado; no se considera éxito global. Se reanudan únicamente el clúster de pruebas 5546 y S3 de pruebas 28333/28888 existentes, sin inicialización ni cambios en personal/demo.
+
 ## Fase 5 — imágenes WebP y una evidencia nueva — 02/12/2026
 
 Autorización expresa del propietario, limitada al Backend antes de publicar Fase 5. Sustituye la política de carga 1–2 PNG/JPEG descrita abajo: **exactamente una** PNG/JPEG/WebP real y estática al crear o editar un reporte. Históricos de dos imágenes siguen legibles, moderables y sujetos a la misma retención. No hay conversión masiva, ediciones de migraciones anteriores ni escrituras en entornos personal/demo.
