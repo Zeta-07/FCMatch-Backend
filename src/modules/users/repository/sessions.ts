@@ -25,9 +25,12 @@ export class SessionsRepository extends IdentityRepository {
     ).rows[0];
   }
   async lockedUser(client: PoolClient, id: string) {
+    // Serialize session/account operations without blocking FK KEY SHARE locks
+    // acquired by tournament notifications while another actor waits on the tournament.
+    // The immutable user ID is never changed here; DELETE/key updates still conflict.
     return (
       await client.query<Credentials>(
-        'SELECT id, email, email_verified_at, password_hash FROM fcmatch.users WHERE id = $1 FOR UPDATE',
+        'SELECT id, email, email_verified_at, password_hash FROM fcmatch.users WHERE id = $1 FOR NO KEY UPDATE',
         [id],
       )
     ).rows[0];
