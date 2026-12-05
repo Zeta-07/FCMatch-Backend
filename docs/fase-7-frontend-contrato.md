@@ -46,6 +46,12 @@ Los retiros durante regular excluyen de su tabla los resultados contra el retira
 
 - Mantener la vista general única de torneo; no crear secciones «Mis partidos» ni un historial separado.
 - Usar identidad visual/Ionic de los clientes existentes. Este contrato no define un rediseño ni sustituye el prototipo independiente.
-- Notificaciones transaccionales de fase, jornada, partido y resultado usan los tipos existentes, sin correo o push de competición. El último resultado confirmado actualiza la vista de Grupos; comprobar `awaiting_validation` para ofrecer la revisión al organizador.
+- Notificaciones transaccionales de fase, jornada, partido y resultado usan los tipos existentes, sin correo o push de competición. Tras el aviso o confirmación del último resultado, volver a consultar Grupos y comprobar `awaiting_validation` para ofrecer la revisión al organizador; este Backend no añade refresco automático ni integración de clientes.
 - No incluye estadísticas ni resumen final de Fase 8.
 - Antes de activar el Backend nuevo en personal/demo/despliegue se requieren autorización operativa, respaldo y migraciones pendientes. Solo se han autorizado pruebas aisladas en este bloque.
+
+## Estado de entrega — 05/12/2026
+
+Backend verificado: 259/259 unitarias/contrato y 204/204 integraciones, incluidas 50 PG y 6 HTTP de Grupos. La reanudación del cierre aprovecha esa ejecución completada, sin repetirla. Ver [informe y límites](fase-7-backend.md).
+
+Las migraciones de este bloque son `1796400001000_groups.cjs` y `1796400002000_group_assignment_identity.cjs`. Los tipos generados permanecen solo en Backend; su distribución e integración en Frontend requieren una tarea posterior autorizada. No interpretar esta guía como autorización para migrar personal/demo ni iniciar Fase 8.

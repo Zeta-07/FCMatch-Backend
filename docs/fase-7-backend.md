@@ -8,9 +8,9 @@ Consultados AGENTS.md Backend, DERCAS de Contexto y Backend, plan aprobado (Fase
 
 Las ampliaciones de Fase 6 están documentadas en el DERCAS Backend, pero no se han sincronizado a Contexto u otros repositorios por la restricción de alcance anterior. La nueva autorización permite reutilizarlas donde sean aplicables, sin modificar los otros proyectos.
 
-## Precisiones competitivas pendientes
+## Consulta inicial — resuelta por el propietario
 
-No se han implementado ni elegido comportamientos para estos puntos:
+Historial del checkpoint inicial `839a40a`: entonces no se habían elegido comportamientos para estos puntos. Las decisiones posteriores y el cierre se registran debajo; no quedan estas consultas pendientes.
 
 1. **Cantidad de grupos:** DERCAS exige grupos equilibrados de 3 o 4, pero no fija cuántos. Con 12 participantes son válidos 3 grupos de 4 (6 clasificados) o 4 de 3 (8 clasificados); con 24, 6 de 4 o 8 de 3. El máximo cuadro de 16 descrito en DERCAS obliga además a no superar 8 grupos. Propuesta pendiente de aprobación: usar el menor número de grupos compatible con tamaños 3–4, repartidos con diferencia máxima 1 (para 8–32, `ceil(inscritos / 4)`).
 2. **Prioridad de byes frente a puestos de grupo:** por puntos/DG/GF, un segundo de un grupo puede superar a un primero de otro. DERCAS exige primera ronda entre primeros y segundos y no precisa si los mejores byes se determinan entre todos los clasificados o si primero se favorece a los ganadores de grupo. Propuesta pendiente: priorizar primeros para los byes y aplicar puntos/DG/GF/desempate aprobado dentro de cada puesto. Si retiros dejan únicamente primeros de varios grupos, falta confirmar que se permiten cruces entre puestos iguales al ser imposible un primero-contra-segundo, conservando la separación de grupos cuando sea posible. Estas prioridades no se dan por autorizadas.
@@ -27,7 +27,7 @@ La validación de siembra por el organizador después de los grupos es obligator
 - `npm outdated --json`: SDK S3/presigner 3.1185.0 disponibles; TypeScript 7 continúa fuera del rango por la incompatibilidad documentada de ESLint. No se han actualizado dependencias todavía; las actualizaciones compatibles se validarán y registrarán en commit separado al continuar.
 - No hay migraciones nuevas, cambios funcionales ni suites ejecutadas en este checkpoint. No se ha abierto conexión ni modificado ninguna base de datos, iniciado servicios o cambiado configuraciones de personal/demo.
 
-Este registro acredita únicamente el inicio y la consulta de reglas, no la implementación ni el cierre del Bloque A.
+El checkpoint inicial anterior acreditaba únicamente preparación y consulta; las etapas siguientes registran su resolución y los resultados efectivos.
 
 ## Resolución aprobada y ejecución
 
@@ -65,4 +65,52 @@ Con diez participantes y dos byes para primeros, un cruce segundo–segundo pued
 
 Contrato válido y **17/17** pruebas focales de contrato correctas; 11 advertencias de rutas ambiguas (10 previas y una nueva de Grupos), sin desactivar reglas. Guía posterior: [`fase-7-frontend-contrato.md`](fase-7-frontend-contrato.md). Solo se generan tipos Backend; no se distribuyen a los clientes.
 
-Estos conteos focales se solapan con el control completo posterior y no deben sumarse como ejecuciones adicionales. Verificación global final pendiente en este checkpoint.
+Estos conteos focales se solapan con el control completo posterior y no deben sumarse como ejecuciones adicionales. El cierre definitivo se acredita a continuación.
+
+## Cierre definitivo — 05/12/2026
+
+**Fase 7 — Bloque A Backend implementado y verificado localmente.** La ejecución completa anterior terminó correctamente antes de la interrupción del harness. Al retomar, la rama seguía en `0ea084d`, con árbol limpio y sin cambios funcionales posteriores al control. Se aprovechan sus resultados, incluidas las 50/50 PG y 6/6 HTTP aprobadas: no se repiten suites, migraciones ni servicios para este cierre documental.
+
+| Control                  | Resultado efectivo                                                                                                                                                                                                                                                                                                                                               |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run check` completo | Salida 0: **259/259** unitarias/HTTP/contrato y **204/204** integraciones reales. Cero fallos, omitidas o canceladas. Incluye skills, TypeScript, ESLint, Prettier, OpenAPI y build final.                                                                                                                                                                       |
+| Grupos específico        | 42 pruebas puras nuevas, **50/50 PG** y **6/6 HTTP**, incluidas en el control completo; no sumar otra vez. Ocho carreras PG con conexiones/PID distintos y rollback sin parciales.                                                                                                                                                                               |
+| Contrato                 | OpenAPI válido con 11 advertencias `no-ambiguous-paths` (10 anteriores y una nueva), sin desactivar reglas. Rutas, permisos y datos públicos comprobados por HTTP.                                                                                                                                                                                               |
+| Tipos generados          | Generación independiente previa y, al retomar, comparación de hashes con sus archivos conservados: **2/2 idénticos**. No se regenera ni distribuye código a clientes.                                                                                                                                                                                            |
+| Dependencias             | Auditoría completa previa: **0 vulnerabilidades**, incluidas dependencias de desarrollo, sobre el lock de `b4633e1`, sin cambios posteriores. SDK S3/presigner 3.1185.0. Se conserva la excepción documentada TS6/TS7 por el peer compatible de ESLint; no se instalan betas ni dependencias nuevas. No se repite ni se presenta como auditoría nueva del 05/12. |
+| Integridad               | Confirmados y auditoría inmutables; snapshots cerrados, versiones y validación transaccional; regresiones de formato residual y movimiento SQL de asignaciones correctas. Revisión estática focal cerrada, sin afirmar seguridad global.                                                                                                                         |
+| Entorno                  | Windows, PostgreSQL y S3/SeaweedFS de pruebas. No se atribuye CI remota/Linux, R2 real ni ejecución móvil nativa. Personal/demo y otros proyectos no se migran, escriben ni reinician.                                                                                                                                                                           |
+
+Comando ejecutado anteriormente desde Backend, con Node26.14.0/npm12.2.3 locales:
+
+```text
+node .local/phase4-acceptance-run.mjs run ../.tools/node-v26.14.0-win-x64/node_modules/npm/bin/npm-cli.js run check
+```
+
+Evidencia privada ignorada: `.local/phase7-complete-check.log` conserva los dos resúmenes exitosos y la invocación final de `tsc`; `.local/phase7-generated-idempotence.log` y su directorio de salida conservan la generación comparada. Las comprobaciones focales y el intento anterior con el arnés sin motor quedan como historia, no sustituyen ni inflan el control completo.
+
+El harness notificó después la cancelación del lanzador S3 por reinicio del servidor. No es una cancelación de las suites ya terminadas; no se reinician servicios para cerrar esta documentación. El siguiente ensayo que necesite almacenamiento deberá comprobar únicamente el entorno aislado correspondiente.
+
+### Migraciones y commits
+
+Migraciones nuevas, aplicadas solo en `5546/fcmatch_phase4_test`, sin alterar migraciones anteriores ni ejecutar Down:
+
+- `1796400001000_groups.cjs`: grupos, membresías, estado/versiones, snapshots y referencia de partidos al grupo.
+- `1796400002000_group_assignment_identity.cjs`: identidad inmutable de asignaciones y comprobación segura del padre original.
+
+| Commit local | Etapa                                                                            |
+| ------------ | -------------------------------------------------------------------------------- |
+| `839a40a`    | Inicio desde Fase 6 `36aa23c` y consulta de reglas.                              |
+| `b4633e1`    | Actualización estable del SDK S3 y transitivas.                                  |
+| `b1d5cbe`    | Motores compartidos, distribución/normalización/matching y persistencia aditiva. |
+| `0ea084d`    | Servicio transaccional, API, validación, contrato y pruebas.                     |
+
+El cierre documental se incorpora en un commit posterior, sin cambios funcionales ni nuevas ejecuciones de las suites aprobadas.
+
+### Entrega y límites
+
+- Flujo completo Backend: preparación → grupos → tablas y clasificados congelados → validación del organizador → eliminatorias → campeón o motivo terminal excepcional.
+- Guía Frontend lista en [`fase-7-frontend-contrato.md`](fase-7-frontend-contrato.md); contrato en `docs/openapi.yaml` y tipos en `src/shared/api`. No se modifica ni integra ningún cliente.
+- Las ampliaciones aprobadas constan en DERCAS Backend y decisiones. La sincronización de Contexto y otros repositorios queda pendiente por la restricción de alcance.
+- Activar código en personal/demo/despliegue requiere autorización operativa, respaldo y migraciones pendientes; no se realiza aquí.
+- Sin publicación, Pull Request, fusión ni inicio de Fase 8. Esperar autorización para el trabajo posterior.
