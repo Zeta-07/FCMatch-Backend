@@ -195,7 +195,7 @@ async function removeOwnFixture(userId: string) {
   }
 }
 
-test('identidad BD: tablas preservadas, ampliaciones hasta Fase 6 y migración repetible', async () => {
+test('identidad BD: tablas preservadas, ampliaciones hasta Fase 7 y migración repetible', async () => {
   const actual = await pool.query<{ table_name: string }>(
     `SELECT table_name FROM information_schema.tables
      WHERE table_schema = $1 AND table_type = 'BASE TABLE' ORDER BY table_name`,
@@ -222,6 +222,9 @@ test('identidad BD: tablas preservadas, ampliaciones hasta Fase 6 y migración r
       'competition_job_runs',
       'league_state',
       'league_rests',
+      'groups',
+      'group_members',
+      'group_state',
     ].sort(),
   );
   const columns = await pool.query<{

@@ -687,7 +687,7 @@ test('torneos reales: retiro propio, expulsión/descalificación por owner y pro
   }
 });
 
-test('torneos reales: cancelación confirmada cierra inscripción; Grupos aún no genera competición ni avisos', async () => {
+test('torneos reales: cancelación confirmada cierra inscripción; sin motor configurado no inicia competición', async () => {
   const f = await fixture();
   try {
     const owner = await f.user();

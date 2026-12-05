@@ -23,6 +23,7 @@ interface Schema {
   additionalProperties?: boolean;
   items?: Schema;
   anyOf?: Schema[];
+  oneOf?: Schema[];
   required?: string[];
   minProperties?: number;
   maximum?: number;
@@ -129,10 +130,11 @@ function fields(value: Schema, seen = new Set<string>()): string[] {
     ),
     ...(value.items ? fields(value.items, seen) : []),
     ...(value.anyOf ?? []).flatMap((item) => fields(item, seen)),
+    ...(value.oneOf ?? []).flatMap((item) => fields(item, seen)),
   ];
 }
 
-test('contrato API: conserva identidad/notificaciones y limita la ampliación a Fase 6 Backend', () => {
+test('contrato API: conserva identidad/notificaciones y limita la ampliación a Fase 7 Backend', () => {
   const ids = Object.values(contract.paths).flatMap((path) =>
     operationEntries(path).map(([, item]) => item.operationId),
   );
@@ -186,6 +188,11 @@ test('contrato API: conserva identidad/notificaciones y limita la ampliación a 
       'spectateTournamentStandings',
       'getTournamentSchedule',
       'spectateTournamentSchedule',
+      'getTournamentGroups',
+      'spectateTournamentGroups',
+      'drawTournamentGroups',
+      'setTournamentGroups',
+      'validateTournamentGroupSeeding',
       'getMatch',
       'reportMatch',
       'updateMatchReport',
@@ -289,6 +296,26 @@ test('contrato identidad: tipos de petición generados conservan campos writeOnl
   };
   assert.equal(login.password, registration.password);
   assert.equal(reset.token.length, 43);
+});
+
+test('contrato Fase 7: grupos y siembra públicos no filtran identidad privada ni membresías', () => {
+  for (const name of ['GroupStageView', 'GroupSeeding']) {
+    const actual = fields(schema(name));
+    for (const forbidden of [
+      'email',
+      'password',
+      'passwordHash',
+      'refreshToken',
+      'sessionId',
+      'memberIds',
+      'evidence',
+      'report',
+      'dispute',
+      'reason',
+    ]) {
+      assert.ok(!actual.includes(forbidden), `${name} expone ${forbidden}`);
+    }
+  }
 });
 
 test('contrato identidad: CSRF en mutaciones y refresh solo mediante cookies separadas', () => {

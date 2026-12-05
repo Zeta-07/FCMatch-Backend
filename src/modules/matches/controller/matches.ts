@@ -19,6 +19,9 @@ import {
   matchSeeding,
   matchVersion,
   reportFields,
+  groupVersion,
+  groupEdit,
+  groupValidation,
 } from '../dto/matches.js';
 
 export function readMatchReport(
@@ -127,6 +130,50 @@ export function matchesController(
   const read = (req: Request) => ({ ...csrf.context(req), csrfFamily: '' });
   const noQuery = (req: Request) => parseDto(emptyMatchInput, req.query);
   return {
+    async groups(req: Request, res: Response) {
+      noQuery(req);
+      res.json(
+        await service.groups(tournamentsAccess(req), read(req), id(req)),
+      );
+    },
+    async spectatorGroups(req: Request, res: Response) {
+      noQuery(req);
+      res.json(
+        await service.spectatorGroups(
+          parseDto(tournamentCode, req.params['code']),
+        ),
+      );
+    },
+    async drawGroups(req: Request, res: Response) {
+      res.json(
+        await service.drawGroups(
+          tournamentsAccess(req),
+          csrf.verify(req),
+          id(req),
+          parseDto(groupVersion, req.body).version,
+        ),
+      );
+    },
+    async editGroups(req: Request, res: Response) {
+      res.json(
+        await service.editGroups(
+          tournamentsAccess(req),
+          csrf.verify(req),
+          id(req),
+          parseDto(groupEdit, req.body),
+        ),
+      );
+    },
+    async validateGroupSeeding(req: Request, res: Response) {
+      res.json(
+        await service.validateGroupSeeding(
+          tournamentsAccess(req),
+          csrf.verify(req),
+          id(req),
+          parseDto(groupValidation, req.body),
+        ),
+      );
+    },
     async standings(req: Request, res: Response) {
       noQuery(req);
       res.json(

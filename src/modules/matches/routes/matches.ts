@@ -67,6 +67,21 @@ export function matchesRoutes(
     controller.spectatorMatches,
   );
   router.get('/tournaments/:id/bracket', controller.bracket);
+  router.get('/tournaments/:id/groups', controller.groups);
+  router.get('/tournaments/spectate/:code/groups', controller.spectatorGroups);
+  router.post(
+    '/tournaments/:id/groups/draw',
+    mutation,
+    json,
+    controller.drawGroups,
+  );
+  router.put('/tournaments/:id/groups', mutation, json, controller.editGroups);
+  router.post(
+    '/tournaments/:id/groups/validate-seeding',
+    mutation,
+    json,
+    controller.validateGroupSeeding,
+  );
   router.get('/tournaments/:id/standings', controller.standings);
   router.get('/tournaments/:id/schedule', controller.schedule);
   router.get(

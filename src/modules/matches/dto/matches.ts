@@ -13,6 +13,19 @@ export const matchDispute = matchVersion.extend({
   reason: z.string().trim().min(1).max(500),
 });
 export const matchDelegation = z.strictObject({ publicId });
+export const groupVersion = z.strictObject({
+  version: z.number().int().min(0).max(2147483647),
+});
+export const groupEdit = groupVersion.extend({
+  groups: z
+    .array(z.strictObject({ memberIds: z.array(matchId).min(3).max(4) }))
+    .min(2)
+    .max(8),
+});
+export const groupValidation = z.strictObject({
+  version: z.number().int().min(1).max(2147483647),
+  confirm: z.literal(true),
+});
 export const matchSeeding = z.discriminatedUnion('mode', [
   z.strictObject({ mode: z.literal('random') }),
   z.strictObject({
@@ -28,6 +41,7 @@ export const matchQuery = matchPage.extend({
   participant: publicId.optional(),
   round: z.coerce.number().int().min(1).max(20).optional(),
   phase: z.enum(['regular', 'knockout']).optional(),
+  group: matchId.optional(),
   status: z
     .enum([
       'blocked',

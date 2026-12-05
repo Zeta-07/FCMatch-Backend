@@ -10,6 +10,7 @@ info:
     de amigos y partidos se integrarán en sus fases, sin completar aún RF-19/RF-20.
     Fase 5 incorpora cuadro, partidos, evidencias, disputas y resultados de knockout.
     Fase 6 incorpora Liga, calendario, tabla y clasificación al motor eliminatorio compartido.
+    Fase 7 incorpora preparación de grupos, tablas por grupo y validación de siembra antes del cuadro.
     Grupos conserva inicio diferido con 409; RF-09, invitaciones directas,
     motor de grupos de Fase 7 y clientes quedan fuera de este incremento.
     El estado por operación se indica mediante x-implementation-status.
@@ -1339,7 +1340,7 @@ paths:
       operationId: startTournament
       tags: [Torneos]
       x-implementation-status: implemented
-      summary: Iniciar torneo de Liga o eliminación directa
+      summary: Iniciar torneo de Liga, grupos o eliminación directa
       description: |
         Solo organizador y torneo abierto: knockout con 8–64 participantes activos
         o Liga con 8–20. Knockout genera cuadro con byes según siembra y series
@@ -1347,7 +1348,12 @@ paths:
         del círculo y descansos para número impar; admite Ritmo Libre y Por Jornadas.
         Las plazas de Liga quedan fijadas al inicio: 4 con 8–12 inscritos, 8 con 13–20.
         Partidos, fase y aviso agrupado se guardan en una transacción; pasa a en curso.
-        Grupos devuelve 409 COMPETITION_NOT_AVAILABLE sin cambios.
+        Grupos admite 8–32 activos: usa la asignación preparada o sortea automáticamente
+        si no existe. Una asignación manual o sorteada obsoleta por altas/retiros devuelve
+        409 y exige ajustar grupos; nunca se redistribuye silenciosamente.
+        Genera tres jornadas globales con descansos y groupId en cada partido.
+        Al cerrar grupos congela tablas y espera validación del organizador antes del
+        cuadro, salvo finalización automática excepcional con cero o un elegible.
         La fecha de inicio informativa no es una barrera temporal.
       security:
         - AccessToken: []
@@ -1373,7 +1379,7 @@ paths:
         '404':
           $ref: '#/components/responses/TournamentNotFound'
         '409':
-          description: Formato aún no disponible, estado o número de participantes incompatible; sin cambios persistidos.
+          description: Estado, número de participantes o asignación de grupos obsoleta incompatible; sin cambios persistidos.
           headers:
             Cache-Control:
               $ref: '#/components/headers/NoStore'
@@ -1427,6 +1433,7 @@ paths:
         - $ref: '#/components/parameters/MatchParticipant'
         - $ref: '#/components/parameters/MatchRound'
         - $ref: '#/components/parameters/MatchPhase'
+        - $ref: '#/components/parameters/MatchGroup'
         - $ref: '#/components/parameters/MatchStatus'
       responses:
         '200':
@@ -1514,6 +1521,7 @@ paths:
         - $ref: '#/components/parameters/MatchParticipant'
         - $ref: '#/components/parameters/MatchRound'
         - $ref: '#/components/parameters/MatchPhase'
+        - $ref: '#/components/parameters/MatchGroup'
         - $ref: '#/components/parameters/MatchStatus'
       responses:
         '200':
@@ -1530,7 +1538,7 @@ paths:
       tags: [Torneos]
       x-implementation-status: implemented
       summary: Consultar tabla de Liga como miembro con sesión
-      description: Exige sesión y pertenencia al torneo; no admite query. Cálculos, desempates y clasificación exclusivamente en backend.
+      description: Exclusivo de Liga; las tablas de grupos se consultan en GET groups. Exige sesión y pertenencia al torneo; no admite query. Cálculos, desempates y clasificación exclusivamente en backend.
       parameters:
         - $ref: '#/components/parameters/TournamentId'
         - $ref: '#/components/parameters/BrowserOrigin'
@@ -1553,7 +1561,7 @@ paths:
       tags: [Torneos]
       x-implementation-status: implemented
       summary: Consultar tabla de Liga mediante código capability
-      description: Solo lectura mediante código capability, sin sesión ni query; sin datos privados de resultados o disputas.
+      description: Exclusivo de Liga; las tablas de grupos se consultan en GET groups. Solo lectura mediante código capability, sin sesión ni query; sin datos privados de resultados o disputas.
       security: []
       parameters:
         - $ref: '#/components/parameters/TournamentCapabilityCode'
@@ -1571,8 +1579,8 @@ paths:
       operationId: getTournamentSchedule
       tags: [Torneos]
       x-implementation-status: implemented
-      summary: Consultar calendario de Liga como miembro con sesión
-      description: Exige sesión y pertenencia al torneo; sin query. Incluye descansos y todos los partidos regulares no cancelados, sin reportes ni disputas privados.
+      summary: Consultar calendario de Liga o grupos como miembro con sesión
+      description: Exige sesión y pertenencia al torneo; sin query. Incluye descansos y todos los partidos regulares no cancelados, sin reportes ni disputas privados. En grupos agrega jornadas globales 1–3 con groupId por partido.
       parameters:
         - $ref: '#/components/parameters/TournamentId'
         - $ref: '#/components/parameters/BrowserOrigin'
@@ -1595,7 +1603,7 @@ paths:
       tags: [Torneos]
       x-implementation-status: implemented
       summary: Consultar calendario público mediante código capability
-      description: Sin sesión ni query. Solo partidos regulares confirmados; conserva visibles las jornadas y sus descansos incluso si no hay partidos confirmados. Sin reportes, disputas ni evidencias.
+      description: Liga o grupos, sin sesión ni query. Solo partidos regulares confirmados; conserva visibles las jornadas y sus descansos incluso si no hay partidos confirmados. En grupos agrega jornadas globales 1–3 con groupId por partido. Sin reportes, disputas ni evidencias.
       security: []
       parameters:
         - $ref: '#/components/parameters/TournamentCapabilityCode'
@@ -1604,6 +1612,167 @@ paths:
           $ref: '#/components/responses/Schedule'
         '404':
           $ref: '#/components/responses/TournamentNotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /tournaments/{id}/groups:
+    get:
+      operationId: getTournamentGroups
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Consultar grupos como miembro con sesión
+      description: Exige sesión y pertenencia al torneo verificadas en backend. No admite query. Versión 0 si no hay preparación; sin datos privados de reportes, disputas ni evidencias.
+      parameters:
+        - $ref: '#/components/parameters/TournamentId'
+        - $ref: '#/components/parameters/BrowserOrigin'
+      responses:
+        '200':
+          $ref: '#/components/responses/GroupStage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    put:
+      operationId: setTournamentGroups
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Ajustar grupos manualmente antes de iniciar
+      description: Solo organizador con sesión y CSRF comprobados en backend. JSON estricto sin query. Debe cubrir exactamente las membresías participantes activas sin duplicados, en ceil(N/4) grupos equilibrados de 3–4. Versión obsoleta o torneo iniciado devuelve 409; una asignación obsoleta exige ajuste antes de iniciar.
+      security:
+        - AccessToken: []
+          BrowserCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/TournamentId'
+        - $ref: '#/components/parameters/BrowserOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetTournamentGroupsRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/GroupStage'
+        '400':
+          $ref: '#/components/responses/InvalidTournamentJson'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '409':
+          $ref: '#/components/responses/CompetitionConflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedTournamentMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /tournaments/spectate/{code}/groups:
+    get:
+      operationId: spectateTournamentGroups
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Consultar grupos mediante código capability
+      description: Solo lectura sin sesión ni query. No expone membresías internas, correos, reportes, motivos de disputa ni evidencias; solo identificadores públicos y tablas.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/TournamentCapabilityCode'
+      responses:
+        '200':
+          $ref: '#/components/responses/GroupStage'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /tournaments/{id}/groups/draw:
+    post:
+      operationId: drawTournamentGroups
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Sortear grupos equilibrados antes de iniciar
+      description: Solo organizador con sesión y CSRF comprobados en backend. JSON estricto sin query. Distribuye 8–32 participantes en ceil(N/4) grupos de 3–4, diferencia mínima. Versión 0 sin preparación; versión obsoleta o torneo iniciado devuelve 409.
+      security:
+        - AccessToken: []
+          BrowserCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/TournamentId'
+        - $ref: '#/components/parameters/BrowserOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupVersionRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/GroupStage'
+        '400':
+          $ref: '#/components/responses/InvalidTournamentJson'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '409':
+          $ref: '#/components/responses/CompetitionConflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedTournamentMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /tournaments/{id}/groups/validate-seeding:
+    post:
+      operationId: validateTournamentGroupSeeding
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Validar siembra tras cerrar grupos y generar cuadro
+      description: Solo organizador con sesión y CSRF comprobados en backend. JSON estricto sin query. Validación obligatoria tras grupos antes de generar cuadro; exige confirm true y versión vigente desde 1. Con dos elegibles genera final ida/vuelta; cero o uno ya finalizan automáticamente sin cuadro. Estado incompatible o versión obsoleta devuelve 409 sin cambios.
+      security:
+        - AccessToken: []
+          BrowserCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/TournamentId'
+        - $ref: '#/components/parameters/BrowserOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ValidateGroupSeedingRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/GroupStage'
+        '400':
+          $ref: '#/components/responses/InvalidTournamentJson'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '409':
+          $ref: '#/components/responses/CompetitionConflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedTournamentMedia'
         '422':
           $ref: '#/components/responses/InvalidInput'
         '429':
@@ -1974,6 +2143,12 @@ components:
       name: fcmatch_refresh_mobile
       description: Misma protección, contexto independiente; no representa almacenamiento nativo.
   parameters:
+    MatchGroup:
+      name: group
+      in: query
+      required: false
+      description: UUID de grupo de fase regular; opcional y combinable con los filtros existentes.
+      schema: { type: string, format: uuid }
     MatchId:
       name: id
       in: path
@@ -2123,6 +2298,15 @@ components:
           schema:
             $ref: '#/components/schemas/ActionTokenRequest'
   responses:
+    GroupStage:
+      description: Grupos, tablas y propuesta de siembra calculados en backend, sin datos privados.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/GroupStageView'
     MatchReported:
       description: Reporte guardado y nueva versión con vencimiento de 24 horas.
       headers:
@@ -2555,6 +2739,164 @@ components:
       required: [publicId]
       properties:
         publicId: { type: string, format: uuid }
+    GroupVersionRequest:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { type: integer, minimum: 0 }
+    SetTournamentGroupsRequest:
+      type: object
+      additionalProperties: false
+      required: [version, groups]
+      properties:
+        version: { type: integer, minimum: 0 }
+        groups:
+          type: array
+          minItems: 2
+          maxItems: 8
+          items:
+            type: object
+            additionalProperties: false
+            required: [memberIds]
+            properties:
+              memberIds:
+                type: array
+                minItems: 3
+                maxItems: 4
+                uniqueItems: true
+                items: { type: string, format: uuid }
+    ValidateGroupSeedingRequest:
+      type: object
+      additionalProperties: false
+      required: [version, confirm]
+      properties:
+        version: { type: integer, minimum: 1 }
+        confirm: { type: boolean, const: true }
+    GroupStageView:
+      type: object
+      additionalProperties: false
+      description: |
+        Versión 0 sin preparación. Reparto mínimo ceil(N/4), grupos equilibrados de
+        3–4 y top 2 por grupo. Dentro del grupo aplica ranking Fase 6 sin normalizar:
+        puntos, DG, GF, resultado directo/minitabla y sorteo determinista auditable.
+        Tablas congeladas al cerrar la fase; un retiro posterior deja vacante su plaza,
+        sin promover terceros. Se conserva el clasificado con eligible false.
+        Entre grupos compara puntos/PJ, DG/PJ y GF/PJ como fracciones exactas SIN
+        redondeo; cero PJ equivale a totales cero. Primero tienen preferencia de byes
+        los primeros de grupo. Sorteo determinista auditable resuelve empates restantes.
+        Emparejamiento minimiza primero choques del mismo grupo y luego del mismo
+        puesto; los retiros pueden obligar cruces entre puestos iguales.
+        qualificationSlots = 2 por grupo, fijadas al inicio; bracketSlots es la siguiente
+        potencia de dos de esas plazas, hasta 16, sin reducir por retiros.
+        Al cerrar no genera KO automáticamente: exige validación del organizador.
+        Excepciones Fase 6: dos elegibles requieren validar final ida/vuelta; uno termina
+        campeón sin KO; cero termina sin campeón. Nunca inventa partidos ni resultados.
+      required:
+        [
+          version,
+          status,
+          needsRedistribution,
+          qualificationSlots,
+          bracketSlots,
+          groups,
+          lottery,
+          closedAt,
+          validatedAt,
+          seeding,
+          completionReason,
+        ]
+      properties:
+        version: { type: integer, minimum: 0 }
+        status:
+          type: string
+          enum:
+            [
+              unprepared,
+              prepared,
+              regular,
+              awaiting_validation,
+              knockout,
+              finished,
+              cancelled,
+            ]
+        needsRedistribution: { type: boolean }
+        qualificationSlots: { type: [integer, 'null'], minimum: 4, maximum: 16 }
+        bracketSlots: { type: [integer, 'null'], enum: [4, 8, 16, null] }
+        groups:
+          type: array
+          maxItems: 8
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, number, participantPublicIds, rows]
+            properties:
+              id: { type: string, format: uuid }
+              number: { type: integer, minimum: 1, maximum: 8 }
+              participantPublicIds:
+                type: array
+                maxItems: 4
+                uniqueItems: true
+                items: { type: string, format: uuid }
+              rows:
+                type: array
+                maxItems: 4
+                items:
+                  $ref: '#/components/schemas/StandingRow'
+        lottery:
+          oneOf:
+            - $ref: '#/components/schemas/StandingsLottery'
+            - type: 'null'
+        closedAt: { type: [string, 'null'], format: date-time }
+        validatedAt: { type: [string, 'null'], format: date-time }
+        seeding:
+          oneOf:
+            - $ref: '#/components/schemas/GroupSeeding'
+            - type: 'null'
+        completionReason: { type: [string, 'null'] }
+    GroupSeeding:
+      type: object
+      additionalProperties: false
+      required: [qualifiers, firstRound, sameGroupPairs, samePositionPairs]
+      properties:
+        qualifiers:
+          type: array
+          maxItems: 16
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              [
+                publicId,
+                groupId,
+                position,
+                played,
+                points,
+                goalDifference,
+                goalsFor,
+                eligible,
+              ]
+            properties:
+              publicId: { type: string, format: uuid }
+              groupId: { type: string, format: uuid }
+              position: { type: integer, minimum: 1, maximum: 2 }
+              played: { type: integer, minimum: 0 }
+              points: { type: integer, minimum: 0 }
+              goalDifference: { type: integer }
+              goalsFor: { type: integer, minimum: 0 }
+              eligible: { type: boolean }
+        firstRound:
+          type: array
+          maxItems: 8
+          items:
+            type: object
+            additionalProperties: false
+            required: [homePublicId, awayPublicId]
+            properties:
+              homePublicId: { type: [string, 'null'], format: uuid }
+              awayPublicId: { type: [string, 'null'], format: uuid }
+        sameGroupPairs: { type: integer, minimum: 0, maximum: 8 }
+        samePositionPairs: { type: integer, minimum: 0, maximum: 8 }
     StandingsView:
       type: object
       additionalProperties: false
@@ -2649,6 +2991,7 @@ components:
     ScheduleView:
       type: object
       additionalProperties: false
+      description: Liga conserva sus jornadas; grupos agrega calendario global 1–3 y descansos, cada partido identificado por groupId.
       required: [rounds]
       properties:
         rounds:
@@ -2678,6 +3021,7 @@ components:
           id,
           tournamentId,
           tieId,
+          groupId,
           stage,
           round,
           leg,
@@ -2694,6 +3038,7 @@ components:
         id: { type: string, format: uuid }
         tournamentId: { type: string, format: uuid }
         tieId: { type: [string, 'null'], format: uuid }
+        groupId: { type: [string, 'null'], format: uuid }
         stage: { type: string, enum: [regular, knockout] }
         round: { type: integer, minimum: 1, maximum: 20 }
         leg:

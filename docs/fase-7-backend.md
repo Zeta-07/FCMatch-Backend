@@ -52,3 +52,17 @@ Mantenimiento separado `b4633e1`: SDK S3/presigner 3.1185.0 y transitivas establ
 La revisión estática independiente identificó el posible traslado SQL de asignaciones descrito y un despacho de retiro basado en un estado de grupos residual al cambiar de formato antes de iniciar. Se exige ahora formato actual Grupos y fase realmente iniciada para elegir esa rama; los torneos cambiados a Liga/eliminación usan sus motores y W.O. originales. Se incorporan regresiones específicas para comprobar ambas correcciones; no se declara una auditoría global de seguridad.
 
 Todas las migraciones y fixtures usan únicamente el destino de pruebas `_test` en 5546 y S3 de pruebas existente. Personal, demo y otros proyectos no se modifican ni se reinician.
+
+## Etapa 2 — servicio, API e integraciones
+
+Preparación automática/manual con versiones, comprobación de inscripción vigente y bloqueo del torneo. Inicio real de Grupos en la API compartida; calendario y desbloqueos reutilizan el motor de Liga, y reportes/ediciones/confirmaciones/disputas/auto-confirmación reutilizan Fase 5. Al cerrar la regular se congelan tablas y clasificados sin generar todavía el cuadro. La validación del organizador comprueba versión y elegibilidad en la misma transacción que persiste el plan, crea el cuadro compartido y emite las notificaciones de fase/partidos. No se aceptan clasificados ni emparejamientos arbitrarios del cliente.
+
+Las lecturas privadas y capability devuelven `GroupStageView`, sin correo, IDs internos de usuario, reportes, disputas ni evidencias privadas. El calendario existente admite Grupos y las listas añaden filtro de grupo; `groupId` solo pertenece a los partidos regulares. El plan antes de validar es determinista sobre los elegibles; una vez validado se conserva, y los retiros se resuelven por W.O. sin reescribir el snapshot.
+
+Verificación focal efectiva: **50/50** integraciones PostgreSQL y **6/6** recorridos HTTP con sesiones/almacenamiento reales. Incluye cantidades límite y grupos de distintos tamaños en ambas modalidades, reparto y manual estricto, inscripción obsoleta, descansos, tablas y normalización, versión/roles/CSRF, espera obligatoria y validación explícita, retiros regulares y posteriores al cierre sin promover terceros, casos reducidos, final, W.O., cancelación, auditoría, privacidad e inmutabilidad. Ocho carreras PG comprueban PID distintos, serialización y rollback sin datos parciales. Las regresiones de cambio de formato y traslado SQL de asignaciones pasan; el cierre estático independiente confirma ambas correcciones sin nuevos hallazgos asociados en su alcance.
+
+Con diez participantes y dos byes para primeros, un cruce segundo–segundo puede ser inevitable. Se registra como excepción del plan, no se inventan participantes ni se revocan byes legítimos para ocultarlo.
+
+Contrato válido y **17/17** pruebas focales de contrato correctas; 11 advertencias de rutas ambiguas (10 previas y una nueva de Grupos), sin desactivar reglas. Guía posterior: [`fase-7-frontend-contrato.md`](fase-7-frontend-contrato.md). Solo se generan tipos Backend; no se distribuyen a los clientes.
+
+Estos conteos focales se solapan con el control completo posterior y no deben sumarse como ejecuciones adicionales. Verificación global final pendiente en este checkpoint.

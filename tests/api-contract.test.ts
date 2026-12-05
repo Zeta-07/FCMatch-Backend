@@ -11,6 +11,8 @@ interface Schema {
   $ref?: string;
   type?: string | string[];
   enum?: (string | number | null)[];
+  const?: string | number | boolean;
+  description?: string;
   oneOf?: Schema[];
   format?: string;
   minimum?: number;
@@ -29,6 +31,10 @@ interface Operation {
   'x-implementation-status': string;
   responses: Record<string, unknown>;
   parameters?: { $ref?: string; in?: string; name?: string; schema?: Schema }[];
+  requestBody?: {
+    required?: boolean;
+    content: Record<string, { schema: Schema }>;
+  };
 }
 interface Contract {
   paths: Record<string, Record<string, Operation>>;
@@ -276,4 +282,206 @@ test('contrato Fase 6: formas públicas de tabla, sorteo, calendario y finalizac
       assert.equal(properties[forbidden], undefined);
     }
   }
+});
+
+test('contrato Fase 7: grupos sin query y mutaciones de organizador versionadas con CSRF', () => {
+  for (const [method, path, requestSchema] of [
+    ['get', '/tournaments/{id}/groups'],
+    ['get', '/tournaments/spectate/{code}/groups'],
+    ['post', '/tournaments/{id}/groups/draw', 'GroupVersionRequest'],
+    ['put', '/tournaments/{id}/groups', 'SetTournamentGroupsRequest'],
+    [
+      'post',
+      '/tournaments/{id}/groups/validate-seeding',
+      'ValidateGroupSeedingRequest',
+    ],
+  ]) {
+    const operation = contract.paths[path!]![method!]!;
+    assert.equal(operation['x-implementation-status'], 'implemented');
+    assert.deepEqual(operation.responses['200'], {
+      $ref: '#/components/responses/GroupStage',
+    });
+    for (const parameter of operation.parameters ?? []) {
+      const location = parameter.$ref
+        ? contract.components.parameters[parameter.$ref.split('/').at(-1)!]!.in
+        : parameter.in;
+      assert.notEqual(location, 'query');
+    }
+    for (const status of ['404', '422', '429'])
+      assert.ok(operation.responses[status]);
+    if (path!.includes('/spectate/')) assert.deepEqual(operation.security, []);
+    else {
+      assert.ok(operation.responses['401']);
+      assert.ok(operation.responses['403']);
+      if (method !== 'get') {
+        assert.deepEqual(operation.security, [
+          { AccessToken: [], BrowserCsrf: [] },
+        ]);
+        assert.ok(operation.responses['409']);
+        assert.equal(operation.requestBody!.required, true);
+        assert.deepEqual(Object.keys(operation.requestBody!.content), [
+          'application/json',
+        ]);
+        assert.deepEqual(
+          operation.requestBody!.content['application/json']!.schema,
+          { $ref: `#/components/schemas/${requestSchema}` },
+        );
+      }
+    }
+  }
+  const schemas = contract.components.schemas;
+  for (const name of [
+    'GroupVersionRequest',
+    'SetTournamentGroupsRequest',
+    'ValidateGroupSeedingRequest',
+  ]) {
+    assert.equal(schemas[name]!.additionalProperties, false);
+    assert.equal(schemas[name]!.properties!.version!.type, 'integer');
+    assert.equal(
+      schemas[name]!.properties!.version!.minimum,
+      name === 'ValidateGroupSeedingRequest' ? 1 : 0,
+    );
+  }
+  assert.deepEqual(schemas.GroupVersionRequest!.required, ['version']);
+  assert.deepEqual(schemas.SetTournamentGroupsRequest!.required, [
+    'version',
+    'groups',
+  ]);
+  assert.deepEqual(schemas.ValidateGroupSeedingRequest!.required, [
+    'version',
+    'confirm',
+  ]);
+  assert.equal(
+    schemas.ValidateGroupSeedingRequest!.properties!.confirm!.const,
+    true,
+  );
+  const groups = schemas.SetTournamentGroupsRequest!.properties!.groups!;
+  assert.equal(groups.minItems, 2);
+  assert.equal(groups.maxItems, 8);
+  assert.equal(groups.items!.additionalProperties, false);
+  assert.deepEqual(groups.items!.required, ['memberIds']);
+  const members = groups.items!.properties!.memberIds!;
+  assert.equal(members.minItems, 3);
+  assert.equal(members.maxItems, 4);
+  assert.equal(members.items!.format, 'uuid');
+});
+
+test('contrato Fase 7: vista pública de grupos, clasificación congelada y cruces', () => {
+  const schemas = contract.components.schemas;
+  const view = schemas.GroupStageView!;
+  assert.equal(view.additionalProperties, false);
+  assert.deepEqual(view.required, [
+    'version',
+    'status',
+    'needsRedistribution',
+    'qualificationSlots',
+    'bracketSlots',
+    'groups',
+    'lottery',
+    'closedAt',
+    'validatedAt',
+    'seeding',
+    'completionReason',
+  ]);
+  assert.equal(view.properties!.version!.minimum, 0);
+  assert.deepEqual(view.properties!.status!.enum, [
+    'unprepared',
+    'prepared',
+    'regular',
+    'awaiting_validation',
+    'knockout',
+    'finished',
+    'cancelled',
+  ]);
+  assert.deepEqual(view.properties!.bracketSlots!.enum, [4, 8, 16, null]);
+  const group = view.properties!.groups!.items!;
+  assert.equal(group.additionalProperties, false);
+  assert.deepEqual(group.required, [
+    'id',
+    'number',
+    'participantPublicIds',
+    'rows',
+  ]);
+  assert.equal(group.properties!.id!.format, 'uuid');
+  assert.deepEqual(group.properties!.rows!.items, {
+    $ref: '#/components/schemas/StandingRow',
+  });
+  assert.deepEqual(view.properties!.lottery!.oneOf, [
+    { $ref: '#/components/schemas/StandingsLottery' },
+    { type: 'null' },
+  ]);
+  assert.deepEqual(view.properties!.seeding!.oneOf, [
+    { $ref: '#/components/schemas/GroupSeeding' },
+    { type: 'null' },
+  ]);
+  for (const name of ['closedAt', 'validatedAt']) {
+    assert.deepEqual(view.properties![name]!.type, ['string', 'null']);
+    assert.equal(view.properties![name]!.format, 'date-time');
+  }
+  const seeding = schemas.GroupSeeding!;
+  assert.equal(seeding.additionalProperties, false);
+  assert.deepEqual(seeding.required, [
+    'qualifiers',
+    'firstRound',
+    'sameGroupPairs',
+    'samePositionPairs',
+  ]);
+  const qualifier = seeding.properties!.qualifiers!.items!;
+  assert.deepEqual(qualifier.required, [
+    'publicId',
+    'groupId',
+    'position',
+    'played',
+    'points',
+    'goalDifference',
+    'goalsFor',
+    'eligible',
+  ]);
+  assert.equal(qualifier.properties!.position!.minimum, 1);
+  assert.equal(qualifier.properties!.position!.maximum, 2);
+  const pair = seeding.properties!.firstRound!.items!;
+  assert.deepEqual(pair.required, ['homePublicId', 'awayPublicId']);
+  for (const name of pair.required!)
+    assert.deepEqual(pair.properties![name]!.type, ['string', 'null']);
+  for (const text of [
+    'ceil(N/4)',
+    'SIN',
+    'redondeo',
+    'sin promover terceros',
+    'sin normalizar',
+    'dos elegibles',
+    'cero termina',
+    'validación del organizador',
+  ]) {
+    assert.ok(view.description!.includes(text), text);
+  }
+});
+
+test('contrato Fase 7: filtro group aditivo conserva Liga y groupId nullable', () => {
+  const filter = contract.components.parameters.MatchGroup!;
+  assert.equal(filter.in, 'query');
+  assert.equal(filter.required, false);
+  assert.equal(filter.schema.format, 'uuid');
+  for (const path of [
+    '/tournaments/{id}/matches',
+    '/tournaments/spectate/{code}/matches',
+  ]) {
+    const refs = contract.paths[path]!.get!.parameters!.map((p) => p.$ref);
+    for (const name of [
+      'MatchParticipant',
+      'MatchRound',
+      'MatchStatus',
+      'MatchPhase',
+      'MatchGroup',
+    ])
+      assert.ok(refs.includes(`#/components/parameters/${name}`));
+  }
+  const match = contract.components.schemas.MatchView!;
+  assert.ok(match.required!.includes('groupId'));
+  assert.deepEqual(match.properties!.groupId!.type, ['string', 'null']);
+  assert.equal(match.properties!.groupId!.format, 'uuid');
+  assert.match(
+    contract.components.schemas.ScheduleView!.description!,
+    /global 1–3/,
+  );
 });

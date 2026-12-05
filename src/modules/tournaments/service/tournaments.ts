@@ -542,7 +542,7 @@ export class TournamentsService {
           throw conflict('Solo puede iniciarse un torneo abierto.');
         if (
           this.competition &&
-          ['knockout', 'league'].includes(row.format ?? '')
+          ['knockout', 'league', 'groups'].includes(row.format ?? '')
         ) {
           await this.competition.start(client, id, user.id);
           return this.view((await this.repo.get(client, id))!, true);
