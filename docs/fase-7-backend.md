@@ -28,3 +28,27 @@ La validación de siembra por el organizador después de los grupos es obligator
 - No hay migraciones nuevas, cambios funcionales ni suites ejecutadas en este checkpoint. No se ha abierto conexión ni modificado ninguna base de datos, iniciado servicios o cambiado configuraciones de personal/demo.
 
 Este registro acredita únicamente el inicio y la consulta de reglas, no la implementación ni el cierre del Bloque A.
+
+## Resolución aprobada y ejecución
+
+El propietario aprobó los tres puntos: mínimo número de grupos, primeros prioritarios para byes y comparación entre grupos normalizada por partidos computables, emparejamientos con preferencias y excepciones por retiros, y clasificación cerrada sin reemplazar retirados. Ampliaciones incorporadas al DERCAS Backend; las propuestas previas quedan como historia, no como decisiones pendientes.
+
+La comparación normalizada reutiliza los contadores de la tabla de Liga: puntos/PJ, DG/PJ y GF/PJ; dentro de un grupo no se normaliza. Se usan productos cruzados BigInt para no resolver posiciones por redondeos. Con cero computables se representan totales normalizados cero y se aplica el sorteo persistido si corresponde. Se mantiene primero la separación de grupos al optimizar emparejamientos, luego los puestos opuestos y, al empatar soluciones, el orden determinista de siembra. Las preferencias se aplican sobre quienes no tienen bye; los byes ya se asignan por la prioridad aprobada.
+
+Se mantienen el calendario circular, la tabla/minitablas, los desbloqueos de regular y el motor eliminatorio existentes. Se generaliza el núcleo circular para grupos de 3/4 sin relajar la validación 8–20 de Liga. No se generan partidos para descansos, byes ni vacantes.
+
+Mantenimiento separado `b4633e1`: SDK S3/presigner 3.1185.0 y transitivas estables. Build, ESLint y 13 pruebas puras de almacenamiento/evidencias correctos; auditoría cero. El primer comando incluyó un patrón de integración S3 que no correspondía a un archivo existente; no acredita integración S3. Se verifica después con los archivos reales de integración de almacenamiento, registrando sus resultados efectivos por separado.
+
+## Etapa 1 — motores y persistencia
+
+- Migración aditiva `1796400001000_groups`: grupos, miembros y estado/versiones; vínculo de partido regular al grupo, claves foráneas compuestas y protección de asignaciones iniciadas y snapshots. No se modifica ninguna migración anterior.
+- Migración adicional `1796400002000_group_assignment_identity`: inmoviliza la identidad del padre/usuario/grupo antes de verificar el estado del torneo, evitando mover por SQL una asignación desde un torneo iniciado hacia otro abierto. Se agrega otra migración porque la primera ya había sido aplicada a pruebas; no se reescribe la aplicada.
+- Se reutiliza el núcleo circular y la tabla/minitablas existentes. El motor eliminatorio admite emparejamientos iniciales explícitos validados sin duplicar series, avances ni dependencias.
+- Motor nuevo de distribución, orden normalizado y matching exacto: 38 pruebas puras nuevas. Núcleo compartido/calendario de tres y cuatro y validación de emparejamientos: otras 4. No se suman las pruebas antiguas que el agente ejecutó junto a ellas.
+- SDK actualizado: integración real S3 **2/2**, además de las 13 puras ya registradas (`.local/phase7-sdk-storage-check.log`).
+- Primera regresión focal amplia: **208/209**, solo falló una expectativa del arnés Fase 4 que no configura motor de competición. Se conserva el 409 de servicio no configurado y se corrige el nombre del escenario; verificación focal posterior **1/1**. No se atribuye ese fallo a una ejecución real de Grupos ni se considera éxito global.
+- Typecheck, ESLint y build correctos tras las correcciones iniciales. Los recorridos HTTP reales de Grupos pasan **6/6** (8/10/13/32 participantes, sesiones y S3); la suite PostgreSQL específica sigue verificándose en este checkpoint.
+
+La revisión estática independiente identificó el posible traslado SQL de asignaciones descrito y un despacho de retiro basado en un estado de grupos residual al cambiar de formato antes de iniciar. Se exige ahora formato actual Grupos y fase realmente iniciada para elegir esa rama; los torneos cambiados a Liga/eliminación usan sus motores y W.O. originales. Se incorporan regresiones específicas para comprobar ambas correcciones; no se declara una auditoría global de seguridad.
+
+Todas las migraciones y fixtures usan únicamente el destino de pruebas `_test` en 5546 y S3 de pruebas existente. Personal, demo y otros proyectos no se modifican ni se reinician.

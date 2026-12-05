@@ -66,6 +66,10 @@ export function randomizeEliminationSeeds(seeds: readonly string[]): string[] {
 export function buildEliminationBracket(
   seeds: readonly string[],
   bracketSize?: number,
+  firstRoundPairs?: readonly {
+    homeSeed: string | null;
+    awaySeed: string | null;
+  }[],
 ): EliminationRound[] {
   validateSeeds(seeds);
   const size = bracketSize ?? 2 ** Math.ceil(Math.log2(seeds.length));
@@ -92,6 +96,25 @@ export function buildEliminationBracket(
     });
   }
   rounds.push(firstRound);
+  if (firstRoundPairs) {
+    const supplied = firstRoundPairs
+      .flatMap((pair) => [pair.homeSeed, pair.awaySeed])
+      .filter((id): id is string => id !== null);
+    if (
+      firstRoundPairs.length !== size / 2 ||
+      supplied.length !== seeds.length ||
+      new Set(supplied).size !== seeds.length ||
+      supplied.some((id) => !seeds.includes(id))
+    ) {
+      throw new TypeError(
+        'Los cruces deben conservar exactamente las siembras y plazas del cuadro.',
+      );
+    }
+    firstRound.ties.forEach((tie, index) => {
+      tie.homeSeed = firstRoundPairs[index]!.homeSeed;
+      tie.awaySeed = firstRoundPairs[index]!.awaySeed;
+    });
+  }
 
   let previous = firstRound;
   while (previous.ties.length > 1) {

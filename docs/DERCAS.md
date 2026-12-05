@@ -165,6 +165,17 @@ Esta ampliación está autorizada para Backend; su sincronización documental ha
 - Primera ronda: primeros contra segundos de otros grupos, evitando choques del mismo grupo cuando sea matemáticamente posible.
 - Eliminatorias a ida y vuelta, incluida la final.
 
+#### Ampliación aprobada por el propietario — 04/12/2026 (Fase 7 Backend)
+
+- Se utiliza el menor número de grupos compatible con tamaños 3–4: para 8–32 inscritos, `ceil(inscritos / 4)`, con diferencia máxima de un participante. Clasifican hasta dos elegibles por grupo; no se trasladan plazas de un grupo a otro.
+- Dentro de cada grupo se conservan los puntos y criterios de tabla originales y la minitabla/sorteo aprobados en Fase 6. Para comparar clasificados entre grupos, se usan puntos por partido computable, diferencia de goles por partido computable y goles a favor por partido computable, en ese orden. No se cuentan los partidos excluidos por retiro. Las comparaciones son racionales exactas, sin redondeos; con cero partidos computables los tres valores son cero, sin inventar encuentros.
+- Los primeros tienen prioridad para los pases directos; dentro de cada puesto se aplican los criterios normalizados y luego el sorteo persistido. La asignación a la primera ronda evita el mismo grupo cuando sea posible y prefiere puestos opuestos; admite cruces entre puestos iguales cuando no puedan cumplirse todas las preferencias. El resultado es determinista y se audita junto a la validación.
+- Al terminar todos los grupos se congelan tablas y clasificados. El organizador debe revisar y validar la siembra antes de generar el cuadro. Un retiro o descalificación posterior deja una plaza vacante, sin promover terceros ni recalcular la tabla cerrada.
+- Se conserva el tamaño de cuadro previsto al iniciar según los dos clasificados por grupo (4, 8 o 16), con pases directos por vacantes. Con dos elegibles se disputa la final tras validar; con uno se declara campeón sin partidos eliminatorios y con ninguno se finaliza sin campeón, registrando el motivo. Uno/cero no requieren generar ni validar un cuadro inexistente.
+- Resultados confirmados, historia y auditoría permanecen inmutables. Los retiros durante eliminatorias se resuelven por W.O. como en Fases 5–6.
+
+La sincronización de esta ampliación a Contexto y otros repositorios queda pendiente: esta tarea autoriza modificaciones exclusivamente en Backend.
+
 ### 5.4 Reglas comunes
 
 - **Serie a ida y vuelta:** gana quien tenga mayor marcador global (suma de goles de ambos partidos, sin regla de gol de visitante). Si empatan se juega **un partido adicional** que no admite empate; si fuese empate se repite hasta haber ganador.

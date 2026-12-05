@@ -346,10 +346,11 @@ export class MatchesRepository {
     round: string,
     home: string,
     away: string,
+    group: string | null = null,
   ) {
     await c.query(
-      `INSERT INTO fcmatch.matches(tournament_id,regular_round_id,leg,home_id,away_id,status) VALUES($1,$2,1,$3,$4,'blocked')`,
-      [tournament, round, home, away],
+      `INSERT INTO fcmatch.matches(tournament_id,regular_round_id,leg,home_id,away_id,status,group_id) VALUES($1,$2,1,$3,$4,'blocked',$5)`,
+      [tournament, round, home, away, group],
     );
   }
   async rest(c: PoolClient, round: string, user: string) {

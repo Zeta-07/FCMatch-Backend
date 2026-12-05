@@ -36,10 +36,24 @@ function validateIds(ids: readonly string[]): void {
 
 /** Circle method. The null slot is a rest, never a match or a scored bye. */
 export function buildLeagueSchedule(ids: readonly string[]): LeagueRound[] {
-  validateIds(ids);
   if (ids.length < 8 || ids.length > 20) {
     throw new RangeError('La liga requiere entre 8 y 20 participantes.');
   }
+  return buildRoundRobinSchedule(ids);
+}
+
+/** The same circle engine for regular groups, without relaxing League's range. */
+export function buildGroupSchedule(ids: readonly string[]): LeagueRound[] {
+  if (ids.length !== 3 && ids.length !== 4) {
+    throw new RangeError(
+      'Los grupos requieren 3 o 4 participantes al iniciar.',
+    );
+  }
+  return buildRoundRobinSchedule(ids);
+}
+
+function buildRoundRobinSchedule(ids: readonly string[]): LeagueRound[] {
+  validateIds(ids);
   const rotation: Array<string | null> = [...ids];
   if (rotation.length % 2 !== 0) rotation.push(null);
   const rounds: LeagueRound[] = [];

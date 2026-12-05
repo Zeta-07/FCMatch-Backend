@@ -11,6 +11,7 @@ export type MatchRow = {
   tournament_id: string;
   tie_id: string | null;
   regular_round_id: string | null;
+  group_id: string | null;
   round_number: number;
   stage_kind: 'regular' | 'knockout';
   leg: number;
@@ -59,4 +60,5 @@ export type MatchQuery = {
   status?: MatchStatus | undefined;
   round?: number | undefined;
   phase?: 'regular' | 'knockout' | undefined;
+  group?: string | undefined;
 };
