@@ -210,6 +210,7 @@ function fixture() {
       user_id: userId,
       is_participant: isParticipant,
       is_collaborator: isCollaborator,
+      participation_status: isParticipant ? 'active' : 'none',
       status: 'active',
       created_at: now,
       updated_at: now,
@@ -530,9 +531,17 @@ test('torneos servicio: no reduce cupo; formato preinicio válido puede cambiar 
   );
 });
 
-test('torneos servicio: colaborador sin participar conserva ambos indicadores independientes', async () => {
+test('torneos servicio: rechaza nueva asignación no jugadora y conserva colaborador histórico', async () => {
   const f = fixture();
   const member = f.addMember(randomUUID(), false, false);
+  await assert.rejects(
+    f.service.collaborator('synthetic', context, f.row.id, member.id, {
+      enabled: true,
+    }),
+    { status: 409 },
+  );
+  // A pre-existing non-playing collaborator is grandfathered, not revoked.
+  member.is_collaborator = true;
   const enabled = await f.service.collaborator(
     'synthetic',
     context,

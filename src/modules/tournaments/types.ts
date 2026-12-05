@@ -58,6 +58,8 @@ export type MemberRow = {
   user_id: string;
   is_participant: boolean;
   is_collaborator: boolean;
+  participation_status:
+    'none' | 'unknown' | 'active' | 'withdrawn' | 'expelled' | 'disqualified';
   status: MemberStatus;
   created_at: Date;
   updated_at: Date;

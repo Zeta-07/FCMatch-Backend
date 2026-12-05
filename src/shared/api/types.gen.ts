@@ -340,10 +340,20 @@ export type TournamentMember = {
      * Nombre público; nunca el correo.
      */
     username: string;
+    /**
+     * Indicador legado de participación; jugador activo solo cuando status es active. Usar participationStatus para identificar retirados, independientemente de sus roles.
+     */
     isParticipant: boolean;
     isCollaborator: boolean;
     isOrganizer: boolean;
+    /**
+     * Estado de la membresía, no del jugador. Un administrador retirado conserva una membresía active y sus permisos.
+     */
     status: 'active' | 'withdrawn' | 'expelled' | 'disqualified';
+    /**
+     * Estado persistido del jugador independiente del rol administrativo y de los partidos. none significa que nunca se inscribió desde la creación de la membresía; unknown es un dato legado sin historial suficiente, no un jugador activo. Solo active ocupa cupo. El retiro se conserva aunque no haya partidos. Una reinscripción válida vuelve a active y conserva las transiciones históricas en Backend.
+     */
+    readonly participationStatus: 'none' | 'unknown' | 'active' | 'withdrawn' | 'expelled' | 'disqualified';
     createdAt: string;
     updatedAt: string;
 };
@@ -643,6 +653,47 @@ export type ApiError = {
         message: string;
         details: Array<unknown>;
     };
+};
+
+export type TournamentMemberWritable = {
+    id: string;
+    publicId: string;
+    /**
+     * Identificador público permanente de ocho dígitos.
+     */
+    publicNumber: string;
+    /**
+     * Nombre público; nunca el correo.
+     */
+    username: string;
+    /**
+     * Indicador legado de participación; jugador activo solo cuando status es active. Usar participationStatus para identificar retirados, independientemente de sus roles.
+     */
+    isParticipant: boolean;
+    isCollaborator: boolean;
+    isOrganizer: boolean;
+    /**
+     * Estado de la membresía, no del jugador. Un administrador retirado conserva una membresía active y sus permisos.
+     */
+    status: 'active' | 'withdrawn' | 'expelled' | 'disqualified';
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type TournamentMembersPageWritable = {
+    page: number;
+    limit: number;
+    total: number;
+    items: Array<TournamentMemberWritable>;
+};
+
+export type JoinTournamentResultWritable = {
+    outcome: 'joined';
+    tournament: TournamentDetail;
+    member: TournamentMemberWritable;
+} | {
+    outcome: 'spectator';
+    tournament: TournamentView;
 };
 
 export type RegisterRequestWritable = {

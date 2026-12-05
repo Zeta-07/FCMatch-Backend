@@ -52,6 +52,12 @@ Los retiros durante regular excluyen de su tabla los resultados contra el retira
 
 ## Estado de entrega — 05/12/2026
 
-Backend verificado: 259/259 unitarias/contrato y 204/204 integraciones, incluidas 50 PG y 6 HTTP de Grupos. La reanudación del cierre aprovecha esa ejecución completada, sin repetirla. Ver [informe y límites](fase-7-backend.md).
+### Ajuste posterior: participación y colaboradores
+
+`TournamentMember` añade `participationStatus` (solo lectura): `none` (nunca inscrito desde la creación), `unknown` (legado sin historia suficiente), `active`, `withdrawn`, `expelled`, `disqualified`. Usar este campo para presentar al jugador retirado, no sus partidos ni su rol. Un organizador/colaborador retirado puede mantener `status=active`, `isParticipant=false` y permisos administrativos. No ocupa cupo. No interpretar `unknown` como participación activa ni afirmar que nunca participó. Una reinscripción válida cambia el estado a active; Backend conserva el historial de transiciones.
+
+`PUT /tournaments/{id}/members/{memberId}/collaborator` mantiene payload `{enabled:boolean}`: nueva asignación solo a jugadores activos (409 en caso contrario); permiso existente idempotente y revocación explícita siguen permitidos tras el retiro voluntario. No se revocan colaboradores históricos automáticamente. Los tipos se regeneran solo en Backend; la integración en clientes sigue fuera de esta tarea. Migración aditiva del ajuste: `1796480000000_member_participation.cjs`, únicamente probada en entorno aislado.
+
+Línea base `36c4bd3` verificada anteriormente: 259/259 unitarias/contrato y 204/204 integraciones, incluidas 50 PG y 6 HTTP de Grupos. Estos totales no son una nueva ejecución tras el ajuste de participación. El ajuste se verifica solo con controles focales; la batería integral sigue pendiente por instrucción expresa. Ver [informe y límites](fase-7-backend.md).
 
 Las migraciones de este bloque son `1796400001000_groups.cjs` y `1796400002000_group_assignment_identity.cjs`. Los tipos generados permanecen solo en Backend; su distribución e integración en Frontend requieren una tarea posterior autorizada. No interpretar esta guía como autorización para migrar personal/demo ni iniciar Fase 8.

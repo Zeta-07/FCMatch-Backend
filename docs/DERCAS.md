@@ -83,6 +83,7 @@ Todos los cálculos de torneo (calendarios, tablas, cuadros, desempates) se hace
 | Ver tablas, llaves, resultados confirmados | Sí | Sí | Sí | Sí (con enlace) |
 
 - Los permisos son **por torneo**; se verifican en el backend en cada operación.
+- Precisión autorizada 05/12/2026: se persisten el estado y las transiciones de participación independientemente del rol administrativo. Un organizador o colaborador que se retira voluntariamente sigue administrando, pero no es jugador activo ni ocupa cupo; se identifica como retirado incluso sin partidos asignados. Nuevas asignaciones de colaboradores solo a jugadores activos. El retiro posterior no revoca el permiso ni borra membresías históricas; colaboradores existentes no se revocan automáticamente. Esta ampliación se registra solo en Backend por el alcance autorizado.
 - Un moderador también puede participar. Si reporta su partido no puede confirmarlo (lo confirma su rival). En disputas de un partido donde juega un moderador, decide otro moderador.
 - Si los dos jugadores son los únicos moderadores, el organizador designa a un **tercero de confianza temporal**, con permiso exclusivo de ver evidencias y resolver esa disputa.
 - Los colaboradores comparten un único perfil operativo y no pueden cambiar estructura o reglas, gestionar colaboradores, ni cancelar o eliminar el torneo.

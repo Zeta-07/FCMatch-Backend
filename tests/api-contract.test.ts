@@ -48,6 +48,30 @@ interface Contract {
 }
 let contract: Contract;
 let temporary: string;
+
+test('contrato membresías: participación persistida independiente de permisos y partidos', () => {
+  const member = contract.components.schemas.TournamentMember!;
+  assert.ok(member.required!.includes('participationStatus'));
+  assert.deepEqual(member.properties!.participationStatus!.enum, [
+    'none',
+    'unknown',
+    'active',
+    'withdrawn',
+    'expelled',
+    'disqualified',
+  ]);
+  assert.deepEqual(member.properties!.status!.enum, [
+    'active',
+    'withdrawn',
+    'expelled',
+    'disqualified',
+  ]);
+  assert.ok(member.required!.includes('isCollaborator'));
+  const mutation =
+    contract.paths['/tournaments/{id}/members/{memberId}/collaborator']!.put!;
+  assert.ok(mutation.responses['409']);
+  assert.ok(mutation.security!.some((security) => 'BrowserCsrf' in security));
+});
 before(async () => {
   const root = fileURLToPath(new URL('../', import.meta.url));
   temporary = await mkdtemp(join(tmpdir(), 'fcmatch-phase5-contract-'));

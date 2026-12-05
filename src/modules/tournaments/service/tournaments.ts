@@ -188,6 +188,7 @@ export class TournamentsService {
       isCollaborator: row.is_collaborator,
       isOrganizer: row.user_id === owner,
       status: row.status,
+      participationStatus: row.participation_status,
       createdAt: row.created_at.toISOString(),
       updatedAt: row.updated_at.toISOString(),
     };
@@ -429,6 +430,10 @@ export class TournamentsService {
         const member = await this.activeMember(client, row, memberId);
         if (member.user_id === row.organizer_id)
           throw conflict('El organizador ya tiene permisos de moderación.');
+        if (input.enabled && !member.is_collaborator && !member.is_participant)
+          throw conflict(
+            'Los nuevos colaboradores deben ser jugadores activos del torneo.',
+          );
         await this.repo.collaborator(client, memberId, input.enabled);
         return this.memberView(
           (await this.repo.member(client, id, memberId))!,

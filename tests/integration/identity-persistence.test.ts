@@ -225,6 +225,7 @@ test('identidad BD: tablas preservadas, ampliaciones hasta Fase 7 y migración r
       'groups',
       'group_members',
       'group_state',
+      'member_participation_history',
     ].sort(),
   );
   const columns = await pool.query<{

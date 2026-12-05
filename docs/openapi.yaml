@@ -1160,7 +1160,7 @@ paths:
       tags: [Torneos]
       x-implementation-status: implemented
       summary: Asignar o retirar colaborador como organizador
-      description: Solo borrador/abierto; el miembro debe estar activo y no ser el organizador.
+      description: Solo organizador, en borrador/abierto o en curso. Una nueva asignación exige un jugador activo del torneo; otros miembros y jugadores retirados devuelven 409. Un colaborador que se retira como jugador conserva sus permisos y puede recibir enabled=true idempotente. No se revocan colaboradores históricos automáticamente; enabled=false permite revocación explícita. El organizador no puede asignarse como colaborador.
       security:
         - AccessToken: []
           BrowserCsrf: []
@@ -1202,8 +1202,12 @@ paths:
       operationId: removeTournamentMember
       tags: [Torneos]
       x-implementation-status: implemented
-      summary: Confirmar retiro, expulsión o descalificación antes del inicio
+      summary: Confirmar retiro, expulsión o descalificación
       description: |
+        El retiro voluntario del organizador o colaborador preserva su membresía
+        administrativa activa y permisos. participationStatus pasa a withdrawn
+        incluso sin partidos; no ocupa cupo ni es jugador activo. No se borran
+        membresías ni transiciones de participación.
         Retiro propio con torneo abierto o en curso; expulsión/descalificación solo
         por el organizador. Antes del inicio libera el cupo y cancela partidos
         pendientes. En curso, el rival avanza por W.O. en los cruces pendientes y
@@ -3276,6 +3280,7 @@ components:
           isCollaborator,
           isOrganizer,
           status,
+          participationStatus,
           createdAt,
           updatedAt,
         ]
@@ -3294,6 +3299,7 @@ components:
           description: Nombre público; nunca el correo.
         isParticipant:
           type: boolean
+          description: Indicador legado de participación; jugador activo solo cuando status es active. Usar participationStatus para identificar retirados, independientemente de sus roles.
         isCollaborator:
           type: boolean
         isOrganizer:
@@ -3301,6 +3307,12 @@ components:
         status:
           type: string
           enum: [active, withdrawn, expelled, disqualified]
+          description: Estado de la membresía, no del jugador. Un administrador retirado conserva una membresía active y sus permisos.
+        participationStatus:
+          type: string
+          readOnly: true
+          enum: [none, unknown, active, withdrawn, expelled, disqualified]
+          description: Estado persistido del jugador independiente del rol administrativo y de los partidos. none significa que nunca se inscribió desde la creación de la membresía; unknown es un dato legado sin historial suficiente, no un jugador activo. Solo active ocupa cupo. El retiro se conserva aunque no haya partidos. Una reinscripción válida vuelve a active y conserva las transiciones históricas en Backend.
         createdAt:
           type: string
           format: date-time

@@ -10,7 +10,7 @@ const columns = `t.id, t.name, t.description, t.badge, t.format, t.max_participa
   t.advance_mode, t.start_date, t.status, t.organizer_id, t.invite_code, t.created_at, t.updated_at,
   (SELECT count(*)::integer FROM fcmatch.tournament_members p WHERE p.tournament_id = t.id AND p.is_participant AND p.status = 'active') AS participant_count`;
 const memberColumns = `m.id, m.tournament_id, m.user_id, m.is_participant, m.is_collaborator,
-  m.status, m.created_at, m.updated_at, u.public_id, u.public_number::text AS public_number, u.username`;
+   m.status, m.participation_status, m.created_at, m.updated_at, u.public_id, u.public_number::text AS public_number, u.username`;
 
 export class TournamentsRepository {
   constructor(private readonly pool: Pool) {}
