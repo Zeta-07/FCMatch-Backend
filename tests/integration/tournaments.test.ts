@@ -191,6 +191,17 @@ async function fixture() {
         [userIds],
       );
       const ids = owned.rows.map((row) => row.id);
+      // Audited synthetic scenarios remain exclusively in _test: never disable
+      // append-only audit guards to clean a fixture.
+      if (
+        (
+          await pool.query(
+            'SELECT 1 FROM fcmatch.audit_log WHERE tournament_id=ANY($1::uuid[]) LIMIT 1',
+            [ids],
+          )
+        ).rowCount
+      )
+        return;
       const cleanup = await pool.connect();
       try {
         await cleanup.query('BEGIN');
@@ -479,6 +490,88 @@ async function memberId(owner: Actor, tournamentId: string, userId: string) {
   );
   return row.rows[0]!.id;
 }
+
+test('bajas A2 HTTP: explicación obligatoria y dos expulsiones concurrentes no duplican auditoría ni aviso', async () => {
+  const f = await fixture();
+  try {
+    const owner = await f.user(),
+      player = await f.user(),
+      other = await f.user();
+    const tournament = await create(owner),
+      path = `/${tournament.id}`;
+    await join(player, tournament);
+    await join(other, tournament);
+    const id = await memberId(owner, tournament.id, player.id);
+    for (const explanation of [
+      undefined,
+      '',
+      '   ',
+      'x'.repeat(501),
+      24,
+      'motivo\u0000oculto',
+    ]) {
+      await owner
+        .req('post', `${path}/members/${id}/removal`)
+        .send({ reason: 'expelled', confirm: true, explanation })
+        .expect(422);
+    }
+    await owner
+      .req('post', `${path}/members/${id}/removal`)
+      .send({ reason: 'expelled', confirm: false, explanation: 'Explicación' })
+      .expect(422);
+    await other
+      .req('post', `${path}/members/${id}/removal`)
+      .send({ reason: 'expelled', confirm: true, explanation: 'Sin permiso' })
+      .expect(403);
+    const responses = await Promise.all(
+      [1, 2].map(() =>
+        owner.req('post', `${path}/members/${id}/removal`).send({
+          reason: 'expelled',
+          confirm: true,
+          explanation: '  Incumplimiento privado  ',
+        }),
+      ),
+    );
+    assert.deepEqual(responses.map((r) => r.status).sort(), [200, 409]);
+    const audits = (
+      await pool.query(
+        "SELECT * FROM fcmatch.audit_log WHERE tournament_id=$1 AND action='tournament_member_removed'",
+        [tournament.id],
+      )
+    ).rows;
+    assert.equal(audits.length, 1);
+    assert.equal(audits[0].actor_id, owner.id);
+    assert.equal(audits[0].data.explanation, 'Incumplimiento privado');
+    const notices = (
+      await pool.query(
+        "SELECT * FROM fcmatch.notifications WHERE type='participation_ended' AND event_key=$1",
+        [`member-removal:${audits[0].id}`],
+      )
+    ).rows;
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0].user_id, player.id);
+    assert.deepEqual(notices[0].target, {
+      kind: 'tournament',
+      id: tournament.id,
+      section: 'overview',
+    });
+    const view = (await owner.req('get', `${path}/members`)).body;
+    assert.doesNotMatch(JSON.stringify(view), /Incumplimiento|explanation/);
+    assert.equal(
+      view.items.find((m: { id: string }) => m.id === id).participationStatus,
+      'expelled',
+    );
+    // Same maximum length accepted after trimming, without leaking it in response.
+    const otherId = await memberId(owner, tournament.id, other.id);
+    const boundary = await owner
+      .req('post', `${path}/members/${otherId}/removal`)
+      .send({ reason: 'expelled', confirm: true, explanation: 'x'.repeat(500) })
+      .expect(200);
+    assert.ok(!('explanation' in boundary.body));
+  } finally {
+    await f.close();
+  }
+});
 
 test('torneos reales: participación explícita del organizador retirado sin partidos y cupo liberado', async () => {
   const f = await fixture();
@@ -844,7 +937,11 @@ test('torneos reales: retiro propio, expulsión/descalificación por owner y pro
       .expect(403);
     await a
       .req('post', `${path}/members/${aId}/removal`)
-      .send({ reason: 'expelled', confirm: true })
+      .send({
+        reason: 'expelled',
+        confirm: true,
+        explanation: 'Incumplimiento de normas',
+      })
       .expect(403);
     await a
       .req('post', `${path}/members/${aId}/removal`)
@@ -856,7 +953,11 @@ test('torneos reales: retiro propio, expulsión/descalificación por owner y pro
       .expect(200);
     await owner
       .req('post', `${path}/members/${bId}/removal`)
-      .send({ reason: 'expelled', confirm: true })
+      .send({
+        reason: 'expelled',
+        confirm: true,
+        explanation: 'Incumplimiento de normas',
+      })
       .expect(200);
     await owner
       .req('post', `${path}/members/${cId}/removal`)
@@ -864,7 +965,11 @@ test('torneos reales: retiro propio, expulsión/descalificación por owner y pro
       .expect(200);
     await owner
       .req('post', `${path}/members/${ownId}/removal`)
-      .send({ reason: 'expelled', confirm: true })
+      .send({
+        reason: 'expelled',
+        confirm: true,
+        explanation: 'Incumplimiento de normas',
+      })
       .expect(409);
     const states = await pool.query<{ status: string }>(
       'SELECT status FROM fcmatch.tournament_members WHERE id=ANY($1::uuid[]) ORDER BY status',

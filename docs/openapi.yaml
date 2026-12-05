@@ -1208,6 +1208,14 @@ paths:
         administrativa activa y permisos. participationStatus pasa a withdrawn
         incluso sin partidos; no ocupa cupo ni es jugador activo. No se borran
         membresías ni transiciones de participación.
+        Expulsar (reason=expelled) exige explanation de 1 a 500 caracteres después
+        de recortar espacios, sin controles, además de confirm=true. Otros motivos
+        admiten explicación opcional con los mismos límites. La explicación queda
+        en auditoría privada y nunca se incluye en notificaciones o vistas públicas.
+        Cada baja exitosa registra una única auditoría de torneo con actor, afectado,
+        categoría, explicación y consecuencias; notifica transaccionalmente a los
+        jugadores directamente afectados mediante participation_ended. Repetir una
+        baja ya aplicada devuelve 409 sin duplicar eventos.
         Retiro propio con torneo abierto o en curso; expulsión/descalificación solo
         por el organizador. Antes del inicio libera el cupo y cancela partidos
         pendientes. En curso, el rival avanza por W.O. en los cruces pendientes y
@@ -3469,6 +3477,15 @@ components:
       type: object
       additionalProperties: false
       required: [reason, confirm]
+      oneOf:
+        - properties:
+            reason:
+              const: expelled
+          required: [reason, explanation]
+        - properties:
+            reason:
+              enum: [withdrawn, disqualified]
+          required: [reason]
       properties:
         reason:
           type: string
@@ -3476,6 +3493,12 @@ components:
         confirm:
           type: boolean
           const: true
+        explanation:
+          type: string
+          minLength: 1
+          maxLength: 500
+          pattern: '^[^\u0000-\u001f\u007f]*$'
+          description: Explicación privada obligatoria para expelled, opcional para otros motivos. Se recortan espacios antes de validar; vacía o solo espacios no es válida.
     TournamentStartRequest:
       type: object
       additionalProperties: false
@@ -3544,11 +3567,13 @@ components:
               match_disputed,
               round_started,
               phase_started,
+              participation_ended,
               friend_request,
               tournament_invitation,
             ]
         target:
           $ref: '#/components/schemas/NotificationTarget'
+          description: participation_ended apunta solo a tournament/overview; no incluye actor, categoría, explicación, marcadores ni disputas. Los demás tipos conservan sus destinos.
         readAt:
           type: [string, 'null']
           format: date-time

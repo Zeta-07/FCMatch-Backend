@@ -197,4 +197,17 @@ export class TournamentsRepository {
       [tournamentId],
     );
   }
+  async removalAudit(
+    client: PoolClient,
+    tournamentId: string,
+    actorId: string,
+    data: object,
+  ) {
+    return (
+      await client.query<{ id: string }>(
+        `INSERT INTO fcmatch.audit_log(tournament_id,actor_id,action,data,created_at) VALUES($1,$2,'tournament_member_removed',$3,clock_timestamp()) RETURNING id`,
+        [tournamentId, actorId, JSON.stringify(data)],
+      )
+    ).rows[0]!.id;
+  }
 }

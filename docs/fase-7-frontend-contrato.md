@@ -52,6 +52,28 @@ Los retiros durante regular excluyen de su tabla los resultados contra el retira
 
 ## Estado de entrega — 05/12/2026
 
+### A2: expulsiones explicadas y avisos de baja
+
+Ruta existente `POST /api/v1/tournaments/{id}/members/{memberId}/removal`, con sesión/CSRF y permisos sin cambios, solo en Abierto o En curso:
+
+```json
+{
+  "reason": "expelled",
+  "explanation": "Incumplimiento de las normas del torneo",
+  "confirm": true
+}
+```
+
+Para `expelled`, `explanation` es obligatoria: texto de 1–500 caracteres después de recortar espacios, sin caracteres de control. Vacío, solo espacios, ausente, más de 500 o confirmación distinta de true → 422. `withdrawn` y `disqualified` conservan la categoría y confirmación; la explicación es opcional, pero si se envía respeta los mismos límites. Un cliente anterior que expulse sin explicación debe adaptarse a este requisito. Mantener confirmación explícita en la interfaz; no autoconfirmar ni enviar una categoría distinta para eludir el motivo.
+
+La respuesta sigue siendo `TournamentMember`, incluido `participationStatus` de A1. No devuelve la explicación privada. La auditoría de torneo registra actor, afectado, motivo, fecha y consecuencias; no se añade aquí una ruta de consulta ni se integra ningún cliente. No reconstruir ni borrar historial a partir del aviso.
+
+Nuevo tipo de notificación interna `participation_ended`: destino `{kind:"tournament", id, section:"overview"}`. Presentar un aviso genérico de cambio de participación y volver a consultar miembros/vista del torneo con permisos actuales. No inferir quién salió ni la explicación desde el evento: por privacidad solo contiene el destino. El aviso llega al jugador que causa baja y a sus rivales activos directamente afectados, sin difusión general. Los avisos existentes de partidos/fases se conservan.
+
+Auditoría y avisos son transaccionales y deduplicados. Repetir una baja aplicada → 409 sin nuevos eventos; una reinscripción válida y otra baja sí son acciones distintas. Una notificación ya leída/eliminada no reaparece por replay. No usar correo ni push. Resultados confirmados, clasificaciones cerradas, W.O. y permisos administrativos del retirado voluntariamente mantienen sus reglas actuales.
+
+Migración A2: `1796480001000_member_removal_notifications.cjs`, solo aplicada en pruebas aisladas. OpenAPI y tipos se actualizan en Backend; adaptar/distribuir a Frontend o AdminWeb y activar personal/demo requiere autorización posterior.
+
 ### Ajuste posterior: participación y colaboradores
 
 `TournamentMember` añade `participationStatus` (solo lectura): `none` (nunca inscrito desde la creación), `unknown` (legado sin historia suficiente), `active`, `withdrawn`, `expelled`, `disqualified`. Usar este campo para presentar al jugador retirado, no sus partidos ni su rol. Un organizador/colaborador retirado puede mantener `status=active`, `isParticipant=false` y permisos administrativos. No ocupa cupo. No interpretar `unknown` como participación activa ni afirmar que nunca participó. Una reinscripción válida cambia el estado a active; Backend conserva el historial de transiciones.

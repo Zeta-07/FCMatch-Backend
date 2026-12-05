@@ -40,6 +40,7 @@ export const notificationEvent = z
       'match_disputed',
       'round_started',
       'phase_started',
+      'participation_ended',
       'friend_request',
       'tournament_invitation',
     ]),
@@ -50,14 +51,17 @@ export const notificationEvent = z
     const kind =
       event.type === 'friend_request' || event.type === 'tournament_invitation'
         ? event.type
-        : event.type === 'round_started' || event.type === 'phase_started'
+        : event.type === 'round_started' ||
+            event.type === 'phase_started' ||
+            event.type === 'participation_ended'
           ? 'tournament'
           : 'match';
     if (
       event.target.kind !== kind ||
       (kind === 'tournament' &&
         event.target.kind === 'tournament' &&
-        event.target.section !== 'matches')
+        event.target.section !==
+          (event.type === 'participation_ended' ? 'overview' : 'matches'))
     )
       context.addIssue({
         code: 'custom',

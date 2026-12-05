@@ -7,6 +7,7 @@ export type NotificationType =
   | 'match_disputed'
   | 'round_started'
   | 'phase_started'
+  | 'participation_ended'
   | 'friend_request'
   | 'tournament_invitation';
 

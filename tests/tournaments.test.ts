@@ -158,11 +158,40 @@ test('torneos DTO: paginación estricta, UUID, códigos y confirmación explíci
       { status: 422 },
     );
   }
-  for (const reason of ['withdrawn', 'expelled', 'disqualified'])
+  for (const reason of ['withdrawn', 'disqualified'])
     assert.deepEqual(parseDto(tournamentRemoval, { reason, confirm: true }), {
       reason,
       confirm: true,
     });
+  assert.deepEqual(
+    parseDto(tournamentRemoval, {
+      reason: 'expelled',
+      confirm: true,
+      explanation: '  Incumplimiento de normas  ',
+    }),
+    {
+      reason: 'expelled',
+      confirm: true,
+      explanation: 'Incumplimiento de normas',
+    },
+  );
+  for (const explanation of [
+    undefined,
+    '',
+    '   ',
+    'x'.repeat(501),
+    'texto\u0000oculto',
+    24,
+  ])
+    assert.throws(
+      () =>
+        parseDto(tournamentRemoval, {
+          reason: 'expelled',
+          confirm: true,
+          explanation,
+        }),
+      { status: 422 },
+    );
   for (const input of [
     { reason: 'active', confirm: true },
     { reason: 'withdrawn', confirm: true, userId: memberId },

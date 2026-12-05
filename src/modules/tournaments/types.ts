@@ -21,6 +21,16 @@ export type TransferTournamentInput = { memberId: string; confirm: true };
 export type RemoveMemberInput = {
   reason: Exclude<MemberStatus, 'active'>;
   confirm: true;
+  explanation?: string | undefined;
+};
+export type RemovalConsequences = {
+  affectedPlayerIds: string[];
+  cancelledMatchIds: string[];
+  woMatchIds: string[];
+  woTieIds: string[];
+  confirmedMatchIdsPreserved: string[];
+  regularResultsExcluded: boolean;
+  classificationFrozen: boolean;
 };
 export type ConfirmTournamentInput = { confirm: true };
 export type TournamentRow = {

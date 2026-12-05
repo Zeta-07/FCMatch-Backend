@@ -29,7 +29,32 @@ export const tournamentTransfer = z.strictObject({
   memberId: tournamentId,
   confirm: z.literal(true),
 });
-export const tournamentRemoval = z.strictObject({
-  reason: z.enum(['withdrawn', 'expelled', 'disqualified']),
-  confirm: z.literal(true),
-});
+export const tournamentRemoval = z
+  .strictObject({
+    reason: z.enum(['withdrawn', 'expelled', 'disqualified']),
+    confirm: z.literal(true),
+    explanation: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .refine(
+        (value) =>
+          !Array.from(value).some((char) => {
+            const code = char.codePointAt(0)!;
+            return code < 32 || code === 127;
+          }),
+        {
+          message: 'La explicación no admite caracteres de control.',
+        },
+      )
+      .optional(),
+  })
+  .superRefine((value, context) => {
+    if (value.reason === 'expelled' && !value.explanation)
+      context.addIssue({
+        code: 'custom',
+        path: ['explanation'],
+        message: 'Debes explicar la expulsión.',
+      });
+  });

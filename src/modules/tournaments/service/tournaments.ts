@@ -4,6 +4,9 @@ import { ApiError } from '../../../shared/errors/api-error.js';
 import type { BrowserContext } from '../../../shared/types/browser-context.js';
 import type { SessionsService } from '../../users/service/sessions.js';
 import { TournamentsRepository } from '../repository/tournaments.js';
+import { tournamentRemoval } from '../dto/tournaments.js';
+import { parseDto } from '../../../shared/utils/parse-dto.js';
+import { emit } from '../../notifications/service/notifications.js';
 import type {
   CollaboratorInput,
   ConfirmTournamentInput,
@@ -11,6 +14,7 @@ import type {
   MemberRow,
   PageQuery,
   RemoveMemberInput,
+  RemovalConsequences,
   TournamentConfiguration,
   TournamentInput,
   TournamentRow,
@@ -37,7 +41,7 @@ export class TournamentsService {
       id: string,
       userId: string,
       actor: string,
-    ): Promise<void>;
+    ): Promise<RemovalConsequences>;
     cancel(client: PoolClient, id: string, actor: string): Promise<void>;
   };
   configureCompetition(
@@ -479,6 +483,7 @@ export class TournamentsService {
       this.sessions.authorized(access, context, async (client, user) => {
         const row = await this.required(client, id, true);
         if (row.status !== 'in_progress') this.editable(row);
+        input = parseDto(tournamentRemoval, input);
         this.confirm(input);
         if (row.status !== 'open' && row.status !== 'in_progress')
           throw conflict(
@@ -505,12 +510,50 @@ export class TournamentsService {
           input.reason === 'withdrawn' &&
             (member.user_id === row.organizer_id || member.is_collaborator),
         );
-        if (row.status === 'in_progress')
-          await this.competition!.withdraw(client, id, member.user_id, user.id);
-        return this.memberView(
-          (await this.repo.member(client, id, memberId))!,
-          row.organizer_id,
-        );
+        const consequences: RemovalConsequences = (row.status === 'in_progress'
+          ? await this.competition!.withdraw(
+              client,
+              id,
+              member.user_id,
+              user.id,
+            )
+          : undefined) ?? {
+          affectedPlayerIds: [member.user_id],
+          cancelledMatchIds: [],
+          woMatchIds: [],
+          woTieIds: [],
+          confirmedMatchIdsPreserved: [],
+          regularResultsExcluded: false,
+          classificationFrozen: false,
+        };
+        const after = (await this.repo.member(client, id, memberId))!;
+        const terminal = (await this.repo.get(client, id))!;
+        const auditId = await this.repo.removalAudit(client, id, user.id, {
+          memberId,
+          affectedUserId: member.user_id,
+          reason: input.reason,
+          explanation: input.explanation ?? null,
+          format: row.format,
+          tournamentStatusBefore: row.status,
+          tournamentStatusAfter: terminal.status,
+          participationStatusBefore: member.participation_status,
+          participationStatusAfter: after.participation_status,
+          administrativePermissionsRetained:
+            after.status === 'active' &&
+            (after.is_collaborator || after.user_id === terminal.organizer_id),
+          consequences: {
+            ...consequences,
+            releasedSlot: true,
+            completionReason: terminal.completion_reason,
+          },
+        });
+        await emit(client, {
+          type: 'participation_ended',
+          eventKey: `member-removal:${auditId}`,
+          target: { kind: 'tournament', id, section: 'overview' },
+          recipientIds: consequences.affectedPlayerIds,
+        });
+        return this.memberView(after, row.organizer_id);
       }),
     );
   }

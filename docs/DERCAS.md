@@ -196,6 +196,8 @@ La sincronización de esta ampliación a Contexto y otros repositorios queda pen
 
 ### 5.7 Retiro, expulsión y descalificación
 
+- Precisión A2 autorizada 05/12/2026 (solo Backend): toda baja exitosa en Abierto o En curso registra auditoría de torneo con responsable, afectado, categoría, explicación cuando corresponda, fecha y consecuencias reales. Expulsar (`expelled`) requiere explicación de 1–500 caracteres tras recortar espacios y confirmación explícita; retiro y descalificación conservan sus reglas y admiten explicación opcional. Se notifica dentro de la misma transacción al afectado y a rivales activos directamente afectados, sin motivos ni datos privados en el aviso. Se preservan resultados confirmados, auditorías por partido e historial de participación A1. No se habilitan bajas en Borrador, Finalizado ni Cancelado. La sincronización fuera de Backend sigue pendiente por alcance.
+
 - **Liga y fase de grupos:** los partidos jugados permanecen en el historial; sus resultados y puntos dejan de contar para la tabla; los pendientes se cancelan y desaparecen del calendario; no se crean marcadores ni puntos ficticios.
 - **Eliminatorias:** el rival avanza por W.O.; los partidos jugados conservan su resultado real; no se inventan marcadores.
 - Si el retiro ocurre durante las eliminatorias de cualquier formato, se aplica la regla de W.O.

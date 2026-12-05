@@ -18,6 +18,8 @@ interface Schema {
   minimum?: number;
   maximum?: number;
   minItems?: number;
+  minLength?: number;
+  maxLength?: number;
   maxItems?: number;
   additionalProperties?: boolean;
   required?: string[];
@@ -48,6 +50,20 @@ interface Contract {
 }
 let contract: Contract;
 let temporary: string;
+test('contrato A2: explicación condicional de expulsión y notificación genérica de baja', () => {
+  const schemas = contract.components.schemas;
+  const removal = schemas.TournamentRemovalRequest!;
+  assert.deepEqual(removal.required, ['reason', 'confirm']);
+  assert.equal(removal.properties!.explanation!.minLength, 1);
+  assert.equal(removal.properties!.explanation!.maxLength, 500);
+  assert.equal(removal.oneOf![0]!.properties!.reason!.const, 'expelled');
+  assert.deepEqual(removal.oneOf![0]!.required, ['reason', 'explanation']);
+  assert.ok(
+    schemas.Notification!.properties!.type!.enum!.includes(
+      'participation_ended',
+    ),
+  );
+});
 
 test('contrato membresías: participación persistida independiente de permisos y partidos', () => {
   const member = contract.components.schemas.TournamentMember!;

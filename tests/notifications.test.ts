@@ -15,6 +15,7 @@ import {
   notificationsQuery,
   emptyNotificationInput,
   notificationId,
+  notificationEvent,
 } from '../src/modules/notifications/dto/notifications.js';
 import { parseDto } from '../src/shared/utils/parse-dto.js';
 
@@ -24,6 +25,23 @@ const context: BrowserContext = {
   csrfFamily: randomUUID(),
 };
 const client = {} as PoolClient;
+test('notificaciones A2: baja solo a resumen, sin motivos ni campos privados', () => {
+  const event = {
+    type: 'participation_ended',
+    eventKey: `member-removal:${randomUUID()}`,
+    target: { kind: 'tournament', id: randomUUID(), section: 'overview' },
+    recipientIds: [randomUUID()],
+  };
+  assert.deepEqual(parseDto(notificationEvent, event), event);
+  for (const input of [
+    { ...event, explanation: 'Privado' },
+    { ...event, target: { ...event.target, explanation: 'Privado' } },
+    { ...event, target: { ...event.target, section: 'matches' } },
+    { ...event, target: { kind: 'match', id: randomUUID() } },
+    { ...event, type: 'phase_started' },
+  ])
+    assert.throws(() => parseDto(notificationEvent, input), { status: 422 });
+});
 test('notificaciones DTO: defaults, límites, UUID y entradas estrictas', () => {
   assert.deepEqual(parseDto(notificationsQuery, {}), {
     limit: 20,

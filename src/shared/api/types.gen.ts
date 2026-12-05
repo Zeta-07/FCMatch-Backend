@@ -430,9 +430,17 @@ export type TournamentTransferRequest = {
     confirm: true;
 };
 
-export type TournamentRemovalRequest = {
+export type TournamentRemovalRequest = ({
+    reason: 'expelled';
+} | {
+    reason: 'withdrawn' | 'disqualified';
+}) & {
     reason: 'withdrawn' | 'expelled' | 'disqualified';
     confirm: true;
+    /**
+     * Explicación privada obligatoria para expelled, opcional para otros motivos. Se recortan espacios antes de validar; vacía o solo espacios no es válida.
+     */
+    explanation?: string;
 };
 
 export type TournamentStartRequest = {
@@ -459,7 +467,10 @@ export type NotificationTarget = {
 
 export type Notification = {
     id: string;
-    type: 'match_created' | 'result_reported' | 'result_confirmed' | 'match_disputed' | 'round_started' | 'phase_started' | 'friend_request' | 'tournament_invitation';
+    type: 'match_created' | 'result_reported' | 'result_confirmed' | 'match_disputed' | 'round_started' | 'phase_started' | 'participation_ended' | 'friend_request' | 'tournament_invitation';
+    /**
+     * participation_ended apunta solo a tournament/overview; no incluye actor, categoría, explicación, marcadores ni disputas. Los demás tipos conservan sus destinos.
+     */
     target: NotificationTarget;
     readAt: string | null;
     createdAt: string;

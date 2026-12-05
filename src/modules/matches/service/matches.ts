@@ -1180,6 +1180,75 @@ export class MatchesService {
   }
 
   async withdraw(c: PoolClient, id: string, userId: string, actor: string) {
+    const ctx = await this.tournaments.competitionContext(c, id, true);
+    const before = await this.repo.matches(c, id);
+    const ties = await this.repo.ties(c, id);
+    const groups = await this.groupsRepo.state(c, id);
+    const league = await this.repo.league(c, id);
+    const classificationFrozen =
+      ctx.format === 'groups'
+        ? !!groups?.closed_at
+        : ctx.format === 'league'
+          ? !!league?.qualified_ids
+          : false;
+    const regularResultsExcluded =
+      ctx.format !== 'knockout' && !classificationFrozen;
+    await this.applyWithdrawal(c, id, userId, actor);
+    const after = await this.repo.matches(c, id);
+    const afterTies = await this.repo.ties(c, id);
+    const relevant = before.filter(
+      (m) =>
+        (m.home_id === userId || m.away_id === userId) &&
+        !['cancelled', 'wo'].includes(m.status),
+    );
+    const changed = after.filter((m) =>
+      before.some((old) => old.id === m.id && old.status !== m.status),
+    );
+    const affectedGames = regularResultsExcluded
+      ? relevant
+      : relevant.filter((m) => changed.some((updated) => updated.id === m.id));
+    const activePlayers = new Set(
+      (await this.repo.participants(c, id))
+        .filter((m) => m.is_participant && m.status === 'active')
+        .map((m) => m.user_id),
+    );
+    const woTies = afterTies.filter(
+      (t) =>
+        t.status === 'wo' &&
+        ties.some((old) => old.id === t.id && old.status !== 'wo'),
+    );
+    return {
+      affectedPlayerIds: [
+        ...new Set([
+          userId,
+          ...affectedGames
+            .flatMap((m) => [m.home_id, m.away_id])
+            .filter((uid) => activePlayers.has(uid)),
+          ...woTies
+            .flatMap((t) => [t.home_id, t.away_id])
+            .filter(
+              (uid): uid is string => uid !== null && activePlayers.has(uid),
+            ),
+        ]),
+      ],
+      cancelledMatchIds: changed
+        .filter((m) => m.status === 'cancelled')
+        .map((m) => m.id),
+      woMatchIds: changed.filter((m) => m.status === 'wo').map((m) => m.id),
+      woTieIds: woTies.map((t) => t.id),
+      confirmedMatchIdsPreserved: relevant
+        .filter((m) => m.status === 'confirmed')
+        .map((m) => m.id),
+      regularResultsExcluded,
+      classificationFrozen,
+    };
+  }
+  private async applyWithdrawal(
+    c: PoolClient,
+    id: string,
+    userId: string,
+    actor: string,
+  ) {
     const current = await this.tournaments.competitionContext(c, id, true);
     const groupState = await this.groupsRepo.state(c, id);
     if (
@@ -1190,13 +1259,6 @@ export class MatchesService {
       if (!groupState.closed_at)
         await this.cancelRegularPlayer(c, id, userId, actor, 'groups');
       else await this.groupsRepo.revise(c, id);
-      await this.repo.tournamentAudit(
-        c,
-        id,
-        actor,
-        'groups_participant_removed',
-        { userId, classificationFrozen: !!groupState.closed_at },
-      );
       if (groupState.closed_at)
         await this.finishReducedGroups(c, id, groupState.qualifiers!);
       else await this.advanceGroups(c, id);
@@ -1205,13 +1267,6 @@ export class MatchesService {
     const state = await this.repo.league(c, id);
     if (state && state.qualified_ids === null) {
       await this.cancelRegularPlayer(c, id, userId, actor, 'league');
-      await this.repo.tournamentAudit(
-        c,
-        id,
-        actor,
-        'league_participant_removed',
-        { userId },
-      );
       await this.advanceLeague(c, id);
       return;
     }
