@@ -4,6 +4,7 @@ export type TournamentStatus =
   'draft' | 'open' | 'in_progress' | 'finished' | 'cancelled';
 export type MemberStatus = 'active' | 'withdrawn' | 'expelled' | 'disqualified';
 export type TournamentInput = {
+  publication?: 'draft' | 'open' | undefined;
   name?: string | null | undefined;
   description?: string | null | undefined;
   badge?: 'generic' | 'shield' | 'trophy' | undefined;
@@ -43,6 +44,7 @@ export type TournamentRow = {
   advance_mode: AdvanceMode | null;
   start_date: Date | null;
   status: TournamentStatus;
+  publication_mode: 'legacy' | 'explicit';
   organizer_id: string;
   invite_code: string;
   created_at: Date;
@@ -61,6 +63,7 @@ export type TournamentConfiguration = Pick<
   | 'advance_mode'
   | 'start_date'
   | 'status'
+  | 'publication_mode'
 >;
 export type MemberRow = {
   id: string;

@@ -192,7 +192,9 @@ La sincronización de esta ampliación a Contexto y otros repositorios queda pen
 
 ### 5.6 Estados del torneo
 
-**Borrador** (configuración incompleta) → **Abierto** (inscripciones, al guardar la configuración válida) → **En curso** (al iniciar) → **Finalizado** (automático). **Cancelado** lo establece solo el organizador. Todos los cambios son automáticos salvo la cancelación.
+**Borrador** (configuración parcial o completa sin publicar) → **Abierto** (inscripciones) → **En curso** (al iniciar) → **Finalizado** (automático). **Cancelado** lo establece solo el organizador.
+
+Precisión A3 autorizada 05/12/2026: el organizador puede guardar con `publication=draft` y publicar explícitamente con `publication=open`, conservando la configuración válida necesaria para publicar e iniciar. La intención de publicación es una operación de ciclo de vida, no otra regla configurable de competición. En modo explícito, completar o editar un borrador no abre inscripciones. Por compatibilidad, clientes que nunca envían este campo mantienen la apertura automática anterior al completar sus borradores legados. Una vez adoptado el modo explícito, se persiste y no se vuelve implícitamente al legado; un torneo abierto no vuelve a borrador. Sin inscripción, vista pública o inicio de borradores, ni relajación del mínimo para iniciar. Esta ampliación queda solo en Backend por alcance.
 
 ### 5.7 Retiro, expulsión y descalificación
 
@@ -338,7 +340,7 @@ Todas son idempotentes y registran su ejecución.
 
 Se documentan para que el agente las respete y el usuario pueda corregirlas:
 
-1. Borrador pasa a Abierto automáticamente al guardar una configuración válida.
+1. A3: Borrador pasa a Abierto por intención explícita de publicación. La apertura automática al completar configuración se conserva únicamente como compatibilidad del modo legado (ver 5.6).
 2. La edición de un reporte reinicia el plazo de 24 horas.
 3. Los registros directos de moderadores no exigen evidencia y quedan confirmados de inmediato; solo pueden corregirse mientras no estén confirmados.
 4. Criterios de desempate más allá de puntos, diferencia y goles a favor (resultado directo y sorteo registrado).

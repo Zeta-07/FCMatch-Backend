@@ -52,6 +52,42 @@ Los retiros durante regular excluyen de su tabla los resultados contra el retira
 
 ## Estado de entrega — 05/12/2026
 
+### A3: guardar borrador, publicar y tratar MATCH_BLOCKED
+
+POST/PATCH de Torneos añaden `publication?: "draft" | "open"`:
+
+```json
+{
+  "name": "Copa preparada",
+  "format": "groups",
+  "maxParticipants": 16,
+  "advanceMode": "free",
+  "publication": "draft"
+}
+```
+
+Puede estar completamente configurado y seguir siendo Borrador. Al guardar explícitamente, el modo queda persistido: omitir `publication` en ediciones posteriores **no** abre inscripciones, aunque se complete la configuración. Para publicar se usa la ruta existente `PATCH /api/v1/tournaments/{id}` con `{"publication":"open"}`. Solo el organizador, con sesión/CSRF válidos; exige configuración completa y válida, y no equivale a iniciar. No permite pasar de Abierto a Borrador ni publicar torneos ya iniciados/terminales.
+
+La respuesta sigue siendo el mismo `TournamentView/Detail`, sin un campo interno de modo. Guiarse por `status` devuelto. Mantener acciones «Guardar borrador» y «Publicar» distintas; no enviar open desde un guardado normal. Un borrador no se puede consultar por enlace público, unir ni iniciar. Se conserva la validación de jugadores mínimos para el inicio y el carácter informativo de la fecha.
+
+**Compatibilidad:** los clientes anteriores que nunca envían `publication` conservan la apertura automática al completar borradores legados. El nuevo cliente debe enviar draft al optar por guardar sin publicar, incluso sobre un borrador legado. Una vez adoptado el modo explícito, los PATCH legados sin campo tampoco lo publican accidentalmente. No se crea una ruta `/publish` ni se cambia ningún cliente en esta tarea.
+
+Mutaciones de partidos autorizadas en torneo en curso pueden devolver:
+
+```json
+{
+  "error": {
+    "code": "MATCH_BLOCKED",
+    "message": "Este partido todavía está bloqueado. Deben completarse y confirmarse los partidos previos que lo habilitan. Puedes consultar su información mientras esperas.",
+    "details": []
+  }
+}
+```
+
+HTTP 409 `MATCH_BLOCKED` no es un conflicto de versión: mostrar el mensaje y permitir consultar detalle, evidencias y auditoría según permisos. No ocultar el partido ni intentar forzar avances; volver a consultar el estado y esperar que Backend lo habilite. `MATCH_STATE_CONFLICT` permanece para versión obsoleta, confirmado u otros estados incompatibles; un 403 sigue significando falta de permiso/conflicto de interés. La validación de sesión, DTO y estado del torneo mantiene su precedencia. No reintentar automáticamente reportes, confirmar ni sobrescribir una versión por recibir 409.
+
+Migración A3: `1796480002000_tournament_publication_mode.cjs`, exclusivamente probada en `_test`. MATCH_BLOCKED no necesita migrar estados. OpenAPI y tipos se actualizan solo en Backend; personal/demo, clientes y A4 siguen fuera de alcance.
+
 ### A2: expulsiones explicadas y avisos de baja
 
 Ruta existente `POST /api/v1/tournaments/{id}/members/{memberId}/removal`, con sesión/CSRF y permisos sin cambios, solo en Abierto o En curso:

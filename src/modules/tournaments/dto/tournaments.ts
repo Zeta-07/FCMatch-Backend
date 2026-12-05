@@ -8,6 +8,7 @@ export const tournamentPage = z.strictObject({
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
 export const tournamentConfiguration = z.strictObject({
+  publication: z.enum(['draft', 'open']).optional(),
   name: z.string().trim().min(1).max(120).nullable().optional(),
   description: z.string().trim().max(2000).nullable().optional(),
   badge: z.enum(['generic', 'shield', 'trophy']).optional(),

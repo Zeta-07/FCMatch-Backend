@@ -2405,14 +2405,14 @@ components:
           schema:
             $ref: '#/components/schemas/ApiError'
     CompetitionConflict:
-      description: Estado incompatible o versión obsoleta; no aplica cambios ni modifica resultados confirmados.
+      description: Estado incompatible o versión obsoleta (MATCH_STATE_CONFLICT). Acciones de partido autorizado en torneo en curso rechazadas por blocked devuelven MATCH_BLOCKED, no un conflicto de versión. Los permisos y conflictos de interés se verifican antes; el bloqueo no impide consultas autorizadas. Ningún 409 aplica cambios ni modifica confirmados.
       headers:
         Cache-Control:
           $ref: '#/components/headers/NoStore'
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/ApiError'
+            $ref: '#/components/schemas/CompetitionConflictError'
     TournamentMember:
       description: Proyección de la membresía actualizada, sin correo ni ID interno de usuario.
       headers:
@@ -3404,12 +3404,22 @@ components:
       additionalProperties: false
       description: |
         {} crea borrador; campos omitidos conservan su valor en PATCH. Nombre,
-        descripción y fecha se pueden vaciar con null. Configuración completa válida
-        pasa automáticamente a abierto. Liga admite 8–20, eliminación 8–64 y grupos
+        descripción y fecha se pueden vaciar con null. publication=draft permite
+        guardar una configuración completa sin abrir inscripciones y persiste el
+        modo explícito: PATCH posteriores sin publication mantienen el borrador.
+        publication=open publica explícitamente y exige configuración completa.
+        No se permite volver de abierto a borrador. Por compatibilidad, crear o
+        completar borradores legados sin enviar publication conserva la apertura
+        automática anterior; una vez elegido el modo explícito no se vuelve al legado.
+        Liga admite 8–20, eliminación 8–64 y grupos
         8–32 participantes. advanceMode solo corresponde a liga/grupos; knockout
         usa null. La fecha es informativa y nunca bloquea el inicio.
         Insignia genérica por defecto; no se admiten URLs ni cargas de imagen aquí.
       properties:
+        publication:
+          type: string
+          enum: [draft, open]
+          description: Intención explícita, no estado arbitrario. Omitir conserva el modo persistido; no habilita inscripciones en un borrador explícito. Requiere permisos de organizador. Publicar usa PATCH con publication=open; no inicia la competición.
         name:
           type: [string, 'null']
           minLength: 1
@@ -3928,6 +3938,27 @@ components:
         database:
           type: string
           const: connected
+    CompetitionConflictError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, details]
+          properties:
+            code:
+              type: string
+              enum: [MATCH_BLOCKED, MATCH_STATE_CONFLICT]
+            message:
+              type: string
+            details:
+              type: array
+              items: {}
+      example:
+        error:
+          code: MATCH_BLOCKED
+          message: Este partido todavía está bloqueado. Deben completarse y confirmarse los partidos previos que lo habilitan. Puedes consultar su información mientras esperas.
+          details: []
     ApiError:
       type: object
       required: [error]

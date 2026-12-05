@@ -280,6 +280,196 @@ test('siembra PG: nuevas altas no sustituyen silenciosamente un orden previament
   }
 });
 
+for (const format of ['league', 'groups', 'knockout'] as const)
+  test(`A3 PG ${format}: acciones bloqueadas tienen código propio sin efectos ni prohibir lecturas`, async () => {
+    const f = await fixture();
+    try {
+      const owner = await f.user();
+      const t = await f.tournaments.create(owner.id, context, {
+        name: 'Código bloqueado A3',
+        format,
+        maxParticipants: 8,
+        advanceMode: format === 'knockout' ? null : 'rounds',
+      });
+      for (let n = 0; n < 8; n++)
+        await f.tournaments.join((await f.user()).id, context, t.id, {
+          code: t.inviteCode!,
+        });
+      await f.tournaments.start(owner.id, context, t.id);
+      const blocked = (await f.repo.matches(f.client, t.id)).find(
+        (m) => m.status === 'blocked',
+      )!;
+      assert.ok(blocked);
+      const before = (
+        await f.client.query(
+          'SELECT count(*)::int AS n FROM fcmatch.notifications',
+        )
+      ).rows[0].n;
+      const actions = [
+        () => f.matches.reportAccess(blocked.home_id, context, blocked.id),
+        () =>
+          f.matches.reportAccess(blocked.home_id, context, blocked.id, true),
+        () =>
+          f.matches.report(
+            blocked.home_id,
+            context,
+            blocked.id,
+            { homeScore: 1, awayScore: 0 },
+            [],
+          ),
+        () =>
+          f.matches.report(
+            blocked.home_id,
+            context,
+            blocked.id,
+            { homeScore: 1, awayScore: 0 },
+            [],
+            999,
+          ),
+        () => f.matches.confirm(blocked.away_id, context, blocked.id, 999),
+        () =>
+          f.matches.dispute(
+            blocked.away_id,
+            context,
+            blocked.id,
+            999,
+            'Motivo',
+          ),
+        () =>
+          f.matches.result(owner.id, context, blocked.id, {
+            homeScore: 1,
+            awayScore: 0,
+          }),
+        () =>
+          f.matches.result(
+            owner.id,
+            context,
+            blocked.id,
+            { homeScore: 1, awayScore: 0 },
+            true,
+          ),
+        () =>
+          f.matches.delegation(owner.id, context, blocked.id, owner.public_id),
+      ];
+      for (const action of actions)
+        await rejects(action(), 409, 'MATCH_BLOCKED');
+      await rejects(
+        f.matches.confirm(owner.id, context, blocked.id, 999),
+        403,
+        'FORBIDDEN',
+      );
+      const outsider = await f.user();
+      await rejects(
+        f.matches.reportAccess(outsider.id, context, blocked.id),
+        403,
+        'FORBIDDEN',
+      );
+      assert.equal(
+        (await f.matches.detail(blocked.home_id, context, blocked.id)).status,
+        'blocked',
+      );
+      await f.matches.audit(owner.id, context, blocked.id, {
+        page: 1,
+        limit: 20,
+      });
+      assert.equal(
+        (await f.matches.evidence(blocked.home_id, context, blocked.id)).items
+          .length,
+        0,
+      );
+      assert.deepEqual(await f.repo.match(f.client, blocked.id), blocked);
+      assert.equal(f.objects.size, 0);
+      assert.equal(
+        (
+          await f.client.query(
+            'SELECT count(*)::int AS n FROM fcmatch.notifications',
+          )
+        ).rows[0].n,
+        before,
+      );
+      assert.equal(
+        (
+          await f.client.query(
+            'SELECT 1 FROM fcmatch.match_reports WHERE match_id=$1',
+            [blocked.id],
+          )
+        ).rowCount,
+        0,
+      );
+      assert.equal(
+        (
+          await f.client.query(
+            'SELECT 1 FROM fcmatch.audit_log WHERE match_id=$1',
+            [blocked.id],
+          )
+        ).rowCount,
+        0,
+      );
+    } finally {
+      await f.close();
+    }
+  });
+
+test('A3 PG: versión obsoleta y confirmado conservan conflicto distinto de MATCH_BLOCKED', async () => {
+  const f = await fixture();
+  try {
+    const t = await f.started(),
+      m = await f.pending(t.id);
+    await rejects(
+      f.matches.confirm(m.away_id, context, m.id, 999),
+      409,
+      'MATCH_STATE_CONFLICT',
+    );
+    const report = await f.matches.report(
+      m.home_id,
+      context,
+      m.id,
+      { homeScore: 1, awayScore: 0 },
+      [{ body: png, contentType: 'image/png' }],
+    );
+    await rejects(
+      f.matches.confirm(m.away_id, context, m.id, report.version + 1),
+      409,
+      'MATCH_STATE_CONFLICT',
+    );
+    await rejects(
+      f.matches.report(
+        m.home_id,
+        context,
+        m.id,
+        { homeScore: 2, awayScore: 0 },
+        [],
+        report.version + 1,
+      ),
+      409,
+      'MATCH_STATE_CONFLICT',
+    );
+    await f.matches.confirm(m.away_id, context, m.id, report.version);
+    await rejects(
+      f.matches.dispute(
+        m.away_id,
+        context,
+        m.id,
+        report.version,
+        'Fuera de estado',
+      ),
+      409,
+      'MATCH_STATE_CONFLICT',
+    );
+    await rejects(
+      f.matches.result(t.owner.id, context, m.id, {
+        homeScore: 2,
+        awayScore: 0,
+      }),
+      409,
+      'MATCH_STATE_CONFLICT',
+    );
+    assert.equal((await f.repo.match(f.client, m.id))!.status, 'confirmed');
+  } finally {
+    await f.close();
+  }
+});
+
 test('reporte PG: preflight distingue creación, autor de edición y partido bloqueado', async () => {
   const f = await fixture();
   try {

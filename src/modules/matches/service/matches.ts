@@ -107,6 +107,14 @@ export class MatchesService {
   private player(m: MatchRow, actor: string) {
     if (actor !== m.home_id && actor !== m.away_id) throw forbidden();
   }
+  private actionable(match: MatchRow) {
+    if (match.status === 'blocked')
+      throw new ApiError(
+        409,
+        'MATCH_BLOCKED',
+        'Este partido todavía está bloqueado. Deben completarse y confirmarse los partidos previos que lo habilitan. Puedes consultar su información mientras esperas.',
+      );
+  }
   private async reportVersion(c: PoolClient, match: MatchRow, version: number) {
     const report = await this.repo.report(c, match.id);
     if (!report || report.version !== version) throw conflict();
@@ -958,6 +966,7 @@ export class MatchesService {
       this.sessions.authorized(access, context, async (c, user) => {
         const { match: m } = await this.locked(c, id, user.id);
         this.player(m, user.id);
+        this.actionable(m);
         if (m.status !== 'reported') throw conflict();
         const r = await this.reportVersion(c, m, version);
         if (r.reporter_id === user.id) throw forbidden();
@@ -984,6 +993,7 @@ export class MatchesService {
         const ctx = await this.locked(c, id, user.id);
         const m = ctx.match;
         this.player(m, user.id);
+        this.actionable(m);
         if (m.status !== 'reported') throw conflict();
         const r = await this.reportVersion(c, m, version);
         if (r.reporter_id === user.id) throw forbidden();
@@ -1019,6 +1029,7 @@ export class MatchesService {
         if (!ctx.moderator && !delegated) throw forbidden();
         // A playing moderator cannot bypass rival confirmation or resolve their own dispute.
         if (user.id === m.home_id || user.id === m.away_id) throw forbidden();
+        this.actionable(m);
         if (resolve) {
           if (m.status !== 'disputed') throw conflict();
           await this.repo.resolve(c, id, user.id);
@@ -1046,6 +1057,7 @@ export class MatchesService {
         const ctx = await this.locked(c, id, user.id),
           m = ctx.match;
         if (ctx.tournament.organizer_id !== user.id) throw forbidden();
+        this.actionable(m);
         const moderators = this.moderators(ctx);
         if (
           m.status !== 'disputed' ||
@@ -1082,16 +1094,11 @@ export class MatchesService {
     version?: number,
   ) {
     this.score(score);
-    if (!this.storage)
-      throw new ApiError(
-        503,
-        'STORAGE_UNAVAILABLE',
-        'El almacenamiento no está disponible.',
-      );
     const storage = this.storage;
     const check = async (c: PoolClient, actor: string) => {
       const ctx = await this.locked(c, id, actor);
       this.player(ctx.match, actor);
+      this.actionable(ctx.match);
       if (version === undefined) {
         if (ctx.match.status !== 'pending') throw conflict();
       } else {
@@ -1105,6 +1112,12 @@ export class MatchesService {
       await this.sessions.authorized(access, context, async (c, u) => {
         await check(c, u.id);
       });
+      if (!storage)
+        throw new ApiError(
+          503,
+          'STORAGE_UNAVAILABLE',
+          'El almacenamiento no está disponible.',
+        );
       const valid = await validateEvidenceImages(images);
       const keys = valid.map(() => createEvidenceKey());
       // Durable pre-upload journal survives crashes and rolled-back report transactions.
@@ -1171,6 +1184,7 @@ export class MatchesService {
       this.sessions.authorized(access, context, async (c, u) => {
         const { match } = await this.locked(c, id, u.id);
         this.player(match, u.id);
+        this.actionable(match);
         if (match.status !== (editing ? 'reported' : 'pending'))
           throw conflict();
         if (editing && (await this.repo.report(c, id))?.reporter_id !== u.id)

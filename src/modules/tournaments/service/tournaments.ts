@@ -150,6 +150,31 @@ export class TournamentsService {
       throw conflict(
         'Un torneo abierto debe mantener una configuración completa.',
       );
+    if (
+      input.publication !== undefined &&
+      !['draft', 'open'].includes(input.publication)
+    )
+      throw invalid('La intención de publicación no es válida.');
+    if (old?.status === 'open' && input.publication === 'draft')
+      throw conflict('Un torneo publicado no puede volver a borrador.');
+    if (input.publication === 'open' && !complete)
+      throw invalid('Completa la configuración antes de publicar el torneo.');
+    const publicationMode =
+      input.publication !== undefined
+        ? 'explicit'
+        : (old?.publication_mode ?? 'legacy');
+    const status =
+      input.publication === 'open'
+        ? 'open'
+        : input.publication === 'draft'
+          ? 'draft'
+          : old?.status === 'open'
+            ? 'open'
+            : publicationMode === 'explicit'
+              ? 'draft'
+              : complete
+                ? 'open'
+                : 'draft';
     return {
       name,
       description,
@@ -158,7 +183,8 @@ export class TournamentsService {
       max_participants: max,
       advance_mode: advance,
       start_date: date,
-      status: complete ? 'open' : 'draft',
+      status,
+      publication_mode: publicationMode,
     };
   }
 

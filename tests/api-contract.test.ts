@@ -50,6 +50,18 @@ interface Contract {
 }
 let contract: Contract;
 let temporary: string;
+test('contrato A3: publicación opcional compatible y conflicto de bloqueo tipado', () => {
+  const schemas = contract.components.schemas;
+  const input = schemas.TournamentConfigurationRequest!;
+  assert.deepEqual(input.properties!.publication!.enum, ['draft', 'open']);
+  assert.ok(!input.required?.includes('publication'));
+  assert.deepEqual(
+    schemas.CompetitionConflictError!.properties!.error!.properties!.code!.enum,
+    ['MATCH_BLOCKED', 'MATCH_STATE_CONFLICT'],
+  );
+  const mutation = contract.paths['/matches/{id}/confirm']!.post!;
+  assert.ok(mutation.responses['409']);
+});
 test('contrato A2: explicación condicional de expulsión y notificación genérica de baja', () => {
   const schemas = contract.components.schemas;
   const removal = schemas.TournamentRemovalRequest!;
