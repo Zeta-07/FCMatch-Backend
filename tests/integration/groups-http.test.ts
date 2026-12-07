@@ -479,9 +479,9 @@ for (const [count, mode] of [
     }
     await f.play('regular');
     const closed = await f.groups();
-    assert.equal(closed.status, 'awaiting_validation');
+    assert.equal(closed.status, 'knockout');
     assert.ok(closed.closedAt);
-    assert.equal(closed.validatedAt, null);
+    assert.ok(closed.validatedAt);
     assert.equal(closed.qualificationSlots, active.groups.length * 2);
     assert.equal(
       closed.bracketSlots,
@@ -545,8 +545,8 @@ for (const [count, mode] of [
       'Lectura no vuelve a sortear ni cambia plan',
     );
     assert.deepEqual(await f.publicGet('groups'), closed);
-    assert.deepEqual(await f.list('knockout'), []);
-    assert.deepEqual((await f.publicGet('bracket')).rounds, []);
+    assert.ok((await f.list('knockout')).length > 0);
+    assert.ok((await f.publicGet('bracket')).rounds.length > 0);
     const validated = await f.owner
       .req('post', `${f.path}/groups/validate-seeding`)
       .send({ version: closed.version, confirm: true })
@@ -557,7 +557,7 @@ for (const [count, mode] of [
     await f.owner
       .req('post', `${f.path}/groups/validate-seeding`)
       .send({ version: closed.version, confirm: true })
-      .expect(409);
+      .expect(200);
     const bracket = (await f.owner.req('get', `${f.path}/bracket`).expect(200))
       .body as Bracket;
     assert.deepEqual(
@@ -706,7 +706,7 @@ test('HTTP grupos: permisos, CSRF/JSON/DTO estrictos, edición manual y roster o
   t.diagnostic(`${f.requests()}/120 solicitudes HTTP sin resetear límites`);
 });
 
-test('HTTP grupos: retiro tras cierre invalida versión sin promover terceros; dos elegibles validan final', async (t) => {
+test('HTTP grupos: retiro tras transición automática conserva clasificados y cuadro, sin terceros', async (t) => {
   const f = await fixture(8);
   await f.owner.req('post', `${f.path}/start`).send({}).expect(200);
   await f.play('regular');
@@ -726,10 +726,10 @@ test('HTTP grupos: retiro tras cierre invalida versión sin promover terceros; d
   await f.owner
     .req('post', `${f.path}/groups/validate-seeding`)
     .send({ version: closed.version, confirm: true })
-    .expect(409);
+    .expect(200);
   const revised = await f.groups();
-  assert.equal(revised.status, 'awaiting_validation');
-  assert.ok(revised.version > closed.version);
+  assert.equal(revised.status, 'knockout');
+  assert.equal(revised.version, closed.version);
   assert.deepEqual(
     revised.groups.map((g) => g.rows),
     frozen,
@@ -739,14 +739,14 @@ test('HTTP grupos: retiro tras cierre invalida versión sin promover terceros; d
     qualifiers.map((q) => q.publicId),
   );
   assert.equal(revised.seeding!.qualifiers.filter((q) => q.eligible).length, 2);
-  assert.deepEqual(await f.list('knockout'), []);
+  assert.ok((await f.list('knockout')).length > 0);
   await f.owner
     .req('post', `${f.path}/groups/validate-seeding`)
     .send({ version: revised.version, confirm: true })
     .expect(200);
   const bracket = await f.finish();
-  assert.equal(bracket.rounds.length, 1);
-  assert.equal((await f.list('knockout')).length, 2);
+  assert.equal(bracket.rounds.length, 2);
+  assert.ok((await f.list('knockout')).length >= 2);
   assert.ok(
     qualifiers.slice(0, 2).some((q) => q.publicId === bracket.championPublicId),
   );

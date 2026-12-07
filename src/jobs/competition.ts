@@ -7,7 +7,11 @@ export function scheduleCompetitionJobs(service: MatchesService) {
   const run = () => {
     if (running) return;
     running = (async () => {
-      for (const job of ['auto_confirm', 'evidence_cleanup'] as const) {
+      for (const job of [
+        'groups_advancement',
+        'auto_confirm',
+        'evidence_cleanup',
+      ] as const) {
         try {
           await service.runJob(job);
         } catch {

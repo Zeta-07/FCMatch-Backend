@@ -448,7 +448,7 @@ export class MatchesRepository {
     ).rows[0]?.reason;
   }
   async jobRun(
-    job: 'auto_confirm' | 'evidence_cleanup',
+    job: 'auto_confirm' | 'evidence_cleanup' | 'groups_advancement',
     succeeded: boolean,
     processed: number,
   ) {

@@ -673,7 +673,11 @@ export class MatchesService {
   }
   private async advanceGroups(c: PoolClient, id: string) {
     const { state, tables } = await this.groupTables(c, id);
-    if (!state?.stage_id || state.closed_at) return;
+    if (!state?.stage_id) return;
+    if (state.closed_at) {
+      await this.transitionGroups(c, id);
+      return;
+    }
     const ctx = await this.context(c, id);
     const games = (await this.repo.matches(c, id)).filter(
       (m) => m.regular_round_id !== null,
@@ -696,10 +700,56 @@ export class MatchesService {
         qualifiers,
         lotteryOrder: state.lot_order,
       });
-      await this.finishReducedGroups(c, id, qualifiers);
+      await this.transitionGroups(c, id);
       return;
     }
     await this.unlockRegular(c, id, games, ctx.tournament.advance_mode);
+  }
+  private async transitionGroups(c: PoolClient, id: string) {
+    const ctx = await this.context(c, id);
+    const state = await this.groupsRepo.state(c, id);
+    if (
+      ctx.tournament.format !== 'groups' ||
+      ctx.tournament.status !== 'in_progress' ||
+      !state?.stage_id ||
+      !state.closed_at ||
+      state.validated_at
+    )
+      return false;
+    const regular = (await this.repo.matches(c, id)).filter(
+      (m) => m.regular_round_id !== null,
+    );
+    if (
+      !regular.length ||
+      regular.some((m) => !['confirmed', 'cancelled'].includes(m.status))
+    )
+      return false;
+    if (await this.finishReducedGroups(c, id, state.qualifiers!)) return true;
+    const eligible = await this.groupEligible(c, id, state.qualifiers!);
+    const slots = eligible.length === 2 ? 2 : state.bracket_slots!;
+    const plan = buildGroupBracket(eligible, state.lot_order!, slots);
+    await this.groupsRepo.validate(c, id, null, plan);
+    const stage = await this.createBracket(
+      c,
+      id,
+      plan.seedIds,
+      slots,
+      plan.firstRound,
+    );
+    await this.repo.tournamentAudit(c, id, null, 'groups_knockout_started', {
+      automatic: true,
+      version: state.version,
+      plan,
+      normalization: 'computable-match-ratios-v1',
+    });
+    await emitPhaseStarted(c, {
+      tournamentId: id,
+      phaseId: stage,
+      moderatorIds: this.moderators(ctx),
+      participantIds: plan.seedIds,
+    });
+    await this.advance(c, id);
+    return true;
   }
   async validateGroupSeeding(
     access: string,
@@ -714,46 +764,15 @@ export class MatchesService {
         const state = await this.groupsRepo.state(c, id);
         if (
           ctx.tournament.format !== 'groups' ||
-          ctx.tournament.status !== 'in_progress' ||
-          !state?.closed_at ||
-          state.validated_at
+          !['in_progress', 'finished'].includes(ctx.tournament.status) ||
+          !state?.closed_at
         )
           throw conflict();
-        this.checkGroupVersion(input.version, state.version);
         if (input.confirm !== true) throw invalid();
-        const eligible = await this.groupEligible(c, id, state.qualifiers!);
-        if (eligible.length < 2) throw conflict();
-        const plan = buildGroupBracket(
-          eligible,
-          state.lot_order!,
-          eligible.length === 2 ? 2 : state.bracket_slots!,
-        );
-        await this.groupsRepo.validate(c, id, u.id, plan);
-        const stage = await this.createBracket(
-          c,
-          id,
-          plan.seedIds,
-          eligible.length === 2 ? 2 : state.bracket_slots!,
-          plan.firstRound,
-        );
-        await this.repo.tournamentAudit(
-          c,
-          id,
-          u.id,
-          'groups_seeding_validated',
-          {
-            version: state.version,
-            plan,
-            normalization: 'computable-match-ratios-v1',
-          },
-        );
-        await emitPhaseStarted(c, {
-          tournamentId: id,
-          phaseId: stage,
-          moderatorIds: this.moderators(ctx),
-          participantIds: plan.seedIds,
-        });
-        await this.advance(c, id);
+        if (state.validated_at || ctx.tournament.status === 'finished')
+          return this.groupsView(c, id);
+        this.checkGroupVersion(input.version, state.version);
+        if (!(await this.transitionGroups(c, id))) throw conflict();
         return this.groupsView(c, id);
       }),
     );
@@ -1273,8 +1292,7 @@ export class MatchesService {
       if (!groupState.closed_at)
         await this.cancelRegularPlayer(c, id, userId, actor, 'groups');
       else await this.groupsRepo.revise(c, id);
-      if (groupState.closed_at)
-        await this.finishReducedGroups(c, id, groupState.qualifiers!);
+      if (groupState.closed_at) await this.transitionGroups(c, id);
       else await this.advanceGroups(c, id);
       return;
     }
@@ -1811,16 +1829,35 @@ export class MatchesService {
     });
     return { deleted };
   }
-  async runJob(job: 'auto_confirm' | 'evidence_cleanup') {
+  async recoverGroupTransitions() {
+    const pending = await this.repo.transaction((c) =>
+      this.groupsRepo.pending(c),
+    );
+    let advanced = 0;
+    for (const { tournament_id: id } of pending)
+      await this.repo.transaction(async (c) => {
+        if (await this.transitionGroups(c, id)) advanced++;
+      });
+    return { advanced };
+  }
+  async runJob(
+    job: 'auto_confirm' | 'evidence_cleanup' | 'groups_advancement',
+  ) {
     try {
       const result =
         job === 'auto_confirm'
           ? await this.autoConfirm()
-          : await this.cleanupEvidence();
+          : job === 'groups_advancement'
+            ? await this.recoverGroupTransitions()
+            : await this.cleanupEvidence();
       await this.repo.jobRun(
         job,
         true,
-        'confirmed' in result ? result.confirmed : result.deleted,
+        'confirmed' in result
+          ? result.confirmed
+          : 'advanced' in result
+            ? result.advanced
+            : result.deleted,
       );
       return result;
     } catch (error) {

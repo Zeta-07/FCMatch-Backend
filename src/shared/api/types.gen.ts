@@ -92,8 +92,8 @@ export type ValidateGroupSeedingRequest = {
  * puesto; los retiros pueden obligar cruces entre puestos iguales.
  * qualificationSlots = 2 por grupo, fijadas al inicio; bracketSlots es la siguiente
  * potencia de dos de esas plazas, hasta 16, sin reducir por retiros.
- * Al cerrar no genera KO automáticamente: exige validación del organizador.
- * Excepciones Fase 6: dos elegibles requieren validar final ida/vuelta; uno termina
+ * Al completar todos los partidos regulares computables genera KO automáticamente,
+ * con auditoría de sistema y notificaciones atómicas. Dos elegibles disputan final ida/vuelta; uno termina
  * campeón sin KO; cero termina sin campeón. Nunca inventa partidos ni resultados.
  *
  */
@@ -111,6 +111,9 @@ export type GroupStageView = {
     }>;
     lottery: StandingsLottery | null;
     closedAt: string | null;
+    /**
+     * Campo legado; fecha de transición o aprobación histórica. No implica que ahora exista una aprobación humana. awaiting_validation solo puede aparecer en datos anteriores pendientes de recuperación; no requiere botón ni acción de usuario.
+     */
     validatedAt: string | null;
     seeding: GroupSeeding | null;
     completionReason: string | null;

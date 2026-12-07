@@ -28,6 +28,7 @@ interface Schema {
   'x-max-file-size-bytes'?: number;
 }
 interface Operation {
+  deprecated?: boolean;
   operationId: string;
   security?: Record<string, string[]>[];
   'x-implementation-status': string;
@@ -50,6 +51,14 @@ interface Contract {
 }
 let contract: Contract;
 let temporary: string;
+test('contrato A4: aprobación legada obsoleta y estados históricos compatibles', () => {
+  const op = contract.paths['/tournaments/{id}/groups/validate-seeding']!.post!;
+  assert.equal(op.deprecated, true);
+  const schema = contract.components.schemas.GroupStageView!;
+  assert.ok(schema.properties!.status!.enum!.includes('awaiting_validation'));
+  assert.ok(schema.required!.includes('validatedAt'));
+  assert.match(schema.description!, /automáticamente/u);
+});
 test('contrato A3: publicación opcional compatible y conflicto de bloqueo tipado', () => {
   const schemas = contract.components.schemas;
   const input = schemas.TournamentConfigurationRequest!;
@@ -501,9 +510,9 @@ test('contrato Fase 7: vista pública de grupos, clasificación congelada y cruc
     'redondeo',
     'sin promover terceros',
     'sin normalizar',
-    'dos elegibles',
+    'Dos elegibles',
     'cero termina',
-    'validación del organizador',
+    'automáticamente',
   ]) {
     assert.ok(view.description!.includes(text), text);
   }

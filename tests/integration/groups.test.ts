@@ -294,6 +294,172 @@ async function validate(f: Fixture, t: Tournament) {
     confirm: true,
   });
 }
+// Reproduce a persisted pre-A4 waiting tournament, without a production opt-out.
+// SQL fixture writes are isolated in this test transaction; live transitions use services.
+async function legacyRegular(f: Fixture, t: Tournament) {
+  for (const m of (await f.repo.matches(f.client, t.id)).filter(
+    (m) => m.regular_round_id && !['confirmed', 'cancelled'].includes(m.status),
+  ))
+    await f.repo.confirm(f.client, m.id, draw);
+  const state = (await groupsRepo.state(f.client, t.id))!;
+  const groups = await groupsRepo.groups(f.client, t.id);
+  const active = new Set(
+    (await f.repo.participants(f.client, t.id))
+      .filter((m) => m.status === 'active' && m.is_participant)
+      .map((m) => m.user_id),
+  );
+  const games = (await f.repo.matches(f.client, t.id))
+    .filter((m) => m.regular_round_id && m.status === 'confirmed')
+    .map((m) => ({
+      homeId: m.home_id,
+      awayId: m.away_id,
+      homeGoals: m.home_score!,
+      awayGoals: m.away_score!,
+    }));
+  const tables = groups.map((g) => {
+    const ids = g.user_ids.filter((id) => active.has(id));
+    return {
+      groupId: g.id,
+      rows: rankLeague(
+        ids,
+        games,
+        state.lot_order!.filter((id) => ids.includes(id)),
+      ),
+    };
+  });
+  const qualifiers = tables.flatMap((table) =>
+    table.rows.slice(0, 2).map((r, index) => ({
+      userId: r.userId,
+      groupId: table.groupId,
+      position: index + 1,
+      played: r.played,
+      points: r.points,
+      goalDifference: r.goalDifference,
+      goalsFor: r.goalsFor,
+    })),
+  );
+  await groupsRepo.close(f.client, t.id, tables, qualifiers);
+}
+
+test('A4 PG recuperación: awaiting existente avanza con actor sistema y reintento sin duplicados', async () => {
+  const f = await fixture();
+  try {
+    const t = await f.started(13, 'free');
+    await legacyRegular(f, t);
+    const frozen = (await groupsRepo.state(f.client, t.id))!;
+    assert.equal(frozen.validated_at, null);
+    await f.matches.recoverGroupTransitions();
+    const state = (await groupsRepo.state(f.client, t.id))!;
+    assert.ok(state.validated_at);
+    assert.equal(state.validated_by, null);
+    assert.equal(state.transition_mode, 'automatic');
+    assert.deepEqual(state.qualifiers, frozen.qualifiers);
+    assert.deepEqual(state.final_tables, frozen.final_tables);
+    const before = await snapshot(f, t.id);
+    await f.matches.recoverGroupTransitions();
+    await validate(f, t);
+    assert.deepEqual(await snapshot(f, t.id), before);
+    const audit = (
+      await f.client.query(
+        "SELECT actor_id,data FROM fcmatch.audit_log WHERE tournament_id=$1 AND action='groups_knockout_started'",
+        [t.id],
+      )
+    ).rows;
+    assert.equal(audit.length, 1);
+    assert.equal(audit[0].actor_id, null);
+    assert.equal(audit[0].data.automatic, true);
+    await assertPhaseNotifications(f, t, 2);
+  } finally {
+    await f.close();
+  }
+});
+
+test('A4 PG recuperación no avanza fase incompleta ni torneo cancelado', async () => {
+  const f = await fixture();
+  try {
+    const t = await f.started(8, 'free');
+    await groupsRepo.close(f.client, t.id, [], []); // Synthetic inconsistent old snapshot, never produced by live flow.
+    await f.matches.recoverGroupTransitions();
+    assert.equal((await f.repo.ties(f.client, t.id)).length, 0);
+    await f.tournaments.cancel(t.owner.id, context, t.id, { confirm: true });
+    await f.matches.recoverGroupTransitions();
+    assert.equal((await groupsRepo.state(f.client, t.id))!.validated_at, null);
+    assert.equal((await f.repo.ties(f.client, t.id)).length, 0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('A4 PG último resultado y transición revierten juntos si falla después de notificar', async () => {
+  const f = await fixture();
+  try {
+    const t = await f.started(8, 'free');
+    for (let n = 0; n < 48; n++) {
+      const games = (await f.repo.matches(f.client, t.id)).filter(
+        (m) => m.regular_round_id && m.status !== 'confirmed',
+      );
+      if (games.length === 1) break;
+      const m = games.find((m) => m.status === 'pending')!;
+      await f.matches.result(t.owner.id, context, m.id, draw);
+    }
+    const last = (await f.repo.matches(f.client, t.id)).find(
+      (m) => m.regular_round_id && m.status === 'pending',
+    )!;
+    const before = await snapshot(f, t.id);
+    const auditCount = (
+      await f.client.query('SELECT count(*)::int AS n FROM fcmatch.audit_log')
+    ).rows[0].n;
+    const notifications = (
+      await f.client.query(
+        'SELECT count(*)::int AS n FROM fcmatch.notifications',
+      )
+    ).rows[0].n;
+    const original = f.repo.matches.bind(f.repo);
+    let injected = false;
+    f.repo.matches = async (c, id) => {
+      if (
+        (
+          await c.query(
+            "SELECT 1 FROM fcmatch.notifications WHERE type='phase_started' AND target->>'id'=$1 GROUP BY user_id HAVING count(*)>1",
+            [id],
+          )
+        ).rowCount
+      ) {
+        injected = true;
+        throw new Error('Fallo automático sintético');
+      }
+      return original(c, id);
+    };
+    try {
+      await rejects(f.matches.result(t.owner.id, context, last.id, draw), 503);
+    } finally {
+      f.repo.matches = original;
+    }
+    assert.equal(injected, true);
+    assert.deepEqual(await snapshot(f, t.id), before);
+    assert.equal(
+      (await f.client.query('SELECT count(*)::int AS n FROM fcmatch.audit_log'))
+        .rows[0].n,
+      auditCount,
+    );
+    assert.equal(
+      (
+        await f.client.query(
+          'SELECT count(*)::int AS n FROM fcmatch.notifications',
+        )
+      ).rows[0].n,
+      notifications,
+    );
+    await f.matches.result(t.owner.id, context, last.id, draw);
+    assert.equal(
+      (await f.matches.groups(t.owner.id, context, t.id)).status,
+      'knockout',
+    );
+    await assertPhaseNotifications(f, t, 2);
+  } finally {
+    await f.close();
+  }
+});
 async function assertTables(f: Fixture, t: Tournament) {
   const state = (await groupsRepo.state(f.client, t.id))!;
   const groups = await groupsRepo.groups(f.client, t.id);
@@ -486,12 +652,15 @@ for (const count of [8, 9, 10, 12, 13, 24, 32])
         );
         await regular(f, t);
         const frozen = await assertTables(f, t);
-        assert.equal(frozen.status, 'awaiting_validation');
+        assert.equal(frozen.status, 'knockout');
         assert.ok(frozen.closedAt);
-        assert.equal(frozen.validatedAt, null);
-        assert.equal((await f.repo.ties(f.client, t.id)).length, 0);
+        assert.ok(frozen.validatedAt);
+        assert.equal(
+          (await f.repo.ties(f.client, t.id)).length,
+          frozen.bracketSlots! - 1,
+        );
         assert.ok(
-          !(await f.repo.matches(f.client, t.id)).some(
+          (await f.repo.matches(f.client, t.id)).some(
             (m) => m.stage_kind === 'knockout',
           ),
         );
@@ -518,24 +687,18 @@ for (const count of [8, 9, 10, 12, 13, 24, 32])
           );
         }
         assert.equal(frozen.seeding!.sameGroupPairs, 0);
-        await rejects(
-          f.matches.validateGroupSeeding(t.owner.id, context, t.id, {
-            version: initial.version,
-            confirm: true,
-          }),
-          409,
-        );
+        await f.matches.validateGroupSeeding(t.owner.id, context, t.id, {
+          version: initial.version,
+          confirm: true,
+        });
         const validated = await validate(f, t);
         assert.equal(validated.status, 'knockout');
-        assert.equal(validated.version, frozen.version + 1);
+        assert.equal(validated.version, frozen.version);
         assert.deepEqual(validated.seeding, frozen.seeding);
-        await rejects(
-          f.matches.validateGroupSeeding(t.owner.id, context, t.id, {
-            version: validated.version,
-            confirm: true,
-          }),
-          409,
-        );
+        await f.matches.validateGroupSeeding(t.owner.id, context, t.id, {
+          version: validated.version,
+          confirm: true,
+        });
         const ties = await f.repo.ties(f.client, t.id);
         assert.equal(ties.length, frozen.bracketSlots! - 1);
         assert.equal(
@@ -981,7 +1144,7 @@ test('Grupos PG retiro awaiting_validation: snapshot fijo, no asciende tercero y
   const f = await fixture();
   try {
     const t = await f.started(13, 'free');
-    await regular(f, t);
+    await legacyRegular(f, t);
     const frozen = await f.matches.groups(t.owner.id, context, t.id);
     const state = (await groupsRepo.state(f.client, t.id))!;
     const departing = frozen.seeding!.qualifiers[0]!;
@@ -990,8 +1153,8 @@ test('Grupos PG retiro awaiting_validation: snapshot fijo, no asciende tercero y
     const games = await f.repo.matches(f.client, t.id);
     await remove(f, t, departing.publicId);
     const revised = await f.matches.groups(t.owner.id, context, t.id);
-    assert.equal(revised.version, frozen.version + 1);
-    assert.equal(revised.status, 'awaiting_validation');
+    assert.equal(revised.version, frozen.version + 2);
+    assert.equal(revised.status, 'knockout');
     assert.deepEqual(revised.groups, frozen.groups);
     assert.deepEqual(
       (await groupsRepo.state(f.client, t.id))!.final_tables,
@@ -1001,7 +1164,8 @@ test('Grupos PG retiro awaiting_validation: snapshot fijo, no asciende tercero y
       (await groupsRepo.state(f.client, t.id))!.qualifiers,
       state.qualifiers,
     );
-    assert.deepEqual(await f.repo.matches(f.client, t.id), games);
+    for (const m of games)
+      assert.deepEqual(await f.repo.match(f.client, m.id), m);
     assert.ok(
       !revised.seeding!.qualifiers.find(
         (q) => q.publicId === departing.publicId,
@@ -1015,14 +1179,11 @@ test('Grupos PG retiro awaiting_validation: snapshot fijo, no asciende tercero y
       await f.matches.groups(t.owner.id, context, t.id),
       revised,
     );
-    await rejects(
-      f.matches.validateGroupSeeding(t.owner.id, context, t.id, {
-        version: frozen.version,
-        confirm: true,
-      }),
-      409,
-    );
-    assert.equal((await f.repo.ties(f.client, t.id)).length, 0);
+    await f.matches.validateGroupSeeding(t.owner.id, context, t.id, {
+      version: frozen.version,
+      confirm: true,
+    });
+    assert.equal((await f.repo.ties(f.client, t.id)).length, 7);
     const validated = await validate(f, t);
     assert.deepEqual(
       validated.seeding!.firstRound,
@@ -1040,11 +1201,11 @@ for (const eligible of [0, 1, 2, 3])
     const f = await fixture();
     try {
       const t = await f.started(13, 'free');
-      await regular(f, t);
+      await legacyRegular(f, t);
       const frozen = await f.matches.groups(t.owner.id, context, t.id);
       const qualifiers = frozen.seeding!.qualifiers;
       const departing = qualifiers.slice(eligible);
-      if (eligible === 0) {
+      {
         // Atomic synthetic zero-eligible fixture avoids the legitimate 1->finished transition.
         // Production withdrawal still performs all graph, audit and completion work.
         await f.transaction(async (c) => {
@@ -1062,7 +1223,7 @@ for (const eligible of [0, 1, 2, 3])
           // One call is enough to observe the atomically empty eligible set.
           await f.matches.withdraw(c, t.id, ids[0]!, t.owner.id);
         });
-      } else for (const q of departing) await remove(f, t, q.publicId);
+      }
       const view = await f.matches.groups(t.owner.id, context, t.id);
       assert.deepEqual(view.groups, frozen.groups);
       assert.equal(view.bracketSlots, 8);
@@ -1070,8 +1231,8 @@ for (const eligible of [0, 1, 2, 3])
         view.seeding!.qualifiers.filter((q) => q.eligible).length,
         eligible,
       );
-      assert.equal((await f.repo.ties(f.client, t.id)).length, 0);
       if (eligible < 2) {
+        assert.equal((await f.repo.ties(f.client, t.id)).length, 0);
         assert.equal(view.status, 'finished');
         assert.equal(
           view.completionReason,
@@ -1083,15 +1244,9 @@ for (const eligible of [0, 1, 2, 3])
           eligible ? qualifiers[0]!.publicId : null,
         );
         assert.equal(bracket.runnerUpPublicId, null);
-        await rejects(
-          f.matches.validateGroupSeeding(t.owner.id, context, t.id, {
-            version: view.version,
-            confirm: true,
-          }),
-          409,
-        );
+        await validate(f, t);
       } else {
-        assert.equal(view.status, 'awaiting_validation');
+        assert.equal(view.status, 'knockout');
         await validate(f, t);
         const ties = await f.repo.ties(f.client, t.id);
         assert.equal(ties.length, eligible === 2 ? 1 : 7);
@@ -1170,7 +1325,8 @@ for (const phase of ['regular', 'awaiting_validation', 'knockout'] as const)
     const f = await fixture();
     try {
       const t = await f.started(10);
-      if (phase !== 'regular') await regular(f, t);
+      if (phase === 'awaiting_validation') await legacyRegular(f, t);
+      else if (phase === 'knockout') await regular(f, t);
       if (phase === 'knockout') await validate(f, t);
       const pending = (await f.repo.matches(f.client, t.id)).find(
         (m) => m.status === 'pending',
@@ -1292,10 +1448,7 @@ test('Grupos PG permisos: colaborador no configura ni valida; solo propietario a
       { version: closed.version, confirm: true },
     );
     assert.equal(validated.status, 'knockout');
-    assert.equal(
-      (await groupsRepo.state(f.client, t.id))!.validated_by,
-      collaborator.id,
-    );
+    assert.equal((await groupsRepo.state(f.client, t.id))!.validated_by, null);
     assert.equal((await f.repo.ties(f.client, t.id)).length, 3);
   } finally {
     await f.close();
@@ -1390,15 +1543,15 @@ for (const eligible of [0, 1, 2, 3])
         view.seeding!.qualifiers.filter((q) => q.eligible).length,
         eligible,
       );
-      assert.equal((await f.repo.ties(f.client, t.id)).length, 0);
       if (eligible < 2) {
+        assert.equal((await f.repo.ties(f.client, t.id)).length, 0);
         assert.equal(view.status, 'finished');
         assert.equal(
           view.completionReason,
           eligible ? 'sole_eligible_player' : 'no_eligible_players',
         );
       } else {
-        assert.equal(view.status, 'awaiting_validation');
+        assert.equal(view.status, 'knockout');
         await validate(f, t);
         assert.equal(
           (await f.repo.ties(f.client, t.id)).length,
@@ -1446,7 +1599,7 @@ test('Grupos PG transacciones: fallo después de notificar revierte inicio/valid
     for (const phase of ['start', 'validate'] as const) {
       if (phase === 'validate') {
         await f.tournaments.start(t.owner.id, context, t.id);
-        await regular(f, t);
+        await legacyRegular(f, t);
       }
       const before = await snapshot(f, t.id);
       let observed = false;
@@ -1781,7 +1934,7 @@ for (const other of ['validate', 'withdraw'] as const)
     const race = await concurrency();
     try {
       const t = await f.started(13, 'free');
-      await regular(f, t);
+      await legacyRegular(f, t);
       const view = await f.matches.groups(t.owner.id, context, t.id);
       const qualifier = view.seeding!.qualifiers[0]!;
       const index = t.players.findIndex(
@@ -1804,7 +1957,7 @@ for (const other of ['validate', 'withdraw'] as const)
             ),
       );
       if (other === 'validate')
-        assert.equal(result.filter((r) => r.status === 'fulfilled').length, 1);
+        assert.equal(result.filter((r) => r.status === 'fulfilled').length, 2);
       else {
         assert.equal(
           result[1]!.status,
@@ -1833,7 +1986,7 @@ for (const other of ['validate', 'withdraw'] as const)
       assert.equal(
         (
           await f.client.query(
-            "SELECT id FROM fcmatch.audit_log WHERE tournament_id=$1 AND action='groups_seeding_validated'",
+            "SELECT id FROM fcmatch.audit_log WHERE tournament_id=$1 AND action='groups_knockout_started'",
             [t.id],
           )
         ).rowCount,

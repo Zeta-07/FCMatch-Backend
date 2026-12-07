@@ -1,5 +1,7 @@
 # Fase 7 — Bloque A Backend de Grupos y eliminación directa
 
+> Registro histórico de la entrega original. A1–A4 actualizan el contrato y A4 sustituye la aprobación manual por transición automática. Véanse [entrega acumulada](entrega-backend-fases-5-7.md) y [guía DeepSeek](guia-integracion-deepseek-a1-a4.md). Los conteos de este registro no son los del cierre acumulado.
+
 ## Inicio autorizado — 04/12/2026
 
 Rama `feature/fase-7-backend` creada desde `36aa23c`, último commit local de Fase 6. El árbol estaba limpio; se conserva íntegro el historial de Fases 5 y 6. Autorización limitada a Backend, commits locales y pruebas aisladas. Sin publicación, fusiones, Fase 8, Frontend, AdminWeb ni prototipo móvil independiente.

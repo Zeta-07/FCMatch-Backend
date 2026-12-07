@@ -4,6 +4,7 @@ import type { GroupBracket, GroupQualifier } from '../service/groups-engine.js';
 
 export type GroupTable = { groupId: string; rows: LeagueStanding[] };
 export type GroupState = {
+  transition_mode: 'manual' | 'automatic';
   tournament_id: string;
   version: number;
   group_count: number;
@@ -94,10 +95,22 @@ export class GroupsRepository {
       [id],
     );
   }
-  async validate(c: PoolClient, id: string, actor: string, plan: GroupBracket) {
+  async validate(
+    c: PoolClient,
+    id: string,
+    actor: string | null,
+    plan: GroupBracket,
+  ) {
     await c.query(
-      'UPDATE fcmatch.group_state SET version=version+1,validated_at=clock_timestamp(),validated_by=$2,bracket_plan=$3 WHERE tournament_id=$1 AND validated_at IS NULL',
+      "UPDATE fcmatch.group_state SET version=version+1,validated_at=clock_timestamp(),validated_by=$2,bracket_plan=$3,transition_mode=CASE WHEN $2::uuid IS NULL THEN 'automatic' ELSE 'manual' END WHERE tournament_id=$1 AND validated_at IS NULL",
       [id, actor, JSON.stringify(plan)],
     );
+  }
+  async pending(c: PoolClient) {
+    return (
+      await c.query<{ tournament_id: string }>(
+        `SELECT g.tournament_id FROM fcmatch.group_state g JOIN fcmatch.tournaments t ON t.id=g.tournament_id WHERE g.closed_at IS NOT NULL AND g.validated_at IS NULL AND t.format='groups' AND t.status='in_progress' ORDER BY g.tournament_id LIMIT 100`,
+      )
+    ).rows;
   }
 }

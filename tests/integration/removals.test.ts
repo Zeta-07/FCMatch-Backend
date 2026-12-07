@@ -303,7 +303,7 @@ for (const format of ['league', 'groups', 'knockout'] as const)
         }
       });
 
-for (const scenario of ['league', 'groups_wait', 'groups_ko'] as const)
+for (const scenario of ['league', 'groups_automatic', 'groups_ko'] as const)
   test(`bajas A2 ${scenario}: clasificación congelada y consecuencias sin promover terceros`, async () => {
     const format = scenario === 'league' ? 'league' : 'groups';
     const f = await fixture(format, true);
@@ -352,10 +352,7 @@ for (const scenario of ['league', 'groups_wait', 'groups_ko'] as const)
       assert.equal(audit.consequences.classificationFrozen, true);
       assert.equal(audit.consequences.regularResultsExcluded, false);
       assert.equal(audit.consequences.cancelledMatchIds.length, 0);
-      if (scenario === 'groups_wait') {
-        assert.equal(audit.consequences.woTieIds.length, 0);
-        assert.deepEqual(audit.consequences.affectedPlayerIds, [target]);
-      } else assert.ok(audit.consequences.woTieIds.length > 0);
+      assert.ok(audit.consequences.woTieIds.length > 0);
       const after = (
         await f.c.query(
           `SELECT * FROM fcmatch.${format === 'league' ? 'league_state' : 'group_state'} WHERE tournament_id=$1`,

@@ -1,5 +1,7 @@
 # Grupos — contrato para integración posterior
 
+Actualizado a A4 (06/12/2026): transición automática, sin aprobación del organizador. Guía consolidada de los ocho ajustes para DeepSeek: [guia-integracion-deepseek-a1-a4.md](guia-integracion-deepseek-a1-a4.md).
+
 Fuente: [`openapi.yaml`](openapi.yaml), tipos generados Backend `src/shared/api/types.gen.ts`. Esta entrega no distribuye código ni autoriza cambios en clientes, AdminWeb o prototipo.
 
 ## Configuración y preparación
@@ -8,13 +10,13 @@ Se reutilizan creación/edición de torneos: `format: groups`, `maxParticipants`
 
 La asignación usa el menor número de grupos, `ceil(inscritos/4)`, equilibrados entre 3 y 4. El organizador puede sortear o reemplazar manualmente toda la distribución antes de iniciar. La edición referencia los `memberIds` de la lista de miembros existente, nunca IDs internos de usuario. Cada participante activo debe figurar exactamente una vez; no se admiten espectadores/colaboradores que no participen, ausentes, duplicados ni otros tamaños.
 
-| Método y ruta bajo `/api/v1`                     | Uso                                                                                                |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| `GET /tournaments/{id}/groups`                   | Miembro autenticado: preparación, tablas por grupo y propuesta de siembra.                         |
-| `GET /tournaments/spectate/{code}/groups`        | Lectura por capability, sin información privada.                                                   |
-| `POST /tournaments/{id}/groups/draw`             | Organizador, JSON `{version}`: sortear antes de iniciar.                                           |
-| `PUT /tournaments/{id}/groups`                   | Organizador, JSON `{version, groups: [{memberIds: [...]}]}`: reemplazar distribución.              |
-| `POST /tournaments/{id}/groups/validate-seeding` | Organizador, JSON `{version, confirm: true}`: validar propuesta al cerrar grupos y generar cuadro. |
+| Método y ruta bajo `/api/v1`                     | Uso                                                                                                          |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `GET /tournaments/{id}/groups`                   | Miembro autenticado: preparación, tablas por grupo y propuesta de siembra.                                   |
+| `GET /tournaments/spectate/{code}/groups`        | Lectura por capability, sin información privada.                                                             |
+| `POST /tournaments/{id}/groups/draw`             | Organizador, JSON `{version}`: sortear antes de iniciar.                                                     |
+| `PUT /tournaments/{id}/groups`                   | Organizador, JSON `{version, groups: [{memberIds: [...]}]}`: reemplazar distribución.                        |
+| `POST /tournaments/{id}/groups/validate-seeding` | **Obsoleto**: compatibilidad de clientes anteriores; no usar en clientes nuevos ni presentar como requisito. |
 
 Todas estas rutas rechazan query. Las mutaciones requieren sesión y CSRF válidos; no admiten campos adicionales. Devuelven `GroupStageView`. Con preparación inexistente, `version` vale 0; usar siempre la versión de la última lectura. Ante 409, releer y revisar: no confirmar automáticamente una propuesta nueva que el usuario no vio.
 
@@ -28,25 +30,25 @@ Iniciar sin preparación previa realiza el sorteo y calendario automáticamente 
 - Comparación entre grupos: primero el puesto de grupo para byes, después puntos/PJ, DG/PJ y GF/PJ computables, finalmente sorteo persistido. Backend usa racionales exactos y no redondea para decidir. Con cero computables las métricas son cero; no dividir entre cero en la presentación.
 - `seeding.qualifiers` conserva los clasificados congelados y sus contadores; `eligible` indica que no han dejado de participar. El retirado no se reemplaza por un tercero.
 - `seeding.firstRound` muestra el plan calculado, con null para plazas vacías; `sameGroupPairs` y `samePositionPairs` indican excepciones inevitables según las preferencias y byes fijados. No calcular ni reordenar cruces en cliente.
-- El plan se mantiene determinista mientras no cambie su versión/elegibilidad. Una vez validado se conserva como historia; retiros posteriores se reflejan en el cuadro mediante W.O.
+- El plan se genera automáticamente de forma determinista y se conserva como historia; retiros posteriores se reflejan en el cuadro mediante W.O. `validatedAt` es un campo legado de fecha de transición, no prueba de aprobación humana.
 
 El calendario regular existente `/tournaments/{id}/schedule` y su ruta capability sirven también para Grupos. Tiene tres jornadas globales; los grupos de tres incluyen descansos explícitos. `MatchView` añade `groupId` nullable. El listado existente admite `group=<UUID>` además de `phase=regular|knockout`, jornada, participante, estado y paginación. `groupId` identifica los partidos regulares; en eliminatorias es null.
 
 El calendario público solo muestra confirmados y descansos, y ninguna lectura pública incluye evidencias, reportes, disputas ni correo. Se reutilizan detalle de partido, una evidencia nueva, versiones de reporte, confirmación, disputa, resolución y permisos Fase 5.
 
-## Cierre y validación
+## Cierre y transición automática (A4)
 
-Al confirmar todos los partidos regulares válidos se congelan tablas y top2 de cada grupo. **No aparece el cuadro automáticamente**: el organizador debe revisar y validar la propuesta vigente. Colaboradores y participantes no pueden validar.
+Al completar todos los partidos regulares válidos se congelan tablas y top2 de cada grupo y aparece el cuadro automáticamente en la misma transacción. No hay botón de validar/aprobar siembra. Se conservan las restricciones anteriores sobre editar grupos/siembra antes de iniciar.
 
-Con dos o más elegibles se espera esa confirmación; con dos se genera únicamente la final. Uno/cero finalizan automáticamente sin cuadro ni partidos ficticios, con los motivos compartidos `sole_eligible_player` y `no_eligible_players`. Una final resuelta usa `final_resolved`. No inferir que todo finalizado tiene campeón o partidos eliminatorios.
+Con dos elegibles se genera únicamente la final; con más se usa el cuadro previsto. Uno/cero finalizan automáticamente sin cuadro ni partidos ficticios, con `sole_eligible_player` y `no_eligible_players`. Una final resuelta usa `final_resolved`. No inferir que todo finalizado tiene campeón o partidos eliminatorios.
 
-Los retiros durante regular excluyen de su tabla los resultados contra el retirado y cancelan pendientes; se conservan confirmados y auditoría. Tras cerrar grupos, la tabla no cambia; la salida de un clasificado deja vacante y cambia la versión antes de validar. Las eliminatorias conservan ida/vuelta, adicionales y W.O. existentes.
+Los retiros durante regular excluyen de su tabla los resultados contra el retirado y cancelan pendientes; se conservan confirmados y auditoría. Tras cerrar grupos no hay terceros de reemplazo ni recálculo. Los `awaiting_validation` anteriores se recuperan automáticamente con los elegibles actuales, conservando el snapshot; una vez generado el cuadro, las bajas aplican W.O. Las eliminatorias mantienen ida/vuelta y adicionales.
 
 ## Integración y operación
 
 - Mantener la vista general única de torneo; no crear secciones «Mis partidos» ni un historial separado.
 - Usar identidad visual/Ionic de los clientes existentes. Este contrato no define un rediseño ni sustituye el prototipo independiente.
-- Notificaciones transaccionales de fase, jornada, partido y resultado usan los tipos existentes, sin correo o push de competición. Tras el aviso o confirmación del último resultado, volver a consultar Grupos y comprobar `awaiting_validation` para ofrecer la revisión al organizador; este Backend no añade refresco automático ni integración de clientes.
+- Tras confirmar el último resultado o recibir aviso de fase, volver a consultar Grupos/cuadro/partidos. `awaiting_validation` queda solo como estado legado transitorio pendiente de recuperación (cada 30 s), sin acción manual. No hay correo ni push ni refresco de UI implementado por esta tarea Backend.
 - No incluye estadísticas ni resumen final de Fase 8.
 - Antes de activar el Backend nuevo en personal/demo/despliegue se requieren autorización operativa, respaldo y migraciones pendientes. Solo se han autorizado pruebas aisladas en este bloque.
 

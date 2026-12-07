@@ -10,7 +10,7 @@ info:
     de amigos y partidos se integrarán en sus fases, sin completar aún RF-19/RF-20.
     Fase 5 incorpora cuadro, partidos, evidencias, disputas y resultados de knockout.
     Fase 6 incorpora Liga, calendario, tabla y clasificación al motor eliminatorio compartido.
-    Fase 7 incorpora preparación de grupos, tablas por grupo y validación de siembra antes del cuadro.
+    Fase 7 incorpora preparación de grupos, tablas por grupo y transición automática y atómica a eliminatorias.
     Grupos conserva inicio diferido con 409; RF-09, invitaciones directas,
     motor de grupos de Fase 7 y clientes quedan fuera de este incremento.
     El estado por operación se indica mediante x-implementation-status.
@@ -1364,8 +1364,8 @@ paths:
         si no existe. Una asignación manual o sorteada obsoleta por altas/retiros devuelve
         409 y exige ajustar grupos; nunca se redistribuye silenciosamente.
         Genera tres jornadas globales con descansos y groupId en cada partido.
-        Al cerrar grupos congela tablas y espera validación del organizador antes del
-        cuadro, salvo finalización automática excepcional con cero o un elegible.
+        Al cerrar grupos congela tablas y genera automáticamente, sin aprobación del organizador,
+        el cuadro, salvo finalización automática excepcional con cero o un elegible.
         La fecha de inicio informativa no es una barrera temporal.
       security:
         - AccessToken: []
@@ -1754,8 +1754,9 @@ paths:
       operationId: validateTournamentGroupSeeding
       tags: [Torneos]
       x-implementation-status: implemented
-      summary: Validar siembra tras cerrar grupos y generar cuadro
-      description: Solo organizador con sesión y CSRF comprobados en backend. JSON estricto sin query. Validación obligatoria tras grupos antes de generar cuadro; exige confirm true y versión vigente desde 1. Con dos elegibles genera final ida/vuelta; cero o uno ya finalizan automáticamente sin cuadro. Estado incompatible o versión obsoleta devuelve 409 sin cambios.
+      deprecated: true
+      summary: Compatibilidad de transición de grupos (ya no requiere aprobación)
+      description: El cierre regular genera el cuadro automáticamente en la misma transacción. Esta ruta legada mantiene sesión/CSRF, solo organizador y JSON estricto. Si ya hubo transición o finalización devuelve la vista sin cambios, incluso con versión anterior. Puede recuperar un awaiting_validation existente con versión vigente y confirm true; no aprueba ni cambia la siembra ni atribuye una acción al organizador. La tarea groups_advancement también recupera pendientes sin acción humana cada 30 segundos. Cancelados, fase aún incompleta o versión obsoleta de un pendiente devuelven 409. No usar en clientes nuevos.
       security:
         - AccessToken: []
           BrowserCsrf: []
@@ -2801,8 +2802,8 @@ components:
         puesto; los retiros pueden obligar cruces entre puestos iguales.
         qualificationSlots = 2 por grupo, fijadas al inicio; bracketSlots es la siguiente
         potencia de dos de esas plazas, hasta 16, sin reducir por retiros.
-        Al cerrar no genera KO automáticamente: exige validación del organizador.
-        Excepciones Fase 6: dos elegibles requieren validar final ida/vuelta; uno termina
+        Al completar todos los partidos regulares computables genera KO automáticamente,
+        con auditoría de sistema y notificaciones atómicas. Dos elegibles disputan final ida/vuelta; uno termina
         campeón sin KO; cero termina sin campeón. Nunca inventa partidos ni resultados.
       required:
         [
@@ -2860,7 +2861,10 @@ components:
             - $ref: '#/components/schemas/StandingsLottery'
             - type: 'null'
         closedAt: { type: [string, 'null'], format: date-time }
-        validatedAt: { type: [string, 'null'], format: date-time }
+        validatedAt:
+          type: [string, 'null']
+          format: date-time
+          description: Campo legado; fecha de transición o aprobación histórica. No implica que ahora exista una aprobación humana. awaiting_validation solo puede aparecer en datos anteriores pendientes de recuperación; no requiere botón ni acción de usuario.
         seeding:
           oneOf:
             - $ref: '#/components/schemas/GroupSeeding'

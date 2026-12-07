@@ -161,7 +161,7 @@ Esta ampliación está autorizada para Backend; su sincronización documental ha
 
 - Reparto aleatorio en grupos de 3 o 4, con diferencia de tamaño mínima (nunca grupos menores de 3). El organizador puede modificarlos antes de iniciar.
 - Todos contra todos dentro del grupo; clasifican los 2 primeros de cada grupo.
-- Los clasificados se ordenan por puntos, diferencia de goles y goles a favor. El organizador revisa y valida la siembra antes de generar el cuadro (que se crea al terminar los grupos).
+- Los clasificados se ordenan por los criterios aprobados de grupo y normalización entre grupos. Al cerrar todos los grupos se congela la clasificación y se genera el cuadro automáticamente (A4), sin validación manual del organizador.
 - Si no se completa un cuadro de 4, 8 o 16, se asignan *byes*.
 - Primera ronda: primeros contra segundos de otros grupos, evitando choques del mismo grupo cuando sea matemáticamente posible.
 - Eliminatorias a ida y vuelta, incluida la final.
@@ -170,9 +170,9 @@ Esta ampliación está autorizada para Backend; su sincronización documental ha
 
 - Se utiliza el menor número de grupos compatible con tamaños 3–4: para 8–32 inscritos, `ceil(inscritos / 4)`, con diferencia máxima de un participante. Clasifican hasta dos elegibles por grupo; no se trasladan plazas de un grupo a otro.
 - Dentro de cada grupo se conservan los puntos y criterios de tabla originales y la minitabla/sorteo aprobados en Fase 6. Para comparar clasificados entre grupos, se usan puntos por partido computable, diferencia de goles por partido computable y goles a favor por partido computable, en ese orden. No se cuentan los partidos excluidos por retiro. Las comparaciones son racionales exactas, sin redondeos; con cero partidos computables los tres valores son cero, sin inventar encuentros.
-- Los primeros tienen prioridad para los pases directos; dentro de cada puesto se aplican los criterios normalizados y luego el sorteo persistido. La asignación a la primera ronda evita el mismo grupo cuando sea posible y prefiere puestos opuestos; admite cruces entre puestos iguales cuando no puedan cumplirse todas las preferencias. El resultado es determinista y se audita junto a la validación.
-- Al terminar todos los grupos se congelan tablas y clasificados. El organizador debe revisar y validar la siembra antes de generar el cuadro. Un retiro o descalificación posterior deja una plaza vacante, sin promover terceros ni recalcular la tabla cerrada.
-- Se conserva el tamaño de cuadro previsto al iniciar según los dos clasificados por grupo (4, 8 o 16), con pases directos por vacantes. Con dos elegibles se disputa la final tras validar; con uno se declara campeón sin partidos eliminatorios y con ninguno se finaliza sin campeón, registrando el motivo. Uno/cero no requieren generar ni validar un cuadro inexistente.
+- Los primeros tienen prioridad para los pases directos; dentro de cada puesto se aplican los criterios normalizados y luego el sorteo persistido. La asignación a la primera ronda evita el mismo grupo cuando sea posible y prefiere puestos opuestos; admite cruces entre puestos iguales cuando no puedan cumplirse todas las preferencias. El resultado es determinista y se audita al generar el cuadro automáticamente (A4).
+- Al terminar todos los grupos se congelan tablas y clasificados. A4 sustituye la validación manual aprobada anteriormente por generación automática y atómica del cuadro. Un retiro o descalificación posterior no promueve terceros ni recalcula la tabla cerrada; con cuadro generado aplica W.O.
+- Se conserva el tamaño de cuadro previsto al iniciar según los dos clasificados por grupo (4, 8 o 16), con pases directos por vacantes. Con dos elegibles se disputa la final automáticamente; con uno se declara campeón sin partidos eliminatorios y con ninguno se finaliza sin campeón, registrando el motivo. No se generan cuadros inexistentes.
 - Resultados confirmados, historia y auditoría permanecen inmutables. Los retiros durante eliminatorias se resuelven por W.O. como en Fases 5–6.
 
 La sincronización de esta ampliación a Contexto y otros repositorios queda pendiente: esta tarea autoriza modificaciones exclusivamente en Backend.
@@ -208,7 +208,9 @@ Precisión A3 autorizada 05/12/2026: el organizador puede guardar con `publicati
 
 ### 6.1 Generación
 
-Al iniciar el torneo se generan automáticamente todas las jornadas y partidos de la fase regular (Grupos: calendario de cada grupo). El cuadro eliminatorio se genera al iniciar (eliminación directa) o al validar la siembra tras los grupos.
+Al iniciar el torneo se generan automáticamente todas las jornadas y partidos de la fase regular (Grupos: calendario de cada grupo). El cuadro eliminatorio se genera al iniciar (eliminación directa) o al completarse la fase regular (Liga/Grupos), sin aprobación manual (A4).
+
+Precisión A4 autorizada 06/12/2026: el último resultado o baja que complete todos los grupos confirma/cancela los pendientes según las reglas vigentes, congela clasificación y genera eliminatorias en una misma transacción con auditoría de sistema y notificaciones deduplicadas. La recuperación periódica `groups_advancement` procesa torneos anteriores en `awaiting_validation` bajo lock del torneo y revalida fase completa, formato, estado y elegibilidad; no reconstruye tablas congeladas ni promueve terceros. Cancelados/finalizados no se reactivan. El endpoint antiguo de validación queda obsoleto e idempotente por compatibilidad, no es requisito ni aprobación. Migración de estructura exclusivamente; no se ejecuta lógica competitiva sobre personal/demo al migrar.
 
 ### 6.2 Estados del partido
 
