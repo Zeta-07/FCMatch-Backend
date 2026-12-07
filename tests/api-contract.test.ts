@@ -71,7 +71,7 @@ test('contrato A3: publicación opcional compatible y conflicto de bloqueo tipad
   const mutation = contract.paths['/matches/{id}/confirm']!.post!;
   assert.ok(mutation.responses['409']);
 });
-test('contrato A2: explicación condicional de expulsión y notificación genérica de baja', () => {
+test('contrato A2: explicación condicional y tipos de baja diferenciados', () => {
   const schemas = contract.components.schemas;
   const removal = schemas.TournamentRemovalRequest!;
   assert.deepEqual(removal.required, ['reason', 'confirm']);
@@ -79,11 +79,26 @@ test('contrato A2: explicación condicional de expulsión y notificación genér
   assert.equal(removal.properties!.explanation!.maxLength, 500);
   assert.equal(removal.oneOf![0]!.properties!.reason!.const, 'expelled');
   assert.deepEqual(removal.oneOf![0]!.required, ['reason', 'explanation']);
-  assert.ok(
-    schemas.Notification!.properties!.type!.enum!.includes(
-      'participation_ended',
-    ),
-  );
+  const types = schemas.Notification!.properties!.type!.enum!;
+  for (const type of [
+    'participation_ended',
+    'participation_expelled',
+    'participation_withdrawn',
+    'participation_disqualified',
+  ])
+    assert.ok(types.includes(type));
+  const detail = schemas.TournamentRemovalDetail!;
+  assert.deepEqual(detail.required, [
+    'memberId',
+    'reason',
+    'explanation',
+    'createdAt',
+  ]);
+  assert.deepEqual(detail.properties!.reason!.enum, [
+    'withdrawn',
+    'expelled',
+    'disqualified',
+  ]);
 });
 
 test('contrato membresías: participación persistida independiente de permisos y partidos', () => {

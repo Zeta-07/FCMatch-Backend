@@ -574,13 +574,95 @@ export class TournamentsService {
           },
         });
         await emit(client, {
-          type: 'participation_ended',
+          type:
+            input.reason === 'withdrawn'
+              ? 'participation_withdrawn'
+              : input.reason === 'disqualified'
+                ? 'participation_disqualified'
+                : 'participation_expelled',
           eventKey: `member-removal:${auditId}`,
           target: { kind: 'tournament', id, section: 'overview' },
           recipientIds: consequences.affectedPlayerIds,
         });
         return this.memberView(after, row.organizer_id);
       }),
+    );
+  }
+
+  private async removalView(
+    client: PoolClient,
+    tournamentId: string,
+    member: MemberRow,
+  ) {
+    if (member.status === 'active') throw missing();
+    const detail = await this.repo.removalDetail(
+      client,
+      tournamentId,
+      member.id,
+    );
+    if (!detail) throw missing();
+    const reason = detail.data.reason;
+    if (
+      reason !== 'withdrawn' &&
+      reason !== 'expelled' &&
+      reason !== 'disqualified'
+    )
+      throw missing();
+    return {
+      memberId: member.id,
+      reason,
+      explanation:
+        typeof detail.data.explanation === 'string'
+          ? detail.data.explanation
+          : null,
+      createdAt: detail.created_at.toISOString(),
+    };
+  }
+
+  async selfRemoval(access: string, context: BrowserContext, id: string) {
+    return this.safe(() =>
+      this.sessions.authorized(
+        access,
+        context,
+        async (client, user) => {
+          await this.required(client, id);
+          const member = await this.repo.member(client, id, user.id, true);
+          if (!member) throw missing();
+          return this.removalView(client, id, member);
+        },
+        true,
+      ),
+    );
+  }
+
+  async removal(
+    access: string,
+    context: BrowserContext,
+    id: string,
+    memberId: string,
+  ) {
+    return this.safe(() =>
+      this.sessions.authorized(
+        access,
+        context,
+        async (client, user) => {
+          const row = await this.required(client, id);
+          const member = await this.repo.member(client, id, memberId);
+          if (!member) throw missing();
+          const self = member.user_id === user.id;
+          let authorized = self;
+          if (!authorized && row.organizer_id === user.id) authorized = true;
+          if (!authorized) {
+            const viewer = await this.repo.member(client, id, user.id, true);
+            authorized = Boolean(
+              viewer && viewer.status === 'active' && viewer.is_collaborator,
+            );
+          }
+          if (!authorized) throw missing();
+          return this.removalView(client, id, member);
+        },
+        true,
+      ),
     );
   }
 

@@ -1214,7 +1214,9 @@ paths:
         en auditoría privada y nunca se incluye en notificaciones o vistas públicas.
         Cada baja exitosa registra una única auditoría de torneo con actor, afectado,
         categoría, explicación y consecuencias; notifica transaccionalmente a los
-        jugadores directamente afectados mediante participation_ended. Repetir una
+        jugadores directamente afectados con participation_expelled,
+        participation_withdrawn o participation_disqualified según el motivo. Las
+        filas históricas participation_ended se conservan. Repetir una
         baja ya aplicada devuelve 409 sin duplicar eventos.
         Retiro propio con torneo abierto o en curso; expulsión/descalificación solo
         por el organizador. Antes del inicio libera el cupo y cancela partidos
@@ -1252,6 +1254,81 @@ paths:
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedTournamentMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    get:
+      operationId: getTournamentMemberRemoval
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Consultar la baja de un miembro como afectado o responsable
+      description: |
+        Permite al miembro afectado o al organizador/colaborador activo consultar
+        el motivo y la explicación registrados en la auditoría. Cualquier otro
+        usuario recibe 404, sin distinguir entre inexistente y no autorizado.
+        La explicación no se expone en listados ni en respuestas públicas.
+      security:
+        - AccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/TournamentId'
+        - $ref: '#/components/parameters/TournamentMemberId'
+      responses:
+        '200':
+          description: Baja del miembro con motivo y explicación registrados.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TournamentRemovalDetail'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /tournaments/{id}/removal:
+    get:
+      operationId: getMyTournamentRemoval
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Consultar mi propia baja y su explicación
+      description: |
+        Devuelve el motivo y la explicación registrados en la auditoría de la baja
+        del usuario autenticado en ese torneo. Solo el miembro afectado puede
+        consultarla. La respuesta es privada, no cacheable y no se incluye en
+        listados de participantes ni en vistas de espectadores. Si la membresía
+        sigue activa o no existe una baja auditada, devuelve 404.
+      security:
+        - AccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/TournamentId'
+      responses:
+        '200':
+          description: Baja propia con motivo y explicación registrados.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TournamentRemovalDetail'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
         '422':
           $ref: '#/components/responses/InvalidInput'
         '429':
@@ -3513,6 +3590,24 @@ components:
           maxLength: 500
           pattern: '^[^\u0000-\u001f\u007f]*$'
           description: Explicación privada obligatoria para expelled, opcional para otros motivos. Se recortan espacios antes de validar; vacía o solo espacios no es válida.
+    TournamentRemovalDetail:
+      type: object
+      additionalProperties: false
+      required: [memberId, reason, explanation, createdAt]
+      properties:
+        memberId:
+          type: string
+          format: uuid
+        reason:
+          type: string
+          enum: [withdrawn, expelled, disqualified]
+        explanation:
+          type: [string, 'null']
+          maxLength: 500
+          description: Explicación registrada en la auditoría privada; solo para el afectado y responsables autorizados.
+        createdAt:
+          type: string
+          format: date-time
     TournamentStartRequest:
       type: object
       additionalProperties: false
@@ -3582,12 +3677,15 @@ components:
               round_started,
               phase_started,
               participation_ended,
+              participation_expelled,
+              participation_withdrawn,
+              participation_disqualified,
               friend_request,
               tournament_invitation,
             ]
         target:
           $ref: '#/components/schemas/NotificationTarget'
-          description: participation_ended apunta solo a tournament/overview; no incluye actor, categoría, explicación, marcadores ni disputas. Los demás tipos conservan sus destinos.
+          description: Los tipos de participación apuntan solo a tournament/overview y no incluyen actor, categoría, explicación, marcadores ni disputas. La explicación se consulta aparte solo por el afectado o un responsable autorizado. participation_ended se conserva para filas históricas. Los demás tipos conservan sus destinos.
         readAt:
           type: [string, 'null']
           format: date-time

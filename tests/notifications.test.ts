@@ -42,6 +42,29 @@ test('notificaciones A2: baja solo a resumen, sin motivos ni campos privados', (
   ])
     assert.throws(() => parseDto(notificationEvent, input), { status: 422 });
 });
+test('notificaciones A2: tipos de baja diferenciados conservan destino de resumen', () => {
+  for (const type of [
+    'participation_expelled',
+    'participation_withdrawn',
+    'participation_disqualified',
+  ]) {
+    const event = {
+      type,
+      eventKey: `member-removal:${randomUUID()}`,
+      target: { kind: 'tournament', id: randomUUID(), section: 'overview' },
+      recipientIds: [randomUUID()],
+    };
+    assert.deepEqual(parseDto(notificationEvent, event), event);
+    assert.throws(
+      () =>
+        parseDto(notificationEvent, {
+          ...event,
+          target: { ...event.target, section: 'matches' },
+        }),
+      { status: 422 },
+    );
+  }
+});
 test('notificaciones DTO: defaults, límites, UUID y entradas estrictas', () => {
   assert.deepEqual(parseDto(notificationsQuery, {}), {
     limit: 20,

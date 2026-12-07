@@ -212,4 +212,26 @@ export class TournamentsRepository {
       )
     ).rows[0]!.id;
   }
+
+  async removalDetail(
+    client: PoolClient,
+    tournamentId: string,
+    memberId: string,
+  ) {
+    return (
+      await client.query<{
+        data: {
+          reason?: string;
+          explanation?: string | null;
+        };
+        created_at: Date;
+      }>(
+        `SELECT data, created_at FROM fcmatch.audit_log
+         WHERE tournament_id=$1::uuid AND action='tournament_member_removed'
+           AND data->>'memberId'=$2
+         ORDER BY created_at DESC, id DESC LIMIT 1`,
+        [tournamentId, memberId],
+      )
+    ).rows[0];
+  }
 }

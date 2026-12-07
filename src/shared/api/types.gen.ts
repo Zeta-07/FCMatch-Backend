@@ -456,6 +456,16 @@ export type TournamentRemovalRequest = ({
     explanation?: string;
 };
 
+export type TournamentRemovalDetail = {
+    memberId: string;
+    reason: 'withdrawn' | 'expelled' | 'disqualified';
+    /**
+     * Explicación registrada en la auditoría privada; solo para el afectado y responsables autorizados.
+     */
+    explanation: string | null;
+    createdAt: string;
+};
+
 export type TournamentStartRequest = {
     [key: string]: never;
 };
@@ -480,9 +490,9 @@ export type NotificationTarget = {
 
 export type Notification = {
     id: string;
-    type: 'match_created' | 'result_reported' | 'result_confirmed' | 'match_disputed' | 'round_started' | 'phase_started' | 'participation_ended' | 'friend_request' | 'tournament_invitation';
+    type: 'match_created' | 'result_reported' | 'result_confirmed' | 'match_disputed' | 'round_started' | 'phase_started' | 'participation_ended' | 'participation_expelled' | 'participation_withdrawn' | 'participation_disqualified' | 'friend_request' | 'tournament_invitation';
     /**
-     * participation_ended apunta solo a tournament/overview; no incluye actor, categoría, explicación, marcadores ni disputas. Los demás tipos conservan sus destinos.
+     * Los tipos de participación apuntan solo a tournament/overview y no incluyen actor, categoría, explicación, marcadores ni disputas. La explicación se consulta aparte solo por el afectado o un responsable autorizado. participation_ended se conserva para filas históricas. Los demás tipos conservan sus destinos.
      */
     target: NotificationTarget;
     readAt: string | null;
@@ -2527,6 +2537,57 @@ export type SetTournamentCollaboratorResponses = {
 
 export type SetTournamentCollaboratorResponse = SetTournamentCollaboratorResponses[keyof SetTournamentCollaboratorResponses];
 
+export type GetTournamentMemberRemovalData = {
+    body?: never;
+    path: {
+        id: string;
+        /**
+         * UUID de membresía del torneo, no ID de usuario.
+         */
+        memberId: string;
+    };
+    query?: never;
+    url: '/tournaments/{id}/members/{memberId}/removal';
+};
+
+export type GetTournamentMemberRemovalErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type GetTournamentMemberRemovalError = GetTournamentMemberRemovalErrors[keyof GetTournamentMemberRemovalErrors];
+
+export type GetTournamentMemberRemovalResponses = {
+    /**
+     * Baja del miembro con motivo y explicación registrados.
+     */
+    200: TournamentRemovalDetail;
+};
+
+export type GetTournamentMemberRemovalResponse = GetTournamentMemberRemovalResponses[keyof GetTournamentMemberRemovalResponses];
+
 export type RemoveTournamentMemberData = {
     body: TournamentRemovalRequest;
     headers: {
@@ -2599,6 +2660,53 @@ export type RemoveTournamentMemberResponses = {
 };
 
 export type RemoveTournamentMemberResponse = RemoveTournamentMemberResponses[keyof RemoveTournamentMemberResponses];
+
+export type GetMyTournamentRemovalData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/tournaments/{id}/removal';
+};
+
+export type GetMyTournamentRemovalErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type GetMyTournamentRemovalError = GetMyTournamentRemovalErrors[keyof GetMyTournamentRemovalErrors];
+
+export type GetMyTournamentRemovalResponses = {
+    /**
+     * Baja propia con motivo y explicación registrados.
+     */
+    200: TournamentRemovalDetail;
+};
+
+export type GetMyTournamentRemovalResponse = GetMyTournamentRemovalResponses[keyof GetMyTournamentRemovalResponses];
 
 export type TransferTournamentData = {
     body: TournamentTransferRequest;

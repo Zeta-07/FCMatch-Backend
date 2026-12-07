@@ -818,7 +818,7 @@ test('bajas A2 HTTP: explicación obligatoria y dos expulsiones concurrentes no 
     assert.equal(audits[0].data.explanation, 'Incumplimiento privado');
     const notices = (
       await pool.query(
-        "SELECT * FROM fcmatch.notifications WHERE type='participation_ended' AND event_key=$1",
+        "SELECT * FROM fcmatch.notifications WHERE type='participation_expelled' AND event_key=$1",
         [`member-removal:${audits[0].id}`],
       )
     ).rows;

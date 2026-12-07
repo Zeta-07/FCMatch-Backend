@@ -8,6 +8,9 @@ export type NotificationType =
   | 'round_started'
   | 'phase_started'
   | 'participation_ended'
+  | 'participation_expelled'
+  | 'participation_withdrawn'
+  | 'participation_disqualified'
   | 'friend_request'
   | 'tournament_invitation';
 

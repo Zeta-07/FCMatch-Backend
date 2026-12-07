@@ -234,10 +234,16 @@ for (const format of ['league', 'groups', 'knockout'] as const)
             ).rowCount,
             0,
           );
+          const expectedType =
+            reason === 'withdrawn'
+              ? 'participation_withdrawn'
+              : reason === 'disqualified'
+                ? 'participation_disqualified'
+                : 'participation_expelled';
           const notifications = (
             await f.c.query(
-              "SELECT * FROM fcmatch.notifications WHERE type='participation_ended' AND event_key=$1",
-              [`member-removal:${audit.id}`],
+              'SELECT * FROM fcmatch.notifications WHERE type=$2 AND event_key=$1',
+              [`member-removal:${audit.id}`, expectedType],
             )
           ).rows;
           assert.deepEqual(
@@ -261,7 +267,7 @@ for (const format of ['league', 'groups', 'knockout'] as const)
           assert.equal(
             (
               await store.list(f.c, f.owner, { limit: 50, filter: 'all' })
-            ).filter((n) => n.type === 'participation_ended').length,
+            ).filter((n) => n.type === expectedType).length,
             0,
           );
           await assert.rejects(
@@ -285,7 +291,7 @@ for (const format of ['league', 'groups', 'knockout'] as const)
           await store.deleteRead(f.c, target);
           assert.equal(
             await emit(f.c, {
-              type: 'participation_ended',
+              type: expectedType,
               eventKey: `member-removal:${audit.id}`,
               target: own.target,
               recipientIds: [...effects.affectedPlayerIds, target],
@@ -295,7 +301,7 @@ for (const format of ['league', 'groups', 'knockout'] as const)
           assert.equal(
             (
               await store.list(f.c, target, { limit: 50, filter: 'all' })
-            ).filter((n) => n.type === 'participation_ended').length,
+            ).filter((n) => n.type === expectedType).length,
             0,
           );
         } finally {
@@ -400,7 +406,7 @@ test('bajas A2: fallo de notificación revierte membresía, competencia, auditor
       )
     ).rows[0].n;
     await f.c.query(
-      `CREATE FUNCTION pg_temp.fail_removal_notification() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.type='participation_ended' THEN RAISE EXCEPTION 'synthetic_notification_failure'; END IF; RETURN NEW; END $$`,
+      `CREATE FUNCTION pg_temp.fail_removal_notification() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.type LIKE 'participation_%' THEN RAISE EXCEPTION 'synthetic_notification_failure'; END IF; RETURN NEW; END $$`,
     );
     await f.c.query(
       'CREATE TRIGGER test_removal_notification_failure BEFORE INSERT ON fcmatch.notifications FOR EACH ROW EXECUTE FUNCTION pg_temp.fail_removal_notification()',
@@ -480,7 +486,7 @@ test('bajas A2: reinscripción permite nueva baja sin confundirla con un reinten
     assert.equal(audits.length, 2);
     const notices = (
       await f.c.query(
-        "SELECT event_key FROM fcmatch.notifications WHERE user_id=$1 AND type='participation_ended'",
+        "SELECT event_key FROM fcmatch.notifications WHERE user_id=$1 AND type IN ('participation_ended','participation_withdrawn')",
         [player],
       )
     ).rows;
@@ -561,11 +567,78 @@ test('bajas A2: explicación se exige también al servicio y terminales no produ
     assert.equal(
       (
         await f.c.query(
-          "SELECT 1 FROM fcmatch.notifications WHERE type='participation_ended' AND target->>'id'=$1",
+          "SELECT 1 FROM fcmatch.notifications WHERE type LIKE 'participation_%' AND target->>'id'=$1",
           [f.t.id],
         )
       ).rowCount,
       0,
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test('bajas A2: consulta segura de la explicación solo para afectado y responsables', async () => {
+  const f = await fixture('league');
+  try {
+    const player = f.players[0]!;
+    const collaborator = f.players[1]!;
+    const stranger = f.players[2]!;
+    const member = f.memberIds[0]!;
+    await f.tournaments.collaborator(
+      f.owner,
+      context,
+      f.t.id,
+      f.memberIds[1]!,
+      { enabled: true },
+    );
+    await f.tournaments.remove(f.owner, context, f.t.id, member, {
+      reason: 'expelled',
+      confirm: true,
+      explanation: '  Motivo privado A2  ',
+    });
+    const own = await f.tournaments.selfRemoval(player, context, f.t.id);
+    assert.equal(own.reason, 'expelled');
+    assert.equal(own.explanation, 'Motivo privado A2');
+    assert.equal(own.memberId, member);
+    assert.deepEqual(
+      await f.tournaments.removal(f.owner, context, f.t.id, member),
+      own,
+    );
+    assert.deepEqual(
+      await f.tournaments.removal(collaborator, context, f.t.id, member),
+      own,
+    );
+    await assert.rejects(
+      f.tournaments.removal(stranger, context, f.t.id, member),
+      { status: 404 },
+    );
+    await assert.rejects(f.tournaments.selfRemoval(stranger, context, f.t.id), {
+      status: 404,
+    });
+    const members = await f.tournaments.members(f.owner, context, f.t.id, {
+      page: 1,
+      limit: 50,
+    });
+    assert.doesNotMatch(
+      JSON.stringify(members),
+      /Motivo privado A2|explanation/,
+    );
+    const notice = (
+      await f.c.query(
+        "SELECT * FROM fcmatch.notifications WHERE type='participation_expelled' AND target->>'id'=$1",
+        [f.t.id],
+      )
+    ).rows.find((row) => row.user_id === player)!;
+    assert.ok(notice);
+    assert.deepEqual(notice.target, {
+      kind: 'tournament',
+      id: f.t.id,
+      section: 'overview',
+    });
+    assert.doesNotMatch(
+      JSON.stringify(notice),
+      /Motivo privado A2|explanation/,
     );
   } finally {
     await f.close();

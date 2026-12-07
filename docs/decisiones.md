@@ -10,6 +10,17 @@ Antes del despliegue definitivo a producción (Fase 11) se sustituirá el pollin
 
 Referencias: `Contexto/plan para el desarrollo de la app.md` (hito posterior a Fase 7, Fase 11 y sección 9), `docs/decisiones.md` del espacio de trabajo (DT-WS-002) y la misma decisión en `FCMatch-Frontend` y `FCMatch-AdminWeb`. Sin cambios funcionales, publicación ni fusiones.
 
+## Expulsión de participantes: consulta privada y notificaciones diferenciadas — 07/12/2026
+
+Se corrige el flujo de expulsión sin cambiar reglas competitivas ni añadir reincorporación. La explicación ya se registraba en la auditoría, pero no existía forma segura de consultarla ni tipos de notificación distintos.
+
+- **Contrato y API.** Se añaden `GET /tournaments/{id}/removal` (baja propia) y `GET /tournaments/{id}/members/{memberId}/removal` (afectado, organizador o colaborador activo; cualquier otro recibe 404). Devuelven `{ memberId, reason, explanation, createdAt }` desde la última auditoría `tournament_member_removed`, con `Cache-Control: no-store`. La explicación no se añade a `TournamentMember`, listados, respuestas públicas ni destinos de notificación.
+- **Notificaciones.** Se añaden `participation_expelled`, `participation_withdrawn` y `participation_disqualified`; `participation_ended` se conserva para filas históricas. Todas apuntan a `tournament/overview` sin actor ni explicación, por lo que el motivo no se filtra a otros destinatarios. La migración `1796480004000_participation_notification_types.cjs` amplía los `CHECK` de tipo y destino sin modificar datos.
+- **Compatibilidad.** Las notificaciones históricas `participation_ended` siguen abriendo el torneo; si existe auditoría, el cliente puede mostrar el motivo mediante el endpoint seguro.
+- **Autorización probada.** El afectado, el organizador y un colaborador activo pueden consultar; un tercero y un miembro activo sin baja reciben 404. El listado de miembros no contiene la explicación.
+- **Datos demo.** Antes de migrar se generó un respaldo verificado en `.local/backups/expulsion-20261207/` (SHA-256 `736F54C0…`, `pg_restore --list` correcto). La migración se aplicó solo a `fcmatch_integration_demo_20261205`; no se modificó la base personal.
+- **Pruebas.** `removals` 25/25, notificaciones/contrato 21/21, torneos 22/22; lint, formato, tipos y build correctos. Verificación real en Web y móvil, ambos temas, con capturas en `.local/demo/review/expulsion/`. Sin publicación ni fusión.
+
 ## A4 — transición automática de Grupos y cierre acumulado A1–A4 — 06/12/2026
 
 Autorización del propietario desde `fdde7d9`: elimina únicamente la aprobación manual entre Grupos y KO, sustituyendo la decisión anterior del DERCAS Backend. La última confirmación o baja que complete la regular congela tablas/clasificados y genera el cuadro en la misma transacción. Se reutilizan sin modificar los motores de clasificación, ratios exactos, sorteo, matching, byes y eliminatorias; 0/1 elegibles finalizan sin KO, dos generan final y los demás conservan las plazas previstas. No hay terceros de reemplazo ni recálculo de snapshots cerrados. Tras el cuadro, bajas por W.O. como antes.
