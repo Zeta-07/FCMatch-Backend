@@ -302,7 +302,8 @@ for (const format of ['league', 'groups', 'knockout'] as const)
       assert.ok(blocked);
       const before = (
         await f.client.query(
-          'SELECT count(*)::int AS n FROM fcmatch.notifications',
+          'SELECT count(*)::int AS n FROM fcmatch.notifications WHERE user_id IN (SELECT user_id FROM fcmatch.tournament_members WHERE tournament_id=$1)',
+          [t.id],
         )
       ).rows[0].n;
       const actions = [
@@ -382,7 +383,8 @@ for (const format of ['league', 'groups', 'knockout'] as const)
       assert.equal(
         (
           await f.client.query(
-            'SELECT count(*)::int AS n FROM fcmatch.notifications',
+            'SELECT count(*)::int AS n FROM fcmatch.notifications WHERE user_id IN (SELECT user_id FROM fcmatch.tournament_members WHERE tournament_id=$1)',
+            [t.id],
           )
         ).rows[0].n,
         before,

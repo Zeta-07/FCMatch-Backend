@@ -407,11 +407,15 @@ test('A4 PG último resultado y transición revierten juntos si falla después d
     )!;
     const before = await snapshot(f, t.id);
     const auditCount = (
-      await f.client.query('SELECT count(*)::int AS n FROM fcmatch.audit_log')
+      await f.client.query(
+        'SELECT count(*)::int AS n FROM fcmatch.audit_log WHERE tournament_id=$1 OR match_id IN (SELECT id FROM fcmatch.matches WHERE tournament_id=$1)',
+        [t.id],
+      )
     ).rows[0].n;
     const notifications = (
       await f.client.query(
-        'SELECT count(*)::int AS n FROM fcmatch.notifications',
+        'SELECT count(*)::int AS n FROM fcmatch.notifications WHERE user_id IN (SELECT user_id FROM fcmatch.tournament_members WHERE tournament_id=$1)',
+        [t.id],
       )
     ).rows[0].n;
     const original = f.repo.matches.bind(f.repo);
@@ -438,14 +442,19 @@ test('A4 PG último resultado y transición revierten juntos si falla después d
     assert.equal(injected, true);
     assert.deepEqual(await snapshot(f, t.id), before);
     assert.equal(
-      (await f.client.query('SELECT count(*)::int AS n FROM fcmatch.audit_log'))
-        .rows[0].n,
+      (
+        await f.client.query(
+          'SELECT count(*)::int AS n FROM fcmatch.audit_log WHERE tournament_id=$1 OR match_id IN (SELECT id FROM fcmatch.matches WHERE tournament_id=$1)',
+          [t.id],
+        )
+      ).rows[0].n,
       auditCount,
     );
     assert.equal(
       (
         await f.client.query(
-          'SELECT count(*)::int AS n FROM fcmatch.notifications',
+          'SELECT count(*)::int AS n FROM fcmatch.notifications WHERE user_id IN (SELECT user_id FROM fcmatch.tournament_members WHERE tournament_id=$1)',
+          [t.id],
         )
       ).rows[0].n,
       notifications,
@@ -1518,17 +1527,20 @@ for (const eligible of [0, 1, 2, 3])
       });
       await f.tournaments.start(t.owner.id, context, t.id);
       const keep = [0, 4, 1].slice(0, eligible).map((i) => t.players[i]!.id);
-      if (eligible === 0) {
+      if (eligible < 2) {
+        // Observe the reduced membership atomically before closing regular;
+        // sequential live withdrawals may legitimately start KO while two remain.
+        const departing = t.players.filter((p) => !keep.includes(p.id));
         await f.transaction(async (c) => {
           await c.query(
             'SELECT id FROM fcmatch.tournaments WHERE id=$1 FOR UPDATE',
             [t.id],
           );
           await c.query(
-            "UPDATE fcmatch.tournament_members SET status='withdrawn' WHERE tournament_id=$1 AND is_participant",
-            [t.id],
+            "UPDATE fcmatch.tournament_members SET status='withdrawn' WHERE tournament_id=$1 AND user_id=ANY($2::uuid[])",
+            [t.id, departing.map((p) => p.id)],
           );
-          for (const player of t.players)
+          for (const player of departing)
             await f.matches.withdraw(c, t.id, player.id, t.owner.id);
         });
       } else {

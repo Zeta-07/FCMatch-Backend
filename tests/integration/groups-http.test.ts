@@ -309,7 +309,7 @@ async function fixture(count: number, mode: 'free' | 'rounds' = 'rounds') {
     }
     assert.fail('La fase debe resolverse sin bucles ni empates globales');
   }
-  async function finish() {
+  async function finish(withWo = false) {
     await play('knockout');
     const bracket = (await owner.req('get', `${path}/bracket`).expect(200))
       .body as Bracket;
@@ -323,8 +323,17 @@ async function fixture(count: number, mode: 'free' | 'rounds' = 'rounds') {
     assert.notEqual(bracket.championPublicId, bracket.runnerUpPublicId);
     const games = await list('knockout');
     assert.ok(
-      games.every((m) => m.groupId === null && m.status === 'confirmed'),
+      games.every(
+        (m) =>
+          m.groupId === null &&
+          (m.status === 'confirmed' || (withWo && m.status === 'wo')),
+      ),
     );
+    if (withWo)
+      assert.ok(
+        games.some((m) => m.status === 'wo'),
+        'La baja posterior al cuadro conserva W.O., sin inventar confirmados',
+      );
     const final = games.filter(
       (m) => m.round === Math.max(...games.map((m) => m.round)),
     );
@@ -744,7 +753,7 @@ test('HTTP grupos: retiro tras transición automática conserva clasificados y c
     .req('post', `${f.path}/groups/validate-seeding`)
     .send({ version: revised.version, confirm: true })
     .expect(200);
-  const bracket = await f.finish();
+  const bracket = await f.finish(true);
   assert.equal(bracket.rounds.length, 2);
   assert.ok((await f.list('knockout')).length >= 2);
   assert.ok(

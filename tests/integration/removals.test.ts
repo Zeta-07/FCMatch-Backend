@@ -388,10 +388,16 @@ test('bajas A2: fallo de notificación revierte membresía, competencia, auditor
       )
     ).rows;
     const auditCount = (
-      await f.c.query('SELECT count(*)::int AS n FROM fcmatch.audit_log')
+      await f.c.query(
+        'SELECT count(*)::int AS n FROM fcmatch.audit_log WHERE tournament_id=$1 OR match_id IN (SELECT id FROM fcmatch.matches WHERE tournament_id=$1)',
+        [f.t.id],
+      )
     ).rows[0].n;
     const notifications = (
-      await f.c.query('SELECT count(*)::int AS n FROM fcmatch.notifications')
+      await f.c.query(
+        'SELECT count(*)::int AS n FROM fcmatch.notifications WHERE user_id IN (SELECT user_id FROM fcmatch.tournament_members WHERE tournament_id=$1)',
+        [f.t.id],
+      )
     ).rows[0].n;
     await f.c.query(
       `CREATE FUNCTION pg_temp.fail_removal_notification() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.type='participation_ended' THEN RAISE EXCEPTION 'synthetic_notification_failure'; END IF; RETURN NEW; END $$`,
@@ -427,13 +433,21 @@ test('bajas A2: fallo de notificación revierte membresía, competencia, auditor
       history,
     );
     assert.equal(
-      (await f.c.query('SELECT count(*)::int AS n FROM fcmatch.audit_log'))
-        .rows[0].n,
+      (
+        await f.c.query(
+          'SELECT count(*)::int AS n FROM fcmatch.audit_log WHERE tournament_id=$1 OR match_id IN (SELECT id FROM fcmatch.matches WHERE tournament_id=$1)',
+          [f.t.id],
+        )
+      ).rows[0].n,
       auditCount,
     );
     assert.equal(
-      (await f.c.query('SELECT count(*)::int AS n FROM fcmatch.notifications'))
-        .rows[0].n,
+      (
+        await f.c.query(
+          'SELECT count(*)::int AS n FROM fcmatch.notifications WHERE user_id IN (SELECT user_id FROM fcmatch.tournament_members WHERE tournament_id=$1)',
+          [f.t.id],
+        )
+      ).rows[0].n,
       notifications,
     );
     assert.equal(target, state[0].user_id);
