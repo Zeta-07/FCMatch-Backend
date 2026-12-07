@@ -63,6 +63,8 @@ Al completarse toda la regular (confirmados/cancelados válidos), Backend congel
 
 Conservar las reglas aprobadas: mínimo número de grupos 3/4, tablas y minitablas Fase 6, ratios exactos entre grupos, primeros prioritarios en byes, cruces deterministas y auditables, ida/vuelta/adicional, sin terceros de reemplazo. Dos elegibles → final automática; uno/cero → finalizado sin KO y motivo (`sole_eligible_player`/`no_eligible_players`). No asumir que todo finalizado tiene campeón o partidos eliminatorios. Tras crear KO, las bajas usan W.O. sin recalcular el cuadro.
 
+Los casos sin cuadro de 0/1 elegibles se evalúan **al cerrar la regular o recuperar un pendiente antes de crear KO**. Si una baja secuencial ya dejó dos y completó la regular, la final puede haberse creado automáticamente: otra baja posterior aplica W.O. y conserva esa historia, no vuelve atrás para borrar el cuadro.
+
 `GroupStageView` mantiene forma y enums. `validatedAt` es un campo legado de transición/aprobación histórica, **no** prueba de aprobación humana actual. `awaiting_validation` puede aparecer temporalmente en torneos previos: mostrar estado informativo y refrescar, sin pedir acción al organizador. El job `groups_advancement` los recupera por lotes cada 30 s usando snapshots y elegibles actuales. No reactivar cancelados/finalizados.
 
 La ruta antigua `POST /tournaments/{id}/groups/validate-seeding` es deprecated: conserva autenticación/CSRF/owner/DTO, pero devuelve la vista sin cambios si ya avanzó y puede recuperar un pendiente válido. No usar en código nuevo ni tomar su 409 como una aprobación pendiente. Backend emite una auditoría de sistema y un aviso agrupado por usuario/fase; no replicarlos en cliente.
