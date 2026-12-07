@@ -1,5 +1,15 @@
 # Decisiones técnicas — Fase 0
 
+## DT-WS-002 — Despliegue anticipado, entornos y sincronización escalable — 07/12/2026
+
+Decisión del propietario, exclusivamente de planificación. No autoriza contratar servicios, configurar infraestructura, modificar el Backend ni desplegar todavía.
+
+Al cerrar y publicar las fases 5, 6 y 7 se planifica un despliegue anticipado en staging remoto con CI/CD para el Backend, PostgreSQL, almacenamiento de evidencias, correo transaccional, Web Cliente, AdminWeb y APK de pruebas. Antes de seleccionar proveedores se evaluarán alternativas, costos y planes gratuitos: límites de uso, región y latencia, respaldo y restauración, seguridad, soporte, dependencia y salida. El desarrollo local se mantiene; staging se asocia a `develop` y producción a `main`. Cada repositorio conserva su CI/CD, migraciones y respaldos, con migraciones y restauración verificadas antes de promover.
+
+Antes del despliegue definitivo a producción (Fase 11) se sustituirá el polling como mecanismo principal por SSE, manteniendo polling de respaldo y reconexión controlada. La transición incluirá pruebas de carga, reconexión, seguridad del canal y de autorización, consumo de recursos y escalabilidad horizontal. El polling actual sigue siendo el mecanismo provisional aprobado. Google Play y App Store quedan para una etapa posterior a producción. El despliegue anticipado no forma parte de la entrega de este miércoles.
+
+Referencias: `Contexto/plan para el desarrollo de la app.md` (hito posterior a Fase 7, Fase 11 y sección 9), `docs/decisiones.md` del espacio de trabajo (DT-WS-002) y la misma decisión en `FCMatch-Frontend` y `FCMatch-AdminWeb`. Sin cambios funcionales, publicación ni fusiones.
+
 ## A4 — transición automática de Grupos y cierre acumulado A1–A4 — 06/12/2026
 
 Autorización del propietario desde `fdde7d9`: elimina únicamente la aprobación manual entre Grupos y KO, sustituyendo la decisión anterior del DERCAS Backend. La última confirmación o baja que complete la regular congela tablas/clasificados y genera el cuadro en la misma transacción. Se reutilizan sin modificar los motores de clasificación, ratios exactos, sorteo, matching, byes y eliminatorias; 0/1 elegibles finalizan sin KO, dos generan final y los demás conservan las plazas previstas. No hay terceros de reemplazo ni recálculo de snapshots cerrados. Tras el cuadro, bajas por W.O. como antes.
