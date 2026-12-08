@@ -22,6 +22,8 @@ import { NotificationsRepository } from '../src/modules/notifications/repository
 import { NotificationsService } from '../src/modules/notifications/service/notifications.js';
 import { TournamentsRepository } from '../src/modules/tournaments/repository/tournaments.js';
 import { TournamentsService } from '../src/modules/tournaments/service/tournaments.js';
+import { MatchesRepository } from '../src/modules/matches/repository/matches.js';
+import { MatchesService } from '../src/modules/matches/service/matches.js';
 
 assert(
   process.send && process.env['NODE_ENV'] === 'test',
@@ -82,6 +84,13 @@ const tournaments = new TournamentsService(
   new TournamentsRepository(pool),
   sessions,
 );
+const matches = new MatchesService(
+  new MatchesRepository(pool),
+  sessions,
+  tournaments,
+  null,
+);
+tournaments.configureCompetition(matches);
 const notifications = new NotificationsService(
   new NotificationsRepository(),
   sessions,
@@ -109,6 +118,94 @@ async function cleanup() {
         [ids],
       )
     ).rows.map((t) => t.id);
+    // La aceptación puede iniciar torneos reales: la limpieza retira el árbol de
+    // competición. Los triggers de inmutabilidad se desactivan solo dentro de
+    // esta transacción sobre la base de pruebas aislada y se restauran antes del
+    // COMMIT.
+    for (const table of [
+      'audit_log',
+      'league_state',
+      'group_state',
+      'groups',
+      'group_members',
+    ])
+      await client.query(`ALTER TABLE fcmatch.${table} DISABLE TRIGGER USER`);
+    await client.query(
+      `DELETE FROM fcmatch.moderation_delegations WHERE dispute_id IN (
+         SELECT d.id FROM fcmatch.disputes d JOIN fcmatch.matches m ON m.id=d.match_id
+         WHERE m.tournament_id=ANY($1::uuid[]))`,
+      [owned],
+    );
+    await client.query(
+      `DELETE FROM fcmatch.disputes WHERE match_id IN (
+         SELECT id FROM fcmatch.matches WHERE tournament_id=ANY($1::uuid[]))`,
+      [owned],
+    );
+    await client.query(
+      `DELETE FROM fcmatch.evidence_files WHERE report_id IN (
+         SELECT r.id FROM fcmatch.match_reports r JOIN fcmatch.matches m ON m.id=r.match_id
+         WHERE m.tournament_id=ANY($1::uuid[]))`,
+      [owned],
+    );
+    await client.query(
+      `DELETE FROM fcmatch.match_reports WHERE match_id IN (
+         SELECT id FROM fcmatch.matches WHERE tournament_id=ANY($1::uuid[]))`,
+      [owned],
+    );
+    await client.query(
+      `DELETE FROM fcmatch.audit_log WHERE tournament_id=ANY($1::uuid[]) OR match_id IN (
+         SELECT id FROM fcmatch.matches WHERE tournament_id=ANY($1::uuid[]))`,
+      [owned],
+    );
+    await client.query(
+      `DELETE FROM fcmatch.league_rests WHERE round_id IN (
+         SELECT r.id FROM fcmatch.rounds r JOIN fcmatch.stages s ON s.id=r.stage_id
+         WHERE s.tournament_id=ANY($1::uuid[]))`,
+      [owned],
+    );
+    await client.query(
+      'DELETE FROM fcmatch.league_state WHERE tournament_id=ANY($1::uuid[])',
+      [owned],
+    );
+    await client.query(
+      'DELETE FROM fcmatch.matches WHERE tournament_id=ANY($1::uuid[])',
+      [owned],
+    );
+    await client.query(
+      'DELETE FROM fcmatch.group_members WHERE tournament_id=ANY($1::uuid[])',
+      [owned],
+    );
+    await client.query(
+      'DELETE FROM fcmatch.groups WHERE tournament_id=ANY($1::uuid[])',
+      [owned],
+    );
+    await client.query(
+      'DELETE FROM fcmatch.group_state WHERE tournament_id=ANY($1::uuid[])',
+      [owned],
+    );
+    await client.query(
+      `DELETE FROM fcmatch.ties WHERE round_id IN (
+         SELECT r.id FROM fcmatch.rounds r JOIN fcmatch.stages s ON s.id=r.stage_id
+         WHERE s.tournament_id=ANY($1::uuid[]))`,
+      [owned],
+    );
+    await client.query(
+      `DELETE FROM fcmatch.rounds WHERE stage_id IN (
+         SELECT id FROM fcmatch.stages WHERE tournament_id=ANY($1::uuid[]))`,
+      [owned],
+    );
+    await client.query(
+      'DELETE FROM fcmatch.stages WHERE tournament_id=ANY($1::uuid[])',
+      [owned],
+    );
+    for (const table of [
+      'audit_log',
+      'league_state',
+      'group_state',
+      'groups',
+      'group_members',
+    ])
+      await client.query(`ALTER TABLE fcmatch.${table} ENABLE TRIGGER USER`);
     await client.query(
       'DELETE FROM fcmatch.tournament_members WHERE tournament_id=ANY($1::uuid[])',
       [owned],
@@ -193,6 +290,7 @@ try {
     profiles,
     notifications,
     tournaments,
+    matches,
   }).listen(port, '127.0.0.1');
   await new Promise<void>((done, reject) => {
     server!.once('listening', done);
