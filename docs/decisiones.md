@@ -10,6 +10,10 @@ Antes del despliegue definitivo a producción (Fase 11) se sustituirá el pollin
 
 Referencias: `Contexto/plan para el desarrollo de la app.md` (hito posterior a Fase 7, Fase 11 y sección 9), `docs/decisiones.md` del espacio de trabajo (DT-WS-002) y la misma decisión en `FCMatch-Frontend` y `FCMatch-AdminWeb`. Sin cambios funcionales, publicación ni fusiones.
 
+## B5 — validación integral de fases 5 a 7 (08/12/2026)
+
+Regresión de cierre sin cambios de producto: 267/267 pruebas unitarias y 246/246 integraciones reales (37 archivos) con PostgreSQL `fcmatch_phase4_test`, SeaweedFS de pruebas y SMTP efímero. Lint, formato, typecheck, build, skills, OpenAPI (válido con 12 avisos previos), generación de tipos sin diffs y `npm audit` con 0 vulnerabilidades. Se actualizó únicamente la expectativa de operaciones del contrato con las dos rutas de consulta de bajas. La base demo y la personal no se tocaron; los entornos de prueba se detuvieron al finalizar. Informe en `FCMatch-Frontend/docs/b5-validacion-integral-2026-12-08.md`. Sin publicación ni fusión.
+
 ## Expulsión de participantes: consulta privada y notificaciones diferenciadas — 07/12/2026
 
 Se corrige el flujo de expulsión sin cambiar reglas competitivas ni añadir reincorporación. La explicación ya se registraba en la auditoría, pero no existía forma segura de consultarla ni tipos de notificación distintos.
