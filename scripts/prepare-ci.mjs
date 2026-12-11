@@ -8,7 +8,9 @@ if (!process.env['CI'])
   throw new Error('Este script está reservado al entorno efímero de CI.');
 const databaseUrl = process.env['DATABASE_URL'];
 if (!databaseUrl) throw new Error('Falta DATABASE_URL.');
-const storage = JSON.parse(await readFile('.local/storage/credentials.json', 'utf8'));
+const storage = JSON.parse(
+  await readFile('.local/storage/credentials.json', 'utf8'),
+);
 const pool = new pg.Pool({ connectionString: databaseUrl });
 try {
   await pool.query('CREATE DATABASE fcmatch_test');
