@@ -346,3 +346,7 @@ El usuario autorizó PostgreSQL local y correo exclusivamente local, dejando R2 
 ## DT-006 — Calidad y separación de repositorios
 
 Pruebas HTTP con Node Test Runner y Supertest, integración con PostgreSQL real y recepción SMTP técnica. CI propio con PostgreSQL efímero. Los clientes reciben los tipos generados por copia controlada; ningún cliente importa archivos fuente de este repositorio por rutas relativas. API y UI siguen siendo productos independientes.
+
+## B6 - publicación y cierre técnico de las fases 5-7 (11/12/2026)
+
+El propietario autorizó publicar y cerrar técnicamente las fases 5, 6 y 7. Se fusionó el PR #12 en `develop` (`a8dece1`) y se verificó el CI de PR y de develop. La aceptación real v2 de los clientes se ejecutó en GitHub Actions contra `a8dece128f579f53fcb83e4bcf56ad391ccdc032` y quedó verde en Web y móvil. El CI del Backend se ajustó para publicar PostgreSQL efímero en `5546` y configurar SeaweedFS con credenciales de prueba en `.env`, sin cambiar pruebas ni reglas de producto. La promoción a `main` usa el mismo árbol validado. Sin despliegue en staging ni fases posteriores. Informe: `docs/publicacion-fases-5-7-2026-12-11.md`.
