@@ -16,6 +16,8 @@ import type { NotificationsService } from './modules/notifications/service/notif
 import { notificationsRoutes } from './modules/notifications/routes/notifications.js';
 import type { TournamentsService } from './modules/tournaments/service/tournaments.js';
 import { tournamentsRoutes } from './modules/tournaments/routes/tournaments.js';
+import type { MatchesService } from './modules/matches/service/matches.js';
+import { matchesRoutes } from './modules/matches/routes/matches.js';
 
 // Una única API; cada módulo se habilita mediante composición explícita.
 export function createApp(
@@ -28,12 +30,18 @@ export function createApp(
     profiles?: ProfilesService;
     notifications?: NotificationsService;
     tournaments?: TournamentsService;
+    matches?: MatchesService;
   },
 ) {
   const app = express();
   app.disable('x-powered-by');
   app.use(
-    ['/api/v1/auth', '/api/v1/notifications', '/api/v1/tournaments'],
+    [
+      '/api/v1/auth',
+      '/api/v1/notifications',
+      '/api/v1/tournaments',
+      '/api/v1/matches',
+    ],
     (_req, res, next) => {
       res.set('Cache-Control', 'no-store');
       res.set('Referrer-Policy', 'no-referrer');
@@ -88,6 +96,11 @@ export function createApp(
         identity.sessions,
         identity.config,
       ),
+    );
+  if (identity?.matches && identity.sessions)
+    app.use(
+      '/api/v1',
+      matchesRoutes(identity.matches, identity.sessions, identity.config),
     );
   if (identity?.tournaments && identity.sessions)
     app.use(

@@ -23,6 +23,7 @@ interface Schema {
   additionalProperties?: boolean;
   items?: Schema;
   anyOf?: Schema[];
+  oneOf?: Schema[];
   required?: string[];
   minProperties?: number;
   maximum?: number;
@@ -129,10 +130,11 @@ function fields(value: Schema, seen = new Set<string>()): string[] {
     ),
     ...(value.items ? fields(value.items, seen) : []),
     ...(value.anyOf ?? []).flatMap((item) => fields(item, seen)),
+    ...(value.oneOf ?? []).flatMap((item) => fields(item, seen)),
   ];
 }
 
-test('contrato API: conserva identidad/notificaciones y limita la ampliación a torneos Fase 4', () => {
+test('contrato API: conserva identidad/notificaciones y limita la ampliación a Fase 7 Backend', () => {
   const ids = Object.values(contract.paths).flatMap((path) =>
     operationEntries(path).map(([, item]) => item.operationId),
   );
@@ -152,6 +154,7 @@ test('contrato API: conserva identidad/notificaciones y limita la ampliación a 
       'resetUserPassword',
       'changeUserPassword',
       'getMyProfile',
+      'getMyTournamentRemoval',
       'updateMyProfile',
       'requestMyEmailChange',
       'confirmMyEmailChange',
@@ -177,6 +180,31 @@ test('contrato API: conserva identidad/notificaciones y limita la ampliación a 
       'transferTournament',
       'cancelTournament',
       'startTournament',
+      'getTournamentBracket',
+      'listTournamentMatches',
+      'setTournamentSeeding',
+      'spectateTournamentBracket',
+      'spectateTournamentMatches',
+      'getTournamentStandings',
+      'spectateTournamentStandings',
+      'getTournamentSchedule',
+      'spectateTournamentSchedule',
+      'getTournamentGroups',
+      'getTournamentMemberRemoval',
+      'spectateTournamentGroups',
+      'drawTournamentGroups',
+      'setTournamentGroups',
+      'validateTournamentGroupSeeding',
+      'getMatch',
+      'reportMatch',
+      'updateMatchReport',
+      'confirmMatch',
+      'disputeMatch',
+      'resolveMatchDispute',
+      'setMatchResult',
+      'delegateMatchDispute',
+      'getMatchEvidence',
+      'getMatchAudit',
     ].sort(),
   );
   assert.equal(new Set(ids).size, ids.length);
@@ -212,7 +240,8 @@ test('contrato API: conserva identidad/notificaciones y limita la ampliación a 
           '/notifications/read-all',
           '/notifications/read',
         ].includes(path) ||
-        (path.startsWith('/tournaments') && path !== '/tournaments/{id}/start');
+        path.startsWith('/tournaments') ||
+        path.startsWith('/matches');
       assert.equal(
         item['x-implementation-status'],
         implemented ? 'implemented' : 'planned',
@@ -269,6 +298,26 @@ test('contrato identidad: tipos de petición generados conservan campos writeOnl
   };
   assert.equal(login.password, registration.password);
   assert.equal(reset.token.length, 43);
+});
+
+test('contrato Fase 7: grupos y siembra públicos no filtran identidad privada ni membresías', () => {
+  for (const name of ['GroupStageView', 'GroupSeeding']) {
+    const actual = fields(schema(name));
+    for (const forbidden of [
+      'email',
+      'password',
+      'passwordHash',
+      'refreshToken',
+      'sessionId',
+      'memberIds',
+      'evidence',
+      'report',
+      'dispute',
+      'reason',
+    ]) {
+      assert.ok(!actual.includes(forbidden), `${name} expone ${forbidden}`);
+    }
+  }
 });
 
 test('contrato identidad: CSRF en mutaciones y refresh solo mediante cookies separadas', () => {
@@ -370,7 +419,16 @@ test('contrato identidad: declarar operaciones planned no las implementa ni modi
   const database = {
     query: async () => ({ rows: [{ '?column?': 1 }] }),
   } as unknown as Pick<Pool, 'query'>;
-  const app = createApp(loadConfig(), database);
+  const app = createApp(
+    loadConfig({
+      NODE_ENV: 'test',
+      CORS_ORIGINS: 'http://localhost:8100',
+      DATABASE_URL: 'postgresql://localhost:1/unused_contract_database',
+      SMTP_HOST: 'localhost',
+      SMTP_FROM: 'contrato@fcmatch.test',
+    }),
+    database,
+  );
   await request(app).get('/api/v1/health').expect(200);
   for (const [path, methods] of Object.entries(contract.paths)) {
     for (const [method, item] of operationEntries(methods)) {

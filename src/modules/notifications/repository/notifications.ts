@@ -13,6 +13,13 @@ const columns = `id, type, target,
   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "updatedAt"`;
 
 export class NotificationsRepository implements NotificationStore {
+  async refreshReport(client: PoolClient, event: NotificationEvent) {
+    await client.query(
+      `UPDATE fcmatch.notifications SET read_at=COALESCE(read_at,clock_timestamp()),deleted_at=clock_timestamp() WHERE user_id=ANY($1::uuid[]) AND type='result_reported' AND target=$2::jsonb AND event_key<>$3 AND deleted_at IS NULL`,
+      [event.recipientIds, JSON.stringify(event.target), event.eventKey],
+    );
+    await this.insert(client, event);
+  }
   async list(
     client: PoolClient,
     userId: string,

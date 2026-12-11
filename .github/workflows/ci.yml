@@ -15,7 +15,7 @@ jobs:
           POSTGRES_PASSWORD: ci-only-password
           POSTGRES_DB: fcmatch
         ports:
-          - 5432:5432
+          - 5546:5432
         options: >-
           --health-cmd "pg_isready -U fcmatch"
           --health-interval 5s --health-timeout 5s --health-retries 10
@@ -36,7 +36,7 @@ jobs:
       - name: Preparar bases aisladas y entorno efímero
         run: node scripts/prepare-ci.mjs
         env:
-          DATABASE_URL: postgresql://fcmatch:ci-only-password@localhost:5432/fcmatch
+          DATABASE_URL: postgresql://fcmatch:ci-only-password@127.0.0.1:5546/fcmatch
       - run: npm run db:migrate
       - run: npm run api:generate
       - run: git diff --exit-code -- src/shared/api

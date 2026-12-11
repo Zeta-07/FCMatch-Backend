@@ -40,6 +40,10 @@ export const notificationEvent = z
       'match_disputed',
       'round_started',
       'phase_started',
+      'participation_ended',
+      'participation_expelled',
+      'participation_withdrawn',
+      'participation_disqualified',
       'friend_request',
       'tournament_invitation',
     ]),
@@ -47,17 +51,24 @@ export const notificationEvent = z
     recipientIds: z.array(notificationId),
   })
   .superRefine((event, context) => {
+    const participation =
+      event.type === 'participation_ended' ||
+      event.type === 'participation_expelled' ||
+      event.type === 'participation_withdrawn' ||
+      event.type === 'participation_disqualified';
     const kind =
       event.type === 'friend_request' || event.type === 'tournament_invitation'
         ? event.type
-        : event.type === 'round_started' || event.type === 'phase_started'
+        : event.type === 'round_started' ||
+            event.type === 'phase_started' ||
+            participation
           ? 'tournament'
           : 'match';
     if (
       event.target.kind !== kind ||
       (kind === 'tournament' &&
         event.target.kind === 'tournament' &&
-        event.target.section !== 'matches')
+        event.target.section !== (participation ? 'overview' : 'matches'))
     )
       context.addIssue({
         code: 'custom',

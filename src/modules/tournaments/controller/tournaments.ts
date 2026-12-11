@@ -85,6 +85,27 @@ export function tournamentsController(
         ),
       );
     },
+    async selfRemoval(req: Request, res: Response) {
+      noQuery(req);
+      res.json(
+        await service.selfRemoval(
+          tournamentsAccess(req),
+          readContext(req),
+          id(req),
+        ),
+      );
+    },
+    async removal(req: Request, res: Response) {
+      noQuery(req);
+      res.json(
+        await service.removal(
+          tournamentsAccess(req),
+          readContext(req),
+          id(req),
+          member(req),
+        ),
+      );
+    },
     async update(req: Request, res: Response) {
       noQuery(req);
       res.json(

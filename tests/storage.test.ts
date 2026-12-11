@@ -60,7 +60,9 @@ test('imágenes: decodifica JPG/PNG/WebP reales sin confiar en extensión o MIME
       .toBuffer();
     const result = await validateAvatar(input, `image/${format}`);
     const metadata = await sharp(result.body).metadata();
-    assert.equal(metadata.format, format);
+    assert.equal(metadata.format, 'webp');
+    assert.equal(result.contentType, 'image/webp');
+    assert.equal(result.extension, 'webp');
     assert.equal(metadata.exif, undefined);
     assert.equal(metadata.icc, undefined);
     await assert.rejects(validateAvatar(input, 'image/svg+xml'), {
