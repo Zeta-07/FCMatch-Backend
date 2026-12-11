@@ -14,6 +14,10 @@ import { emptySchema } from '../dto/sessions.js';
 import { unauthenticated } from '../service/access-token.js';
 import { createBrowserCsrf } from '../../../shared/middleware/browser-csrf.js';
 import { ApiError } from '../../../shared/errors/api-error.js';
+import {
+  avatarCropSchema,
+  type AvatarCrop,
+} from '../../../shared/storage/image-processing.js';
 
 let uploads = 0;
 export const NUMERIC_PROFILE_MEDIA = 'application/vnd.fcmatch.identity.v2+json';
@@ -39,7 +43,7 @@ function access(req: Request) {
 }
 export function readAvatar(
   req: Request,
-): Promise<{ bytes: Buffer; mime: string }> {
+): Promise<{ bytes: Buffer; mime: string; crop?: AvatarCrop }> {
   if (!req.is('multipart/form-data'))
     throw new ApiError(
       415,
@@ -53,8 +57,9 @@ export function readAvatar(
         headers: req.headers,
         limits: {
           files: 1,
-          fields: 0,
-          parts: 2,
+          fields: 1,
+          fieldSize: 256,
+          parts: 3,
           fileSize: AVATAR_MAX_BYTES + 1,
           headerPairs: 20,
         },
@@ -68,6 +73,8 @@ export function readAvatar(
     let failure: ApiError | undefined;
     let bytes: Buffer | undefined;
     let mime = '';
+    let crop: AvatarCrop | undefined;
+    let cropSeen = false;
     let total = 0;
     const invalid = () => {
       failure ??= new ApiError(
@@ -98,6 +105,20 @@ export function readAvatar(
       parser.destroy();
       reject(new ApiError(400, 'BAD_REQUEST', 'Carga interrumpida.'));
     });
+    parser.on('field', (name, value, info) => {
+      if (name !== 'crop' || cropSeen || info.valueTruncated) {
+        invalid();
+        return;
+      }
+      cropSeen = true;
+      try {
+        const result = avatarCropSchema.safeParse(JSON.parse(value));
+        if (!result.success) invalid();
+        else crop = result.data;
+      } catch {
+        invalid();
+      }
+    });
     parser.on('file', (name, file, info) => {
       if (name !== 'file') invalid();
       mime = info.mimeType;
@@ -124,7 +145,7 @@ export function readAvatar(
       if (failure) reject(failure);
       else if (!bytes?.length)
         reject(new ApiError(422, 'VALIDATION_ERROR', 'Falta la imagen.'));
-      else resolve({ bytes, mime });
+      else resolve({ bytes, mime, ...(crop ? { crop } : {}) });
     });
     req.pipe(parser);
   });
@@ -209,7 +230,9 @@ export function profilesController(
       uploads++;
       try {
         const file = await readAvatar(req);
-        res.json(await service.replace(token, proof, file.bytes, file.mime));
+        res.json(
+          await service.replace(token, proof, file.bytes, file.mime, file.crop),
+        );
       } finally {
         uploads--;
       }

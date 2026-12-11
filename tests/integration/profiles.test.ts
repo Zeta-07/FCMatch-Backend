@@ -735,7 +735,16 @@ test('avatares reales: subir/leer/sustituir/borrar en S3 con privacidad y propie
     contentType: 'image/png',
   });
   assert.equal(first.status, 200);
-  assert.equal((await fetch(first.body.url)).status, 200);
+  const downloaded = await fetch(first.body.url);
+  assert.equal(downloaded.status, 200);
+  assert.equal(downloaded.headers.get('content-type'), 'image/webp');
+  assert.match(new URL(first.body.url).pathname, /\.webp$/);
+  const metadata = await sharp(
+    Buffer.from(await downloaded.arrayBuffer()),
+  ).metadata();
+  assert.equal(metadata.format, 'webp');
+  assert.equal(metadata.width, metadata.height);
+  assert.ok(metadata.width! <= 512);
   const unsigned = new URL(first.body.url);
   unsigned.search = '';
   assert.equal((await fetch(unsigned)).status, 403);
@@ -760,6 +769,55 @@ test('avatares reales: subir/leer/sustituir/borrar en S3 con privacidad y propie
   assert.equal((await fetch(second.body.url)).status, 404);
   assert.equal((await f.call('delete', '/users/me/avatar')).status, 204);
   assert.equal((await f.call('get', '/users/me')).body.profile.avatar, null);
+});
+test('avatares reales: crop opcional estricto, formato final y fallo conserva foto anterior', async () => {
+  const f = await fixture();
+  const bytes = await sharp({
+    create: { width: 900, height: 600, channels: 3, background: '#345678' },
+  })
+    .jpeg()
+    .toBuffer();
+  const response = await f
+    .call('put', '/users/me/avatar')
+    .field('crop', JSON.stringify({ left: 100, top: 50, size: 550 }))
+    .attach('file', bytes, {
+      filename: 'source.jpg',
+      contentType: 'image/jpeg',
+    });
+  assert.equal(response.status, 200);
+  const fetched = await fetch(response.body.url);
+  const m = await sharp(Buffer.from(await fetched.arrayBuffer())).metadata();
+  assert.equal(m.format, 'webp');
+  assert.equal(m.width, 512);
+  assert.equal(m.height, 512);
+  for (const value of [
+    '{',
+    '{"left":0,"top":0,"size":0}',
+    '{"left":800,"top":0,"size":550}',
+    '{"left":0,"top":0,"size":100,"height":200}',
+    '{"left":"0","top":0,"size":100}',
+  ]) {
+    const failed = await f
+      .call('put', '/users/me/avatar')
+      .field('crop', value)
+      .attach('file', bytes, {
+        filename: 'source.jpg',
+        contentType: 'image/jpeg',
+      });
+    assert.equal(failed.status, 422);
+    const existing = await fetch(response.body.url);
+    assert.equal(existing.status, 200);
+    await existing.body?.cancel();
+  }
+  const duplicate = await f
+    .call('put', '/users/me/avatar')
+    .field('crop', '{"left":0,"top":0,"size":100}')
+    .field('crop', '{"left":0,"top":0,"size":100}')
+    .attach('file', bytes, {
+      filename: 'source.jpg',
+      contentType: 'image/jpeg',
+    });
+  assert.equal(duplicate.status, 422);
 });
 test('avatares reales: errores de imagen/multipart/CSRF no modifican el perfil', async () => {
   const f = await fixture();

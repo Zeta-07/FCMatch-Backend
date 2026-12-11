@@ -12,6 +12,7 @@ import type { AvatarStorage } from '../../../shared/storage/avatars.js';
 import { ApiError } from '../../../shared/errors/api-error.js';
 import { unauthenticated } from './access-token.js';
 import { validateAvatar } from './avatar-image.js';
+import type { AvatarCrop } from '../../../shared/storage/image-processing.js';
 import { cleanupAvatarObjects } from './avatar-cleanup.js';
 
 const unavailable = () =>
@@ -226,11 +227,12 @@ export class ProfilesService {
     context: BrowserContext,
     bytes: Buffer,
     mime: string,
+    crop?: AvatarCrop,
   ) {
     return this.safe(async () => {
       const storage = this.requiredStorage();
       const snapshot = await this.sessions.authenticate(access, context);
-      const image = await validateAvatar(bytes, mime);
+      const image = await validateAvatar(bytes, mime, crop);
       const key = `avatars/${randomBytes(16).toString('hex')}.${image.extension}`;
       await this.sessions.authorized(access, context, (client, user) =>
         this.repo.reserve(client, user.id, key),

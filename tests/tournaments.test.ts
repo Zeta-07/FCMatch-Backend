@@ -158,11 +158,40 @@ test('torneos DTO: paginación estricta, UUID, códigos y confirmación explíci
       { status: 422 },
     );
   }
-  for (const reason of ['withdrawn', 'expelled', 'disqualified'])
+  for (const reason of ['withdrawn', 'disqualified'])
     assert.deepEqual(parseDto(tournamentRemoval, { reason, confirm: true }), {
       reason,
       confirm: true,
     });
+  assert.deepEqual(
+    parseDto(tournamentRemoval, {
+      reason: 'expelled',
+      confirm: true,
+      explanation: '  Incumplimiento de normas  ',
+    }),
+    {
+      reason: 'expelled',
+      confirm: true,
+      explanation: 'Incumplimiento de normas',
+    },
+  );
+  for (const explanation of [
+    undefined,
+    '',
+    '   ',
+    'x'.repeat(501),
+    'texto\u0000oculto',
+    24,
+  ])
+    assert.throws(
+      () =>
+        parseDto(tournamentRemoval, {
+          reason: 'expelled',
+          confirm: true,
+          explanation,
+        }),
+      { status: 422 },
+    );
   for (const input of [
     { reason: 'active', confirm: true },
     { reason: 'withdrawn', confirm: true, userId: memberId },
@@ -190,11 +219,13 @@ function fixture() {
     advance_mode: 'free',
     start_date: new Date(complete.startDate),
     status: 'open',
+    publication_mode: 'legacy',
     organizer_id: owner,
     invite_code: 'A'.repeat(32),
     created_at: now,
     updated_at: now,
     participant_count: 0,
+    completion_reason: null,
   };
   const members: MemberRow[] = [];
   const calls: string[] = [];
@@ -209,6 +240,7 @@ function fixture() {
       user_id: userId,
       is_participant: isParticipant,
       is_collaborator: isCollaborator,
+      participation_status: isParticipant ? 'active' : 'none',
       status: 'active',
       created_at: now,
       updated_at: now,
@@ -323,6 +355,81 @@ function fixture() {
     },
   };
 }
+
+test('A3 servicio: borrador explícito completo persiste hasta publicación y legado sigue compatible', async () => {
+  const f = fixture();
+  const draft = await f.service.create('synthetic', context, {
+    ...complete,
+    publication: 'draft',
+  });
+  assert.equal(draft.status, 'draft');
+  assert.equal(f.row.publication_mode, 'explicit');
+  assert.equal(
+    (
+      await f.service.update('synthetic', context, draft.id, {
+        name: 'Nueva edición',
+      })
+    ).status,
+    'draft',
+  );
+  await assert.rejects(f.service.start('synthetic', context, draft.id), {
+    status: 409,
+  });
+  assert.equal(
+    (
+      await f.service.update('synthetic', context, draft.id, {
+        publication: 'open',
+      })
+    ).status,
+    'open',
+  );
+  await assert.rejects(
+    f.service.update('synthetic', context, draft.id, { publication: 'draft' }),
+    { status: 409 },
+  );
+  const legacy = fixture();
+  const old = await legacy.service.create('synthetic', context, {});
+  assert.equal(
+    (await legacy.service.update('synthetic', context, old.id, complete))
+      .status,
+    'open',
+  );
+  assert.equal(legacy.row.publication_mode, 'legacy');
+});
+
+test('A3 servicio: borrador explícito incompleto no se autopublica al completarse', async () => {
+  const f = fixture();
+  const t = await f.service.create('synthetic', context, {
+    publication: 'draft',
+  });
+  await assert.rejects(
+    f.service.update('synthetic', context, t.id, { publication: 'open' }),
+    { status: 422 },
+  );
+  await assert.rejects(
+    f.service.create('synthetic', context, { publication: 'open' }),
+    { status: 422 },
+  );
+  await assert.rejects(
+    f.service.create('synthetic', context, {
+      ...complete,
+      publication: 'cancelled' as 'draft',
+    }),
+    { status: 422 },
+  );
+  assert.equal(
+    (await f.service.update('synthetic', context, t.id, complete)).status,
+    'draft',
+  );
+  assert.equal(
+    (
+      await f.service.update('synthetic', context, t.id, {
+        publication: 'open',
+      })
+    ).status,
+    'open',
+  );
+});
 
 test('torneos servicio: incompleto es draft y configuración válida abre sin inscribir owner', async () => {
   const f = fixture();
@@ -529,9 +636,17 @@ test('torneos servicio: no reduce cupo; formato preinicio válido puede cambiar 
   );
 });
 
-test('torneos servicio: colaborador sin participar conserva ambos indicadores independientes', async () => {
+test('torneos servicio: rechaza nueva asignación no jugadora y conserva colaborador histórico', async () => {
   const f = fixture();
   const member = f.addMember(randomUUID(), false, false);
+  await assert.rejects(
+    f.service.collaborator('synthetic', context, f.row.id, member.id, {
+      enabled: true,
+    }),
+    { status: 409 },
+  );
+  // A pre-existing non-playing collaborator is grandfathered, not revoked.
+  member.is_collaborator = true;
   const enabled = await f.service.collaborator(
     'synthetic',
     context,

@@ -65,6 +65,15 @@ function phaseEvent(input: z.infer<typeof phaseInput>): NotificationEvent {
   };
 }
 // No pool/transaction is created here: the domain producer supplies its own client.
+export async function refreshReportNotification(
+  client: PoolClient,
+  event: NotificationEvent,
+) {
+  const valid = parseDto(notificationEvent, event);
+  if (valid.type !== 'result_reported')
+    throw new Error('Evento de reporte requerido.');
+  await new NotificationsRepository().refreshReport(client, valid);
+}
 export function emit(
   client: PoolClient,
   event: NotificationEvent,

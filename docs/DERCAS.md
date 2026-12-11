@@ -1,5 +1,16 @@
 # DERCAS – Plataforma web y móvil para la gestión y organización de torneos de FC Mobile
 
+> Enmienda autorizada por el propietario — 02/12/2026, Backend antes de publicar Fase 5:
+> nuevas cargas y sustituciones de reporte requieren **exactamente una** imagen PNG/JPEG/WebP estática.
+> Las lecturas históricas conservan hasta dos evidencias y sus formatos originales.
+> Nuevos avatares y evidencias se almacenan únicamente como WebP optimizado;
+> avatar cuadrado <=512 px (calidad 80), evidencia completa <=1920 px (calidad 90), sin ampliar.
+> Recorte de avatar opcional validado en backend; sin editor en esta entrega.
+> Esta enmienda sustituye exclusivamente la cantidad y formatos de carga de §6.3;
+> no cambia permisos, auditoría, disputas, plazos ni retención. Especificación y
+> transición de clientes: `docs/imagenes-webp-fase-5.md`. Copias externas y AGENTS
+> todavía contienen la redacción histórica; sincronizarlas en la adaptación posterior autorizada.
+
 Documento de Especificación de Requisitos, Condiciones y Alcance del Sistema. Versión 1.1 – 04/11/2026 (incorpora la WebAdmin, la Web Cliente como aplicación propia y los estándares de interfaz e identidad visual). Fuentes: «registro\_acuerdos\_proyecto\_fc\_mobile.md» y «Arquitectura y decisiones técnicas confirmadas». Este documento es la referencia para elaborar el AGENTS.md.
 
 ## 1. Introducción
@@ -72,6 +83,7 @@ Todos los cálculos de torneo (calendarios, tablas, cuadros, desempates) se hace
 | Ver tablas, llaves, resultados confirmados | Sí | Sí | Sí | Sí (con enlace) |
 
 - Los permisos son **por torneo**; se verifican en el backend en cada operación.
+- Precisión autorizada 05/12/2026: se persisten el estado y las transiciones de participación independientemente del rol administrativo. Un organizador o colaborador que se retira voluntariamente sigue administrando, pero no es jugador activo ni ocupa cupo; se identifica como retirado incluso sin partidos asignados. Nuevas asignaciones de colaboradores solo a jugadores activos. El retiro posterior no revoca el permiso ni borra membresías históricas; colaboradores existentes no se revocan automáticamente. Esta ampliación se registra solo en Backend por el alcance autorizado.
 - Un moderador también puede participar. Si reporta su partido no puede confirmarlo (lo confirma su rival). En disputas de un partido donde juega un moderador, decide otro moderador.
 - Si los dos jugadores son los únicos moderadores, el organizador designa a un **tercero de confianza temporal**, con permiso exclusivo de ver evidencias y resolver esa disputa.
 - Los colaboradores comparten un único perfil operativo y no pueden cambiar estructura o reglas, gestionar colaboradores, ni cancelar o eliminar el torneo.
@@ -130,6 +142,15 @@ Ver sección 6.
 - Eliminatorias: semifinales y final (4) o cuartos, semifinales y final (8), todas a ida y vuelta.
 - Emparejamiento: 1.º vs último, 2.º vs penúltimo, etc.
 
+#### Ampliación aprobada por el propietario — 04/12/2026 (Fase 6 Backend)
+
+- Las 4 u 8 plazas se fijan según los participantes al iniciar la Liga y no se recalculan por retiros o descalificaciones. Los retirados y descalificados no clasifican.
+- Con menos elegibles que plazas se conservan las plazas y se asignan pases directos a los mejores clasificados utilizando el motor eliminatorio compartido. Excepción: con dos elegibles se disputa directamente la final a ida y vuelta; con uno se declara campeón sin generar partidos ni resultados; con ninguno se finaliza sin campeón, registrando el motivo.
+- Se conservan todos los resultados confirmados, el historial y la auditoría.
+- En el criterio de enfrentamientos directos, tres o más empatados se ordenan mediante minitabla de puntos, diferencia de goles y goles a favor. Si queda un empate parcial, se recalcula solo entre quienes continúan empatados. Si el subconjunto no se reduce, no se repite indefinidamente: se usa el sorteo determinista persistido y auditable cuando los criterios deportivos no resuelven el empate. Se mantiene el orden general de criterios de la sección 5.4.
+
+Esta ampliación está autorizada para Backend; su sincronización documental hacia otros repositorios queda pendiente porque la tarea prohíbe modificarlos.
+
 ### 5.2 Eliminación directa pura (8–64)
 
 - Cuadro de eliminación directa; si no es potencia de dos se asignan *byes* automáticamente a las mejores siembras.
@@ -140,10 +161,21 @@ Ver sección 6.
 
 - Reparto aleatorio en grupos de 3 o 4, con diferencia de tamaño mínima (nunca grupos menores de 3). El organizador puede modificarlos antes de iniciar.
 - Todos contra todos dentro del grupo; clasifican los 2 primeros de cada grupo.
-- Los clasificados se ordenan por puntos, diferencia de goles y goles a favor. El organizador revisa y valida la siembra antes de generar el cuadro (que se crea al terminar los grupos).
+- Los clasificados se ordenan por los criterios aprobados de grupo y normalización entre grupos. Al cerrar todos los grupos se congela la clasificación y se genera el cuadro automáticamente (A4), sin validación manual del organizador.
 - Si no se completa un cuadro de 4, 8 o 16, se asignan *byes*.
 - Primera ronda: primeros contra segundos de otros grupos, evitando choques del mismo grupo cuando sea matemáticamente posible.
 - Eliminatorias a ida y vuelta, incluida la final.
+
+#### Ampliación aprobada por el propietario — 04/12/2026 (Fase 7 Backend)
+
+- Se utiliza el menor número de grupos compatible con tamaños 3–4: para 8–32 inscritos, `ceil(inscritos / 4)`, con diferencia máxima de un participante. Clasifican hasta dos elegibles por grupo; no se trasladan plazas de un grupo a otro.
+- Dentro de cada grupo se conservan los puntos y criterios de tabla originales y la minitabla/sorteo aprobados en Fase 6. Para comparar clasificados entre grupos, se usan puntos por partido computable, diferencia de goles por partido computable y goles a favor por partido computable, en ese orden. No se cuentan los partidos excluidos por retiro. Las comparaciones son racionales exactas, sin redondeos; con cero partidos computables los tres valores son cero, sin inventar encuentros.
+- Los primeros tienen prioridad para los pases directos; dentro de cada puesto se aplican los criterios normalizados y luego el sorteo persistido. La asignación a la primera ronda evita el mismo grupo cuando sea posible y prefiere puestos opuestos; admite cruces entre puestos iguales cuando no puedan cumplirse todas las preferencias. El resultado es determinista y se audita al generar el cuadro automáticamente (A4).
+- Al terminar todos los grupos se congelan tablas y clasificados. A4 sustituye la validación manual aprobada anteriormente por generación automática y atómica del cuadro. Un retiro o descalificación posterior no promueve terceros ni recalcula la tabla cerrada; con cuadro generado aplica W.O.
+- Se conserva el tamaño de cuadro previsto al iniciar según los dos clasificados por grupo (4, 8 o 16), con pases directos por vacantes. Con dos elegibles se disputa la final automáticamente; con uno se declara campeón sin partidos eliminatorios y con ninguno se finaliza sin campeón, registrando el motivo. No se generan cuadros inexistentes.
+- Resultados confirmados, historia y auditoría permanecen inmutables. Los retiros durante eliminatorias se resuelven por W.O. como en Fases 5–6.
+
+La sincronización de esta ampliación a Contexto y otros repositorios queda pendiente: esta tarea autoriza modificaciones exclusivamente en Backend.
 
 ### 5.4 Reglas comunes
 
@@ -160,9 +192,13 @@ Ver sección 6.
 
 ### 5.6 Estados del torneo
 
-**Borrador** (configuración incompleta) → **Abierto** (inscripciones, al guardar la configuración válida) → **En curso** (al iniciar) → **Finalizado** (automático). **Cancelado** lo establece solo el organizador. Todos los cambios son automáticos salvo la cancelación.
+**Borrador** (configuración parcial o completa sin publicar) → **Abierto** (inscripciones) → **En curso** (al iniciar) → **Finalizado** (automático). **Cancelado** lo establece solo el organizador.
+
+Precisión A3 autorizada 05/12/2026: el organizador puede guardar con `publication=draft` y publicar explícitamente con `publication=open`, conservando la configuración válida necesaria para publicar e iniciar. La intención de publicación es una operación de ciclo de vida, no otra regla configurable de competición. En modo explícito, completar o editar un borrador no abre inscripciones. Por compatibilidad, clientes que nunca envían este campo mantienen la apertura automática anterior al completar sus borradores legados. Una vez adoptado el modo explícito, se persiste y no se vuelve implícitamente al legado; un torneo abierto no vuelve a borrador. Sin inscripción, vista pública o inicio de borradores, ni relajación del mínimo para iniciar. Esta ampliación queda solo en Backend por alcance.
 
 ### 5.7 Retiro, expulsión y descalificación
+
+- Precisión A2 autorizada 05/12/2026 (solo Backend): toda baja exitosa en Abierto o En curso registra auditoría de torneo con responsable, afectado, categoría, explicación cuando corresponda, fecha y consecuencias reales. Expulsar (`expelled`) requiere explicación de 1–500 caracteres tras recortar espacios y confirmación explícita; retiro y descalificación conservan sus reglas y admiten explicación opcional. Se notifica dentro de la misma transacción al afectado y a rivales activos directamente afectados, sin motivos ni datos privados en el aviso. Se preservan resultados confirmados, auditorías por partido e historial de participación A1. No se habilitan bajas en Borrador, Finalizado ni Cancelado. La sincronización fuera de Backend sigue pendiente por alcance.
 
 - **Liga y fase de grupos:** los partidos jugados permanecen en el historial; sus resultados y puntos dejan de contar para la tabla; los pendientes se cancelan y desaparecen del calendario; no se crean marcadores ni puntos ficticios.
 - **Eliminatorias:** el rival avanza por W.O.; los partidos jugados conservan su resultado real; no se inventan marcadores.
@@ -172,7 +208,9 @@ Ver sección 6.
 
 ### 6.1 Generación
 
-Al iniciar el torneo se generan automáticamente todas las jornadas y partidos de la fase regular (Grupos: calendario de cada grupo). El cuadro eliminatorio se genera al iniciar (eliminación directa) o al validar la siembra tras los grupos.
+Al iniciar el torneo se generan automáticamente todas las jornadas y partidos de la fase regular (Grupos: calendario de cada grupo). El cuadro eliminatorio se genera al iniciar (eliminación directa) o al completarse la fase regular (Liga/Grupos), sin aprobación manual (A4).
+
+Precisión A4 autorizada 06/12/2026: el último resultado o baja que complete todos los grupos confirma/cancela los pendientes según las reglas vigentes, congela clasificación y genera eliminatorias en una misma transacción con auditoría de sistema y notificaciones deduplicadas. La recuperación periódica `groups_advancement` procesa torneos anteriores en `awaiting_validation` bajo lock del torneo y revalida fase completa, formato, estado y elegibilidad; no reconstruye tablas congeladas ni promueve terceros. Cancelados/finalizados no se reactivan. El endpoint antiguo de validación queda obsoleto e idempotente por compatibilidad, no es requisito ni aprobación. Migración de estructura exclusivamente; no se ejecuta lógica competitiva sobre personal/demo al migrar.
 
 ### 6.2 Estados del partido
 
@@ -180,7 +218,7 @@ Al iniciar el torneo se generan automáticamente todas las jornadas y partidos d
 
 ### 6.3 Reporte
 
-- Cualquiera de los dos participantes puede reportar marcador con **1 o 2 imágenes obligatorias** (JPG, JPEG, PNG; sin video).
+- Cualquiera de los dos participantes puede reportar marcador con **exactamente una imagen obligatoria** (JPG/JPEG, PNG o WebP estática; sin video), también al editar. Los reportes históricos conservan sus dos evidencias si las tenían. Las nuevas imágenes se almacenan optimizadas como WebP según la enmienda del 02/12/2026.
 - Las evidencias son visibles solo para los dos participantes y los moderadores autorizados; nunca para espectadores ni otros participantes.
 - El rival recibe notificación y puede **confirmar** o **disputar** (indicando un motivo breve).
 - Si no actúa en **24 horas** desde el reporte, el resultado se confirma automáticamente.
@@ -304,7 +342,7 @@ Todas son idempotentes y registran su ejecución.
 
 Se documentan para que el agente las respete y el usuario pueda corregirlas:
 
-1. Borrador pasa a Abierto automáticamente al guardar una configuración válida.
+1. A3: Borrador pasa a Abierto por intención explícita de publicación. La apertura automática al completar configuración se conserva únicamente como compatibilidad del modo legado (ver 5.6).
 2. La edición de un reporte reinicia el plazo de 24 horas.
 3. Los registros directos de moderadores no exigen evidencia y quedan confirmados de inmediato; solo pueden corregirse mientras no estén confirmados.
 4. Criterios de desempate más allá de puntos, diferencia y goles a favor (resultado directo y sorteo registrado).

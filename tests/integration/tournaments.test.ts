@@ -22,6 +22,8 @@ import {
 import { createPasswordCrypto } from '../../src/modules/users/service/password.js';
 import { TournamentsRepository } from '../../src/modules/tournaments/repository/tournaments.js';
 import { TournamentsService } from '../../src/modules/tournaments/service/tournaments.js';
+import { MatchesService } from '../../src/modules/matches/service/matches.js';
+import { MatchesRepository } from '../../src/modules/matches/repository/matches.js';
 import { NotificationsRepository } from '../../src/modules/notifications/repository/notifications.js';
 import { NotificationsService } from '../../src/modules/notifications/service/notifications.js';
 
@@ -59,7 +61,7 @@ const complete = {
   startDate: '2099-01-01T00:00:00.000Z',
 } as const;
 
-async function fixture() {
+async function fixture(competition = false) {
   const config = loadIdentityConfig(
     {
       ...base,
@@ -99,6 +101,10 @@ async function fixture() {
     new TournamentsRepository(pool),
     sessions,
   );
+  const matches = competition
+    ? new MatchesService(new MatchesRepository(pool), sessions, service, null)
+    : undefined;
+  if (matches) service.configureCompetition(matches);
   const notifications = new NotificationsService(
     new NotificationsRepository(),
     sessions,
@@ -113,6 +119,7 @@ async function fixture() {
       sessions,
       tournaments: service,
       notifications,
+      ...(matches ? { matches } : {}),
     },
   );
   const userIds: string[] = [];
@@ -169,15 +176,22 @@ async function fixture() {
       path = '',
       csrf = true,
     ) {
+      return api(method, `/tournaments${path}`, csrf);
+    }
+    function api(
+      method: 'get' | 'post' | 'patch' | 'put',
+      path: string,
+      csrf = true,
+    ) {
       const agent = request(app);
-      const result = agent[method](`/api/v1/tournaments${path}`)
+      const result = agent[method](`/api/v1${path}`)
         .set('Origin', config.webOrigin)
         .set('Authorization', `Bearer ${accessToken}`)
         .set('Cookie', cookies);
       if (csrf) result.set('X-CSRF-Token', bootstrap.body.csrfToken);
       return result;
     }
-    return { id, accessToken, context, req };
+    return { id, accessToken, context, req, api };
   }
   return {
     app,
@@ -191,6 +205,26 @@ async function fixture() {
         [userIds],
       );
       const ids = owned.rows.map((row) => row.id);
+      if (
+        (
+          await pool.query(
+            'SELECT 1 FROM fcmatch.stages WHERE tournament_id=ANY($1::uuid[]) LIMIT 1',
+            [ids],
+          )
+        ).rowCount
+      )
+        return;
+      // Audited synthetic scenarios remain exclusively in _test: never disable
+      // append-only audit guards to clean a fixture.
+      if (
+        (
+          await pool.query(
+            'SELECT 1 FROM fcmatch.audit_log WHERE tournament_id=ANY($1::uuid[]) LIMIT 1',
+            [ids],
+          )
+        ).rowCount
+      )
+        return;
       const cleanup = await pool.connect();
       try {
         await cleanup.query('BEGIN');
@@ -480,6 +514,535 @@ async function memberId(owner: Actor, tournamentId: string, userId: string) {
   return row.rows[0]!.id;
 }
 
+for (const format of ['league', 'groups', 'knockout'] as const)
+  test(`A3 HTTP ${format}: borrador completo privado, publicación explícita e inicio validado`, async () => {
+    const f = await fixture(true);
+    try {
+      const owner = await f.user(),
+        player = await f.user();
+      const t = await create(owner, {
+        ...complete,
+        format,
+        advanceMode: format === 'knockout' ? null : 'free',
+        publication: 'draft',
+      });
+      const path = `/${t.id}`;
+      assert.equal(t.status, 'draft');
+      assert.equal((await owner.req('get', path)).body.name, complete.name);
+      assert.equal(
+        (
+          await pool.query(
+            'SELECT publication_mode FROM fcmatch.tournaments WHERE id=$1',
+            [t.id],
+          )
+        ).rows[0].publication_mode,
+        'explicit',
+      );
+      await request(f.app)
+        .get(`/api/v1/tournaments/join/${t.inviteCode}`)
+        .expect(404);
+      await request(f.app)
+        .get(`/api/v1/tournaments/spectate/${t.inviteCode}`)
+        .expect(404);
+      await owner.req('post', `${path}/start`).send({}).expect(409);
+      assert.equal((await join(player, t)).status, 409);
+      await player.req('get', path).expect(404);
+      await player.req('patch', path).send({ publication: 'open' }).expect(403);
+      await owner
+        .req('patch', path, false)
+        .send({ publication: 'open' })
+        .expect(403);
+      await owner
+        .req('patch', path)
+        .send({ name: 'Edición sin publicar' })
+        .expect(200);
+      assert.equal((await owner.req('get', path)).body.status, 'draft');
+      assert.equal(
+        (
+          await pool.query(
+            'SELECT count(*)::int AS n FROM fcmatch.matches WHERE tournament_id=$1',
+            [t.id],
+          )
+        ).rows[0].n,
+        0,
+      );
+      const opened = await owner
+        .req('patch', path)
+        .send({ publication: 'open' })
+        .expect(200);
+      assert.equal(opened.body.status, 'open');
+      assert.equal(opened.body.participantCount, 0);
+      await owner.req('patch', path).send({ publication: 'draft' }).expect(409);
+      assert.equal((await join(player, t)).status, 200);
+      await owner.req('post', `${path}/start`).send({}).expect(422);
+      for (let n = 1; n < 8; n++)
+        assert.equal((await join(await f.user(), t)).status, 200);
+      await owner.req('post', `${path}/start`).send({}).expect(200);
+      await owner.req('patch', path).send({ publication: 'open' }).expect(409);
+      assert.ok(
+        (
+          await pool.query(
+            'SELECT 1 FROM fcmatch.matches WHERE tournament_id=$1',
+            [t.id],
+          )
+        ).rowCount,
+      );
+    } finally {
+      await f.close();
+    }
+  });
+
+test('A3 HTTP: publicación incompleta o inválida no abre ni modifica el borrador', async () => {
+  const f = await fixture();
+  try {
+    const owner = await f.user();
+    await owner.req('post').send({ publication: 'open' }).expect(422);
+    for (const publication of [null, true, 'published', 'cancelled'])
+      await owner
+        .req('post')
+        .send({ ...complete, publication })
+        .expect(422);
+    const t = await create(owner, { publication: 'draft' });
+    await owner
+      .req('patch', `/${t.id}`)
+      .send({ publication: 'open' })
+      .expect(422);
+    assert.equal((await owner.req('get', `/${t.id}`)).body.status, 'draft');
+    await owner.req('patch', `/${t.id}`).send(complete).expect(200);
+    assert.equal((await owner.req('get', `/${t.id}`)).body.status, 'draft');
+  } finally {
+    await f.close();
+  }
+});
+
+test('A3 HTTP: publicación y edición incompleta concurrentes conservan la validación', async () => {
+  const f = await fixture();
+  try {
+    const owner = await f.user();
+    const t = await create(owner, { ...complete, publication: 'draft' }),
+      path = `/${t.id}`;
+    const [publish, clear] = await Promise.all([
+      owner.req('patch', path).send({ publication: 'open' }),
+      owner.req('patch', path).send({ name: null }),
+    ]);
+    const current = (await owner.req('get', path)).body;
+    if (publish.status === 200) {
+      assert.equal(clear.status, 409);
+      assert.equal(current.status, 'open');
+      assert.equal(current.name, complete.name);
+    } else {
+      assert.equal(publish.status, 422);
+      assert.equal(clear.status, 200);
+      assert.equal(current.status, 'draft');
+      assert.equal(current.name, null);
+    }
+    assert.equal(current.participantCount, 0);
+    assert.equal(
+      (
+        await pool.query(
+          'SELECT publication_mode FROM fcmatch.tournaments WHERE id=$1',
+          [t.id],
+        )
+      ).rows[0].publication_mode,
+      'explicit',
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test('A3 HTTP: MATCH_BLOCKED distingue acciones, no bloquea consultas ni oculta permisos', async () => {
+  const f = await fixture(true);
+  try {
+    const owner = await f.user(),
+      players = [];
+    const t = await create(owner, {
+      ...complete,
+      format: 'knockout',
+      advanceMode: null,
+    });
+    for (let n = 0; n < 8; n++) {
+      const actor = await f.user();
+      players.push(actor);
+      await join(actor, t);
+    }
+    await owner.req('post', `/${t.id}/start`).send({}).expect(200);
+    const blocked = (
+      await pool.query(
+        "SELECT * FROM fcmatch.matches WHERE tournament_id=$1 AND status='blocked' ORDER BY leg LIMIT 1",
+        [t.id],
+      )
+    ).rows[0];
+    const actor = players.find((p) => p.id === blocked.home_id)!;
+    const unrelated = players.find(
+      (p) => p.id !== blocked.home_id && p.id !== blocked.away_id,
+    )!;
+    const path = `/matches/${blocked.id}`;
+    const result = await actor
+      .api('post', `${path}/report`)
+      .send({})
+      .expect(409);
+    assert.equal(result.body.error.code, 'MATCH_BLOCKED');
+    assert.match(result.body.error.message, /bloqueado.*previos/u);
+    assert.deepEqual(result.body.error.details, []);
+    assert.equal(
+      (await actor.api('patch', `${path}/report`).send({}).expect(409)).body
+        .error.code,
+      'MATCH_BLOCKED',
+    );
+    assert.equal(
+      (
+        await actor
+          .api('post', `${path}/confirm`)
+          .send({ version: 999 })
+          .expect(409)
+      ).body.error.code,
+      'MATCH_BLOCKED',
+    );
+    assert.equal(
+      (
+        await actor
+          .api('post', `${path}/dispute`)
+          .send({ version: 999, reason: 'No corresponde' })
+          .expect(409)
+      ).body.error.code,
+      'MATCH_BLOCKED',
+    );
+    assert.equal(
+      (
+        await owner
+          .api('put', `${path}/result`)
+          .send({ homeScore: 1, awayScore: 0 })
+          .expect(409)
+      ).body.error.code,
+      'MATCH_BLOCKED',
+    );
+    await unrelated
+      .api('post', `${path}/confirm`)
+      .send({ version: 1 })
+      .expect(403);
+    assert.equal(
+      (await actor.api('get', path).expect(200)).body.status,
+      'blocked',
+    );
+    await owner.api('get', `${path}/audit`).expect(200);
+    const pending = (
+      await pool.query(
+        "SELECT * FROM fcmatch.matches WHERE tournament_id=$1 AND status='pending' LIMIT 1",
+        [t.id],
+      )
+    ).rows[0];
+    const pendingActor = players.find((p) => p.id === pending.home_id)!;
+    assert.equal(
+      (
+        await pendingActor
+          .api('post', `/matches/${pending.id}/confirm`)
+          .send({ version: 999 })
+          .expect(409)
+      ).body.error.code,
+      'MATCH_STATE_CONFLICT',
+    );
+    assert.equal(
+      (
+        await pool.query(
+          'SELECT count(*)::int AS n FROM fcmatch.match_reports WHERE match_id=$1',
+          [blocked.id],
+        )
+      ).rows[0].n,
+      0,
+    );
+    assert.equal(
+      (
+        await pool.query(
+          'SELECT count(*)::int AS n FROM fcmatch.audit_log WHERE match_id=$1',
+          [blocked.id],
+        )
+      ).rows[0].n,
+      0,
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test('bajas A2 HTTP: explicación obligatoria y dos expulsiones concurrentes no duplican auditoría ni aviso', async () => {
+  const f = await fixture();
+  try {
+    const owner = await f.user(),
+      player = await f.user(),
+      other = await f.user();
+    const tournament = await create(owner),
+      path = `/${tournament.id}`;
+    await join(player, tournament);
+    await join(other, tournament);
+    const id = await memberId(owner, tournament.id, player.id);
+    for (const explanation of [
+      undefined,
+      '',
+      '   ',
+      'x'.repeat(501),
+      24,
+      'motivo\u0000oculto',
+    ]) {
+      await owner
+        .req('post', `${path}/members/${id}/removal`)
+        .send({ reason: 'expelled', confirm: true, explanation })
+        .expect(422);
+    }
+    await owner
+      .req('post', `${path}/members/${id}/removal`)
+      .send({ reason: 'expelled', confirm: false, explanation: 'Explicación' })
+      .expect(422);
+    await other
+      .req('post', `${path}/members/${id}/removal`)
+      .send({ reason: 'expelled', confirm: true, explanation: 'Sin permiso' })
+      .expect(403);
+    const responses = await Promise.all(
+      [1, 2].map(() =>
+        owner.req('post', `${path}/members/${id}/removal`).send({
+          reason: 'expelled',
+          confirm: true,
+          explanation: '  Incumplimiento privado  ',
+        }),
+      ),
+    );
+    assert.deepEqual(responses.map((r) => r.status).sort(), [200, 409]);
+    const audits = (
+      await pool.query(
+        "SELECT * FROM fcmatch.audit_log WHERE tournament_id=$1 AND action='tournament_member_removed'",
+        [tournament.id],
+      )
+    ).rows;
+    assert.equal(audits.length, 1);
+    assert.equal(audits[0].actor_id, owner.id);
+    assert.equal(audits[0].data.explanation, 'Incumplimiento privado');
+    const notices = (
+      await pool.query(
+        "SELECT * FROM fcmatch.notifications WHERE type='participation_expelled' AND event_key=$1",
+        [`member-removal:${audits[0].id}`],
+      )
+    ).rows;
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0].user_id, player.id);
+    assert.deepEqual(notices[0].target, {
+      kind: 'tournament',
+      id: tournament.id,
+      section: 'overview',
+    });
+    const view = (await owner.req('get', `${path}/members`)).body;
+    assert.doesNotMatch(JSON.stringify(view), /Incumplimiento|explanation/);
+    assert.equal(
+      view.items.find((m: { id: string }) => m.id === id).participationStatus,
+      'expelled',
+    );
+    // Same maximum length accepted after trimming, without leaking it in response.
+    const otherId = await memberId(owner, tournament.id, other.id);
+    const boundary = await owner
+      .req('post', `${path}/members/${otherId}/removal`)
+      .send({ reason: 'expelled', confirm: true, explanation: 'x'.repeat(500) })
+      .expect(200);
+    assert.ok(!('explanation' in boundary.body));
+  } finally {
+    await f.close();
+  }
+});
+
+test('torneos reales: participación explícita del organizador retirado sin partidos y cupo liberado', async () => {
+  const f = await fixture();
+  try {
+    const owner = await f.user();
+    const tournament = await create(owner);
+    const path = `/${tournament.id}`;
+    const id = await memberId(owner, tournament.id, owner.id);
+    const initial = (await owner.req('get', `${path}/members`)).body.items[0];
+    assert.equal(initial.participationStatus, 'none');
+    assert.equal((await join(owner, tournament)).status, 200);
+    const withdrawn = await owner
+      .req('post', `${path}/members/${id}/removal`)
+      .send({ reason: 'withdrawn', confirm: true })
+      .expect(200);
+    assert.equal(withdrawn.body.participationStatus, 'withdrawn');
+    assert.equal(withdrawn.body.isOrganizer, true);
+    assert.equal(withdrawn.body.isParticipant, false);
+    assert.equal(withdrawn.body.status, 'active');
+    await owner
+      .req('post', `${path}/members/${id}/removal`)
+      .send({ reason: 'withdrawn', confirm: true })
+      .expect(409);
+    assert.equal((await owner.req('get', path)).body.participantCount, 0);
+    const persisted = (
+      await owner.req('get', `${path}/members`)
+    ).body.items.find((m: { id: string }) => m.id === id);
+    assert.equal(persisted.participationStatus, 'withdrawn');
+    assert.equal(
+      (
+        await pool.query(
+          'SELECT count(*)::int AS n FROM fcmatch.matches WHERE tournament_id=$1',
+          [tournament.id],
+        )
+      ).rows[0].n,
+      0,
+    );
+    await owner
+      .req('patch', path)
+      .send({ name: 'Gestiona después de retirarse' })
+      .expect(200);
+    assert.equal((await join(owner, tournament)).status, 200);
+    const history = await pool.query(
+      'SELECT participation_status FROM fcmatch.member_participation_history WHERE member_id=$1 ORDER BY id',
+      [id],
+    );
+    assert.deepEqual(
+      history.rows.map((r) => r.participation_status),
+      ['none', 'active', 'withdrawn', 'active'],
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test('torneos reales: nueva asignación exige jugador activo y no reactiva ni elimina historia', async () => {
+  const f = await fixture();
+  try {
+    const owner = await f.user(),
+      player = await f.user(),
+      outsider = await f.user();
+    const tournament = await create(owner),
+      path = `/${tournament.id}`;
+    assert.equal((await join(player, tournament)).status, 200);
+    const id = await memberId(owner, tournament.id, player.id);
+    // Historical non-playing member, independent from tournament ownership.
+    const nonplayer = (
+      await pool.query(
+        'INSERT INTO fcmatch.tournament_members(tournament_id,user_id) VALUES($1,$2) RETURNING id',
+        [tournament.id, outsider.id],
+      )
+    ).rows[0].id;
+    await owner
+      .req('put', `${path}/members/${nonplayer}/collaborator`)
+      .send({ enabled: true })
+      .expect(409);
+    await assert.rejects(
+      pool.query(
+        'UPDATE fcmatch.tournament_members SET is_collaborator=true WHERE id=$1',
+        [nonplayer],
+      ),
+      { code: '23514' },
+    );
+    const notEnrolled = await f.user();
+    await assert.rejects(
+      pool.query(
+        'INSERT INTO fcmatch.tournament_members(tournament_id,user_id,is_collaborator) VALUES($1,$2,true)',
+        [tournament.id, notEnrolled.id],
+      ),
+      { code: '23514' },
+    );
+    assert.equal(
+      (
+        await pool.query(
+          'SELECT count(*)::int AS n FROM fcmatch.tournament_members WHERE tournament_id=$1 AND user_id=$2',
+          [tournament.id, notEnrolled.id],
+        )
+      ).rows[0].n,
+      0,
+    );
+    await owner
+      .req('put', `${path}/members/${id}/collaborator`)
+      .send({ enabled: true })
+      .expect(200);
+    await player
+      .req('post', `${path}/members/${id}/removal`)
+      .send({ reason: 'withdrawn', confirm: true })
+      .expect(200);
+    await owner
+      .req('put', `${path}/members/${id}/collaborator`)
+      .send({ enabled: false })
+      .expect(200);
+    await owner
+      .req('put', `${path}/members/${id}/collaborator`)
+      .send({ enabled: true })
+      .expect(409);
+    await assert.rejects(
+      pool.query(
+        'UPDATE fcmatch.tournament_members SET is_collaborator=true WHERE id=$1',
+        [id],
+      ),
+      { code: '23514' },
+    );
+    const member = (await owner.req('get', `${path}/members`)).body.items.find(
+      (m: { id: string }) => m.id === id,
+    );
+    assert.equal(member.participationStatus, 'withdrawn');
+    assert.equal(member.isCollaborator, false);
+    assert.equal(member.status, 'active');
+    assert.equal((await owner.req('get', path)).body.participantCount, 0);
+    assert.equal(
+      (
+        await pool.query(
+          'SELECT count(*)::int AS n FROM fcmatch.member_participation_history WHERE member_id=$1',
+          [id],
+        )
+      ).rows[0].n,
+      2,
+    );
+    // Client/SQL cannot overwrite a participation snapshot independently.
+    await pool.query(
+      "UPDATE fcmatch.tournament_members SET participation_status='active' WHERE id=$1",
+      [id],
+    );
+    assert.equal(
+      (
+        await pool.query(
+          'SELECT participation_status FROM fcmatch.tournament_members WHERE id=$1',
+          [id],
+        )
+      ).rows[0].participation_status,
+      'withdrawn',
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test('torneos reales: asignación concurrente con retiro preserva permisos sin promover retirados', async () => {
+  const f = await fixture();
+  try {
+    const owner = await f.user(),
+      player = await f.user();
+    const tournament = await create(owner),
+      path = `/${tournament.id}`;
+    await join(player, tournament);
+    const id = await memberId(owner, tournament.id, player.id);
+    const [assignment, withdrawal] = await Promise.all([
+      owner
+        .req('put', `${path}/members/${id}/collaborator`)
+        .send({ enabled: true }),
+      player
+        .req('post', `${path}/members/${id}/removal`)
+        .send({ reason: 'withdrawn', confirm: true }),
+    ]);
+    assert.equal(withdrawal.status, 200);
+    assert.ok([200, 409].includes(assignment.status));
+    const stored = (await owner.req('get', `${path}/members`)).body.items.find(
+      (m: { id: string }) => m.id === id,
+    );
+    assert.equal(stored.participationStatus, 'withdrawn');
+    assert.equal(stored.isCollaborator, assignment.status === 200);
+    assert.equal((await owner.req('get', path)).body.participantCount, 0);
+    assert.deepEqual(
+      (
+        await pool.query(
+          'SELECT participation_status FROM fcmatch.member_participation_history WHERE member_id=$1 ORDER BY id',
+          [id],
+        )
+      ).rows.map((r) => r.participation_status),
+      ['active', 'withdrawn'],
+    );
+  } finally {
+    await f.close();
+  }
+});
+
 test('torneos reales: colaborador y participante independientes, sin privilegios de organizador', async () => {
   const f = await fixture();
   try {
@@ -507,6 +1070,22 @@ test('torneos reales: colaborador y participante independientes, sin privilegios
     assert.equal(moderatorOnly.isParticipant, false);
     assert.equal(moderatorOnly.isCollaborator, true);
     assert.equal(moderatorOnly.status, 'active');
+    assert.equal(moderatorOnly.participationStatus, 'withdrawn');
+    assert.equal(
+      (
+        await pool.query(
+          'SELECT count(*)::int AS n FROM fcmatch.matches WHERE tournament_id=$1',
+          [tournament.id],
+        )
+      ).rows[0].n,
+      0,
+    );
+    assert.equal((await player.req('get', path)).body.participantCount, 0);
+    // Existing administrative permission is idempotent even after withdrawal.
+    await owner
+      .req('put', `${path}/members/${id}/collaborator`)
+      .send({ enabled: true })
+      .expect(200);
     assert.equal((await player.req('get', path)).status, 200);
     await player.req('patch', path).send({ name: 'No autorizado' }).expect(403);
     await player
@@ -527,6 +1106,15 @@ test('torneos reales: colaborador y participante independientes, sin privilegios
     assert.equal(rejoin.body.member.id, id);
     assert.equal(rejoin.body.member.isCollaborator, true);
     assert.equal(rejoin.body.member.isParticipant, true);
+    assert.equal(rejoin.body.member.participationStatus, 'active');
+    const history = await pool.query(
+      'SELECT participation_status FROM fcmatch.member_participation_history WHERE member_id=$1 ORDER BY id',
+      [id],
+    );
+    assert.deepEqual(
+      history.rows.map((r) => r.participation_status),
+      ['active', 'withdrawn', 'active'],
+    );
     await owner
       .req('put', `${path}/members/${id}/collaborator`)
       .send({ enabled: false })
@@ -623,7 +1211,11 @@ test('torneos reales: retiro propio, expulsión/descalificación por owner y pro
       .expect(403);
     await a
       .req('post', `${path}/members/${aId}/removal`)
-      .send({ reason: 'expelled', confirm: true })
+      .send({
+        reason: 'expelled',
+        confirm: true,
+        explanation: 'Incumplimiento de normas',
+      })
       .expect(403);
     await a
       .req('post', `${path}/members/${aId}/removal`)
@@ -635,7 +1227,11 @@ test('torneos reales: retiro propio, expulsión/descalificación por owner y pro
       .expect(200);
     await owner
       .req('post', `${path}/members/${bId}/removal`)
-      .send({ reason: 'expelled', confirm: true })
+      .send({
+        reason: 'expelled',
+        confirm: true,
+        explanation: 'Incumplimiento de normas',
+      })
       .expect(200);
     await owner
       .req('post', `${path}/members/${cId}/removal`)
@@ -643,7 +1239,11 @@ test('torneos reales: retiro propio, expulsión/descalificación por owner y pro
       .expect(200);
     await owner
       .req('post', `${path}/members/${ownId}/removal`)
-      .send({ reason: 'expelled', confirm: true })
+      .send({
+        reason: 'expelled',
+        confirm: true,
+        explanation: 'Incumplimiento de normas',
+      })
       .expect(409);
     const states = await pool.query<{ status: string }>(
       'SELECT status FROM fcmatch.tournament_members WHERE id=ANY($1::uuid[]) ORDER BY status',
@@ -651,6 +1251,15 @@ test('torneos reales: retiro propio, expulsión/descalificación por owner y pro
     );
     assert.deepEqual(
       states.rows.map((row) => row.status),
+      ['disqualified', 'expelled', 'withdrawn'],
+    );
+    const participation = (
+      await owner.req('get', `${path}/members`)
+    ).body.items.filter((m: { id: string }) => [aId, bId, cId].includes(m.id));
+    assert.deepEqual(
+      participation
+        .map((m: { participationStatus: string }) => m.participationStatus)
+        .sort(),
       ['disqualified', 'expelled', 'withdrawn'],
     );
     assert.equal((await owner.req('get', path)).body.participantCount, 1);
@@ -687,12 +1296,12 @@ test('torneos reales: retiro propio, expulsión/descalificación por owner y pro
   }
 });
 
-test('torneos reales: cancelación confirmada cierra inscripción; start no genera competición ni avisos', async () => {
+test('torneos reales: cancelación confirmada cierra inscripción; sin motor configurado no inicia competición', async () => {
   const f = await fixture();
   try {
     const owner = await f.user();
     const outsider = await f.user();
-    const tournament = await create(owner);
+    const tournament = await create(owner, { ...complete, format: 'groups' });
     const path = `/${tournament.id}`;
     const before = await pool.query(
       'SELECT * FROM fcmatch.tournaments WHERE id=$1',

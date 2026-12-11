@@ -41,6 +41,8 @@ export function tournamentsRoutes(
   router.get('/spectate/:code', controller.spectator);
   router.get('/:id', controller.get);
   router.get('/:id/members', controller.members);
+  router.get('/:id/removal', controller.selfRemoval);
+  router.get('/:id/members/:memberId/removal', controller.removal);
   router.post('/', mutation, json, controller.create);
   router.patch('/:id', mutation, json, controller.update);
   router.post('/:id/join', mutation, json, controller.join);
