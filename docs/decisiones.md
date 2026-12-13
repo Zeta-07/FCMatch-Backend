@@ -1,5 +1,13 @@
 # Decisiones técnicas — Fase 0
 
+## R1 — avisos de bajas y participación independiente — 12/12/2026
+
+- El propietario autoriza sustituir exclusivamente la auto-notificación de retirada de A2: el actor que se retira voluntariamente no se incluye como destinatario. Auditoría y avisos a rivales afectados permanecen en la misma transacción; no se eliminan avisos existentes ni se modifican efectos competitivos.
+- `removalView` usa el estado explícito de participación para reconocer una baja, no el estado administrativo de la membresía. Organizador/colaborador retirados conservan permisos y pueden consultar su baja; participación activa, `none` y `unknown` no se convierten en bajas.
+- Consulta aditiva `GET /tournaments/{id}/removal-notices/{notificationId}`: verifica destinatario y aviso vigente mediante el servicio de notificaciones y lee la auditoría exacta del evento. No consulta la baja propia del rival ni la última baja de otra fecha. Devuelve categoría, contexto (`self`, `organization`, `opponent`), fecha y explicación solo si está autorizada actualmente. Sin identidades/evidencias/claves privadas adicionales. Avisos ajenos, borrados, de otro torneo o sin auditoría válida devuelven 404; los endpoints anteriores siguen compatibles.
+- Sin dependencias circulares: Torneos utiliza una operación interna del servicio Notificaciones; cada repositorio consulta sus propias tablas. No hay migraciones, permisos nuevos, cambios de competición ni limpieza de datos. Tipos generados distribuidos a Web, móvil y AdminWeb; este último no incorpora pantallas ni funciones nuevas.
+- Referencias: precisión R1 en DERCAS; decisiones equivalentes de Frontend/AdminWeb. Entrega local sin push ni merge; no R2. Las actualizaciones disponibles se mantienen fuera del parche focalizado.
+
 ## DT-WS-002 — Despliegue anticipado, entornos y sincronización escalable — 07/12/2026
 
 Decisión del propietario, exclusivamente de planificación. No autoriza contratar servicios, configurar infraestructura, modificar el Backend ni desplegar todavía.

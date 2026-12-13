@@ -1215,7 +1215,9 @@ paths:
         Cada baja exitosa registra una única auditoría de torneo con actor, afectado,
         categoría, explicación y consecuencias; notifica transaccionalmente a los
         jugadores directamente afectados con participation_expelled,
-        participation_withdrawn o participation_disqualified según el motivo. Las
+        participation_withdrawn o participation_disqualified según el motivo. Una
+        retirada voluntaria no genera aviso al propio actor; conserva los avisos
+        a los demás afectados y la auditoría. Las
         filas históricas participation_ended se conservan. Repetir una
         baja ya aplicada devuelve 409 sin duplicar eventos.
         Retiro propio con torneo abierto o en curso; expulsión/descalificación solo
@@ -1308,7 +1310,9 @@ paths:
         del usuario autenticado en ese torneo. Solo el miembro afectado puede
         consultarla. La respuesta es privada, no cacheable y no se incluye en
         listados de participantes ni en vistas de espectadores. Si la membresía
-        sigue activa o no existe una baja auditada, devuelve 404.
+        mantiene participación competitiva activa o no existe una baja auditada,
+        devuelve 404. Una membresía administrativa activa con participación retirada
+        conserva el acceso a su baja.
       security:
         - AccessToken: []
       parameters:
@@ -1327,6 +1331,50 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/TournamentForbidden'
+        '404':
+          $ref: '#/components/responses/TournamentNotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /tournaments/{id}/removal-notices/{notificationId}:
+    get:
+      operationId: getTournamentRemovalNotice
+      tags: [Torneos]
+      x-implementation-status: implemented
+      summary: Consultar la baja exacta vinculada a una notificación propia
+      description: |
+        Solo el destinatario de una notificación vigente puede consultar el aviso.
+        Vincula su evento a la auditoría exacta, no a la última baja propia del lector.
+        El afectado y la organización actualmente autorizada pueden recibir la explicación;
+        los rivales solo reciben categoría, fecha y contexto de destinatario, con explicación nula.
+        No expone identidades, evidencias ni claves internas del evento. Incluye avisos históricos
+        de retirada propia, sin borrarlos; los nuevos retiros voluntarios no notifican al actor.
+        Un aviso ajeno, eliminado, de otro torneo o sin auditoría válida devuelve 404.
+      security:
+        - AccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/TournamentId'
+        - name: notificationId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Contexto del aviso con explicación únicamente si está autorizada.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TournamentRemovalNotice'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
         '404':
           $ref: '#/components/responses/TournamentNotFound'
         '422':
@@ -3605,6 +3653,25 @@ components:
           type: [string, 'null']
           maxLength: 500
           description: Explicación registrada en la auditoría privada; solo para el afectado y responsables autorizados.
+        createdAt:
+          type: string
+          format: date-time
+    TournamentRemovalNotice:
+      type: object
+      additionalProperties: false
+      required: [reason, audience, explanation, createdAt]
+      properties:
+        reason:
+          type: string
+          enum: [withdrawn, expelled, disqualified]
+        audience:
+          type: string
+          enum: [self, organization, opponent]
+          description: Contexto autorizado del destinatario para este evento; no cambia sus permisos.
+        explanation:
+          type: [string, 'null']
+          maxLength: 500
+          description: Nula cuando no existe explicación o el lector es un rival sin permiso de organización.
         createdAt:
           type: string
           format: date-time

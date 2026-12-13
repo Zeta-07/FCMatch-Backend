@@ -14,6 +14,7 @@ import { MatchesService } from '../../src/modules/matches/service/matches.js';
 import { MatchesRepository } from '../../src/modules/matches/repository/matches.js';
 import { NotificationsRepository } from '../../src/modules/notifications/repository/notifications.js';
 import { emit } from '../../src/modules/notifications/service/notifications.js';
+import { removalNoticeCases } from './removal-notice-cases.js';
 import type {
   TournamentFormat,
   RemoveMemberInput,
@@ -150,6 +151,8 @@ async function fixture(
   };
 }
 
+removalNoticeCases(() => fixture('league'), context);
+
 for (const format of ['league', 'groups', 'knockout'] as const)
   for (const started of [false, true])
     for (const reason of ['withdrawn', 'expelled', 'disqualified'] as const)
@@ -248,11 +251,28 @@ for (const format of ['league', 'groups', 'knockout'] as const)
           ).rows;
           assert.deepEqual(
             notifications.map((n) => n.user_id).sort(),
-            [...new Set(effects.affectedPlayerIds)].sort(),
+            [...new Set<string>(effects.affectedPlayerIds)]
+              .filter((uid) => reason !== 'withdrawn' || uid !== actor)
+              .sort(),
           );
-          assert.ok(notifications.some((n) => n.user_id === target));
+          assert.equal(
+            notifications.some((n) => n.user_id === target),
+            reason !== 'withdrawn',
+          );
           assert.ok(!notifications.some((n) => n.user_id === f.owner));
           for (const n of notifications) {
+            const notice = await f.tournaments.removalNotice(
+              n.user_id,
+              context,
+              f.t.id,
+              n.id,
+            );
+            assert.equal(notice.reason, reason);
+            assert.equal(
+              notice.audience,
+              n.user_id === target ? 'self' : 'opponent',
+            );
+            if (n.user_id !== target) assert.equal(notice.explanation, null);
             assert.deepEqual(n.target, {
               kind: 'tournament',
               id: f.t.id,
@@ -286,15 +306,19 @@ for (const format of ['league', 'groups', 'knockout'] as const)
             ),
             { code: '23514' },
           );
-          const own = notifications.find((n) => n.user_id === target)!;
-          await store.markRead(f.c, target, own.id);
-          await store.deleteRead(f.c, target);
+          const own = notifications.find((n) => n.user_id === target);
+          if (own) {
+            await store.markRead(f.c, target, own.id);
+            await store.deleteRead(f.c, target);
+          }
           assert.equal(
             await emit(f.c, {
               type: expectedType,
               eventKey: `member-removal:${audit.id}`,
-              target: own.target,
-              recipientIds: [...effects.affectedPlayerIds, target],
+              target: { kind: 'tournament', id: f.t.id, section: 'overview' },
+              recipientIds: effects.affectedPlayerIds.filter(
+                (uid: string) => reason !== 'withdrawn' || uid !== actor,
+              ),
             }),
             0,
           );
@@ -490,7 +514,7 @@ test('bajas A2: reinscripción permite nueva baja sin confundirla con un reinten
         [player],
       )
     ).rows;
-    assert.equal(new Set(notices.map((n) => n.event_key)).size, 2);
+    assert.equal(new Set(notices.map((n) => n.event_key)).size, 0);
     assert.deepEqual(
       (
         await f.c.query(

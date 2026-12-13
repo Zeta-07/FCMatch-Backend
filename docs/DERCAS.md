@@ -127,6 +127,8 @@ Ver sección 6.
 - **RF-19** Destinatarios: nuevo partido → sus dos participantes; resultado reportado → el rival y los moderadores; confirmación o disputa → participantes implicados y moderadores que deban intervenir; nueva jornada o fase → participantes afectados; invitaciones y solicitudes de amistad → destinatario.
 - **RF-20** Nadie recibe información privada de disputas ajenas. Se evita saturar a moderadores con avisos de generación de partidos (un aviso agrupado por inicio de fase).
 
+**Precisión R1 autorizada — 12/12/2026:** una retirada voluntaria ejecutada por el propio jugador no genera una notificación para ese mismo actor. Conserva la auditoría y todos los avisos a los demás destinatarios afectados según A2; expulsiones y descalificaciones mantienen sus destinatarios. Los avisos históricos no se borran. La consulta de un aviso identifica su evento auditado exacto y al destinatario autenticado: solo el afectado y la organización actualmente autorizada pueden consultar una explicación privada; un rival recibe únicamente el contexto no privado. No se exige explicación para retirarse. El diálogo distingue las categorías, omite explicación y nota de privacidad cuando no hay texto autorizado y ofrece «Ver torneo» sin alterar roles ni navegación.
+
 ### 4.6 Estadísticas (módulo `statistics`)
 
 - **RF-21** Por torneo: máximo goleador, mejor defensa (menos goles recibidos), campeón, subcampeón. Sin métricas adicionales.

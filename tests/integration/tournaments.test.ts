@@ -824,6 +824,16 @@ test('bajas A2 HTTP: explicación obligatoria y dos expulsiones concurrentes no 
     ).rows;
     assert.equal(notices.length, 1);
     assert.equal(notices[0].user_id, player.id);
+    const noticePath = `${path}/removal-notices/${notices[0].id}`;
+    await request(f.app).get(`/api/v1/tournaments${noticePath}`).expect(401);
+    const notice = await player.req('get', noticePath).expect(200);
+    assert.equal(notice.headers['cache-control'], 'no-store');
+    assert.equal(notice.body.reason, 'expelled');
+    assert.equal(notice.body.audience, 'self');
+    assert.equal(notice.body.explanation, 'Incumplimiento privado');
+    await owner.req('get', noticePath).expect(404);
+    await other.req('get', noticePath).expect(404);
+    await player.req('get', `${path}/removal-notices/no-uuid`).expect(422);
     assert.deepEqual(notices[0].target, {
       kind: 'tournament',
       id: tournament.id,
