@@ -80,6 +80,41 @@ export function emit(
 ): Promise<number> {
   return emitWith(new NotificationsRepository(), client, event);
 }
+
+// Boundary for domain readers: never expose event keys in the public inbox.
+export async function removalNotificationAudit(
+  client: PoolClient,
+  userId: string,
+  id: string,
+  tournamentId: string,
+) {
+  const event = await new NotificationsRepository().ownedRemoval(
+    client,
+    userId,
+    id,
+  );
+  const key = event?.event_key.match(/^member-removal:([0-9a-f-]{36})$/i)?.[1];
+  if (
+    !event ||
+    !key ||
+    !notificationId.safeParse(key).success ||
+    ![
+      'participation_ended',
+      'participation_withdrawn',
+      'participation_expelled',
+      'participation_disqualified',
+    ].includes(event.type) ||
+    event.target.kind !== 'tournament' ||
+    event.target.id !== tournamentId
+  ) {
+    throw new ApiError(
+      404,
+      'NOT_FOUND',
+      'El aviso de baja no está disponible.',
+    );
+  }
+  return { auditId: key, type: event.type };
+}
 export function emitPhaseStarted(
   client: PoolClient,
   input: z.infer<typeof phaseInput>,

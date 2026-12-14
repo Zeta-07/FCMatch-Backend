@@ -1,5 +1,13 @@
 # Decisiones técnicas — Fase 0
 
+## R1 — avisos de bajas y participación independiente — 12/12/2026
+
+- El propietario autoriza sustituir exclusivamente la auto-notificación de retirada de A2: el actor que se retira voluntariamente no se incluye como destinatario. Auditoría y avisos a rivales afectados permanecen en la misma transacción; no se eliminan avisos existentes ni se modifican efectos competitivos.
+- `removalView` usa el estado explícito de participación para reconocer una baja, no el estado administrativo de la membresía. Organizador/colaborador retirados conservan permisos y pueden consultar su baja; participación activa, `none` y `unknown` no se convierten en bajas.
+- Consulta aditiva `GET /tournaments/{id}/removal-notices/{notificationId}`: verifica destinatario y aviso vigente mediante el servicio de notificaciones y lee la auditoría exacta del evento. No consulta la baja propia del rival ni la última baja de otra fecha. Devuelve categoría, contexto (`self`, `organization`, `opponent`), fecha y explicación solo si está autorizada actualmente. Sin identidades/evidencias/claves privadas adicionales. Avisos ajenos, borrados, de otro torneo o sin auditoría válida devuelven 404; los endpoints anteriores siguen compatibles.
+- Sin dependencias circulares: Torneos utiliza una operación interna del servicio Notificaciones; cada repositorio consulta sus propias tablas. No hay migraciones, permisos nuevos, cambios de competición ni limpieza de datos. Tipos generados distribuidos a Web, móvil y AdminWeb; este último no incorpora pantallas ni funciones nuevas.
+- Referencias: precisión R1 en DERCAS; decisiones equivalentes de Frontend/AdminWeb. Entrega local sin push ni merge; no R2. Las actualizaciones disponibles se mantienen fuera del parche focalizado.
+
 ## DT-WS-002 — Despliegue anticipado, entornos y sincronización escalable — 07/12/2026
 
 Decisión del propietario, exclusivamente de planificación. No autoriza contratar servicios, configurar infraestructura, modificar el Backend ni desplegar todavía.
@@ -350,3 +358,11 @@ Pruebas HTTP con Node Test Runner y Supertest, integración con PostgreSQL real 
 ## B6 - publicación y cierre técnico de las fases 5-7 (11/12/2026)
 
 El propietario autorizó publicar y cerrar técnicamente las fases 5, 6 y 7. Se fusionó el PR #12 en `develop` (`a8dece1`) y se verificó el CI de PR y de develop. La aceptación real v2 de los clientes se ejecutó en GitHub Actions contra `a8dece128f579f53fcb83e4bcf56ad391ccdc032` y quedó verde en Web y móvil. El CI del Backend se ajustó para publicar PostgreSQL efímero en `5546` y configurar SeaweedFS con credenciales de prueba en `.env`, sin cambiar pruebas ni reglas de producto. La promoción a `main` usa el mismo árbol validado. Sin despliegue en staging ni fases posteriores. Informe: `docs/publicacion-fases-5-7-2026-12-11.md`.
+
+## R4 - cierre documental y de calidad del refinamiento (14/12/2026)
+
+- Se sincronizan en R4 `AGENTS.md` (workspace, Backend, Frontend y AdminWeb), los DERCAS de los tres repositorios y Contexto, el plan del workspace, `DESIGN.md` compartido y las decisiones de los tres repositorios con las decisiones ya implementadas y aprobadas: A1-A4, precisión R1 de avisos de bajas, publicación explícita A3, fecha de inicio retirada solo del formulario, transición automática de grupos A4, Arena Elite y logos por tema, y refinamientos R1/R1.1/R2/R3/R3.1. Sin cambios de lógica de negocio, contrato, migraciones aplicadas ni datos; sin reescribir informes históricos.
+- **Backend:** A1-A4 y R1 ya constan implementados en sus entradas anteriores. A4 mantiene la transición atómica de Grupos, la recuperación `groups_advancement` bajo lock y el endpoint antiguo de validación obsoleto e idempotente; la fecha de inicio permanece en contrato e histórico aunque los clientes no envíen `startDate`; las consultas privadas de baja y la ausencia de autoaviso en retirada voluntaria se conservan. `npm run typecheck`, `lint`, `api:lint`, `format:check`, build, sincronizaciones y `npm audit` (0 vulnerabilidades) pasan en el cierre.
+- **Frontend:** `@defer ConfirmDialog` y `ToastController` dinámico reducen el bundle inicial (~730 a ~630 kB) sin bajar presupuestos; persisten los avisos de inicial >500 kB y de estilos heredados >4 kB. Prettier LF queda normalizado y verificado; la prueba móvil se corrige a cuatro pestañas reales conservando cobertura de `/buscar`. Regresiones focalizadas R1–R4 y smoke público de la demo correctos. Detalle en `FCMatch-Frontend/docs/r4-informe-final-2026-12-14.md`.
+- **AdminWeb:** recibe únicamente el `DESIGN.md` compartido y los archivos del sistema visual ya aprobado, sin funciones administrativas nuevas; lint, build, formato, auditoría y 12/12 pruebas con API simulada correctos.
+- **Límites y referencias:** funciones de AdminWeb pendientes de definición; actualizaciones de dependencias separadas; builds nativos Android/iOS, Capacitor nativo, staging, SSE y tiendas fuera de R4. Referencias oficiales Angular, Ionic, Playwright y Prettier; política en `docs/skills-policy.md`. Commits exclusivamente locales; sin push ni merge.

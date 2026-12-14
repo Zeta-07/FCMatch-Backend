@@ -60,13 +60,15 @@ Reglas: un módulo solo usa otro a través de su **servicio** (nunca sus reposit
 - Las actualizaciones van en **commits separados** (`chore: actualizar dependencias`), con pruebas, lint y build en verde antes de continuar.
 - Si una actualización mayor introduce una incompatibilidad real, no hagas *downgrade* en silencio: documenta el caso en `docs/decisiones.md` e informa al usuario.
 - Prohibido usar paquetes deprecados o sin mantenimiento cuando exista una alternativa vigente. Ejecuta `npm audit` y corrige las vulnerabilidades.
+- Referencias oficiales: Angular (https://angular.dev), Ionic (https://ionicframework.com/docs), Playwright (https://playwright.dev/docs) y Prettier (https://prettier.io/docs/options). Contrástalas con las versiones instaladas y no copies propiedades de versiones posteriores ni instales dependencias por una referencia.
+- Las skills existentes son documentación auxiliar y no autorizan cambios, publicaciones ni ampliaciones de alcance. Límites obligatorios en `FCMatch-Backend/docs/skills-policy.md`: Angular + Ionic en los tres clientes, Capacitor solo en móvil, sin Tailwind/React/Supabase/Redis/Capgo, sin tokens en `localStorage`, sin builds nativos por instalar una skill y reutilizando las pruebas y herramientas existentes.
 
 ### 2.3 Interfaz, identidad visual y logo (estándar obligatorio)
 
 - **Web Cliente, AdminWeb y app móvil:** **Ionic + Angular** es la única biblioteca de interfaz. Antes de crear un componente propio, busca el equivalente nativo de Ionic (`ion-*`). No mezcles otras bibliotecas de UI; una excepción necesita aprobación del usuario y se registra en `docs/decisiones.md`.
 - **Capacitor:** se utiliza para funciones y compilaciones móviles. Los tres clientes comparten identidad visual, componentes reutilizables y estilos responsivos mediante un sistema de diseño compartido, conservando rutas, navegación y responsabilidades propias.
 - **Identidad visual única:** todas las aplicaciones usan los colores corporativos y la identidad visual del proyecto (sección 14), con el mismo tema, tipografía, iconografía y comportamiento, para que el diseño y la experiencia sean consistentes en todas las plataformas. No inventes paletas, colores ni estilos propios por aplicación.
-- **Logo oficial:** `C:\Users\DELL5401\Documents\Desarrollo_movil\fc_torneos\Logo.png`. Úsalo en todas las aplicaciones (pantallas de acceso, cabecera o barra de navegación, favicon e ícono de la app) y **no lo modifiques** (colores, proporciones, recortes ni redibujado). Cópialo a los recursos de cada repositorio (p. ej. `src/assets/branding/`); **nunca referencies la ruta absoluta en el código**. Si no puedes acceder al archivo, pídeselo al usuario en vez de sustituirlo. Si en alguno de los dos temas el logo se ve con un fondo que choque, avisa al usuario.
+- **Logos oficiales por tema:** `Logo.png` para el tema claro y `Logo-modo-oscuro.png` para el tema oscuro, ambos en la raíz del workspace. Úsalos en todas las aplicaciones (pantallas de acceso, cabecera o barra de navegación, favicon e ícono de la app) **sin modificarlos** (colores, proporciones, recortes, filtros ni redibujado); los PNG originales permanecen intactos, completos y proporcionales. Cópialos a los recursos de cada repositorio (p. ej. `public/assets/branding/` en clientes); **nunca referencies la ruta absoluta en el código**. Si no puedes acceder al archivo, pídeselo al usuario en vez de sustituirlo. El logo de cabecera/favicon cambia con `data-theme` y el hero Web puede conservar el logo oscuro sobre superficie profunda sin alterar la preferencia ni el mecanismo de tema. `DESIGN.md` (idéntico en Frontend y AdminWeb) describe el sistema compartido.
 
 ## 3. Estructura de los repositorios
 
@@ -142,7 +144,7 @@ Los tres clientes usan Ionic. El sistema de diseño comparte componentes y estil
 |---|---|
 | auth/users | `POST /auth/register, /login, /refresh, /logout, /logout-all, /verify-email, /forgot-password, /reset-password`; `GET/PATCH /users/me`; `POST /users/me/email-change`; `POST/DELETE /users/me/deletion`; `GET /users?search=`; `GET /users/:publicId`; `GET /users/:publicId/stats, /history` |
 | friends | `GET /friends`; `POST /friends/requests`; `PATCH /friends/requests/:id`; `DELETE /friends/:id` |
-| tournaments | `POST /tournaments`; `GET/PATCH /tournaments/:id`; `POST /tournaments/:id/start, /cancel, /join`; `GET /tournaments/join/:code`; miembros, colaboradores, expulsión, retiro, transferencia, grupos y siembra; `POST /tournaments/:id/invitations`; `PATCH /invitations/:id`; `GET /tournaments/:id/overview, /standings, /bracket, /stats, /summary` |
+| tournaments | `POST /tournaments`; `GET/PATCH /tournaments/:id` (incluye `publication=draft|open`); `POST /tournaments/:id/start, /cancel, /join`; `GET /tournaments/join/:code`; miembros, colaboradores, expulsión, retiro, transferencia, grupos y siembra; consulta privada de bajas `GET /tournaments/:id/removal`, `GET /tournaments/:id/members/:memberId/removal`; `POST /tournaments/:id/invitations`; `PATCH /invitations/:id`; `GET /tournaments/:id/overview, /standings, /bracket, /stats, /summary` |
 | matches | `GET /tournaments/:id/matches`; `POST/PATCH /matches/:id/report`; `POST /matches/:id/confirm, /dispute, /resolve`; `PUT /matches/:id/result`; `GET /matches/:id/evidence, /audit` |
 | notifications | `GET /notifications`; `PATCH /notifications/:id/read`; `POST /notifications/read-all`; `DELETE /notifications/read` |
 
@@ -164,17 +166,18 @@ Los permisos son **por torneo** y se verifican en el backend en cada operación 
 
 - **Administrador de plataforma** = el propietario del sistema. Es un rol **global** (no por torneo) y solo opera desde `FCMatch-AdminWeb`. Sus funciones y permisos exactos aún no están definidos en el DERCAS (ver 13.4); no los inventes.
 - **Moderador** = organizador o colaborador. Los colaboradores tienen un único perfil operativo.
-- Un moderador puede participar. Si reporta su partido, **no puede confirmarlo** (lo confirma el rival). En una disputa de un partido donde juega un moderador, resuelve otro moderador.
+- **Precisión A1:** el estado y las transiciones de participación son independientes del rol administrativo. Un organizador o colaborador que se retira voluntariamente sigue administrando, pero no es jugador activo ni ocupa cupo; se identifica como retirado incluso sin partidos asignados. Nuevas asignaciones de colaboradores solo a jugadores activos; el retiro posterior no revoca el permiso ni borra membresías históricas. `unknown` legado no se interpreta como retiro.
+- Un moderador puede participar. Si reporta su partido, **no puede confirmarlo** (lo confirma el rival). En una disputa de un partido, resuelve un moderador **distinto de ambos jugadores**.
 - Si los dos jugadores son los únicos moderadores, el organizador designa un **tercero de confianza temporal** con permiso exclusivo de ver evidencias y resolver esa disputa (`moderation_delegations`).
 - Espectador: solo con enlace, solo lectura, sin evidencias privadas. Con torneo lleno, quien tiene el enlace entra como espectador.
 
 ## 6. Dominio: torneos
 
 ### 6.1 Configuración (solo estos campos)
-Nombre (obligatorio), descripción (opcional), imagen/insignia (genérica por defecto), formato, cantidad de participantes (dentro del rango del formato), modalidad de avance (Ritmo Libre o Por Jornadas; solo Liga y Grupos en fase regular) y fecha de inicio (informativa, **no impide iniciar**). Sin más reglas configurables.
+Nombre (obligatorio), descripción (opcional), imagen/insignia (genérica por defecto), formato, cantidad de participantes (dentro del rango del formato), modalidad de avance (Ritmo Libre o Por Jornadas; solo Liga y Grupos en fase regular) y fecha de inicio (informativa, **no impide iniciar**). La fecha de inicio se retiró únicamente del formulario aprobado: los clientes no envían `startDate`; permanece en el contrato y en datos históricos, no se elimina del Backend ni condiciona el inicio. La publicación (`publication=draft|open`) es una operación de ciclo de vida, no una regla configurable de competición. Sin más reglas configurables.
 
 ### 6.2 Inscripción
-Enlace de invitación o código único. Al abrirlo se muestra confirmación para unirse; con cupo queda inscrito. Al llegar al máximo se bloquean inscripciones. Invitaciones directas a amigos requieren aceptación; si aceptan sin cupo, no se inscriben. El organizador puede iniciar cuando quiera si se cumple el **mínimo**; fuera del rango no se permite iniciar.
+Enlace de invitación o código único. Solo los torneos Abiertos admiten inscripciones; un borrador no es visible ni inscribible. Al abrir el enlace se muestra confirmación para unirse; con cupo queda inscrito. Al llegar al máximo se bloquean inscripciones. Invitaciones directas a amigos requieren aceptación; si aceptan sin cupo, no se inscriben. El organizador puede iniciar cuando quiera si se cumple el **mínimo**; fuera del rango no se permite iniciar.
 
 ### 6.3 Formatos
 
@@ -182,7 +185,7 @@ Enlace de invitación o código único. Al abrirlo se muestra confirmación para
 
 **Eliminación directa pura (8–64):** cuadro directo; si no es potencia de dos, el sistema asigna *byes* a las mejores siembras. Siembra: manual u aleatoria (aleatoria por defecto). Quien tiene *bye* avanza sin jugar.
 
-**Grupos + eliminación (8–32):** reparto aleatorio en grupos de 3 o 4, con diferencia de tamaño mínima y nunca menores de 3; el organizador puede modificarlos antes de iniciar. Todos contra todos por grupo; clasifican 2 por grupo. Clasificados ordenados por puntos, diferencia de goles y goles a favor; el organizador valida la siembra y solo entonces se genera el cuadro. Si no completa 4, 8 o 16, se asignan *byes*. Primera ronda: primeros vs segundos de otros grupos, evitando mismo grupo cuando sea matemáticamente posible.
+**Grupos + eliminación (8–32):** reparto aleatorio en grupos de 3 o 4, con diferencia de tamaño mínima y nunca menores de 3; el organizador puede modificarlos antes de iniciar. Todos contra todos por grupo; clasifican 2 por grupo. Los clasificados se ordenan con los criterios aprobados de grupo y normalización entre grupos; al cerrar todos los grupos se congela la clasificación y el Backend genera el cuadro **automáticamente (A4)**, sin validación manual del organizador. Si no completa 4, 8 o 16, se asignan *byes*. Primera ronda: primeros vs segundos de otros grupos, evitando mismo grupo cuando sea matemáticamente posible.
 
 **Comunes a eliminatorias de los tres formatos:** todas las rondas **a ida y vuelta, incluida la final**. Gana el marcador **global** (suma de goles; sin gol de visitante). Si empatan: **un partido adicional** que no admite empate; si empata, se repite hasta haber ganador. Los *byes* no son retiros.
 
@@ -195,15 +198,19 @@ Enlace de invitación o código único. Al abrirlo se muestra confirmación para
 - No hay fechas, horarios ni plazo máximo por partido; los participantes coordinan por su cuenta.
 
 ### 6.5 Estados del torneo
-**Borrador** (configuración incompleta) → **Abierto** (al guardar configuración válida) → **En curso** (al iniciar) → **Finalizado** (automático al completarse todos los partidos; declara campeón sin aprobación manual). **Cancelado** lo establece solo el organizador (con advertencia y confirmación), incluso iniciado el torneo. Todos los cambios son automáticos salvo la cancelación.
+**Borrador** (configuración parcial o completa sin publicar) → **Abierto** (inscripciones, tras publicación explícita) → **En curso** (al iniciar) → **Finalizado** (automático al completarse todos los partidos; declara campeón sin aprobación manual). **Cancelado** lo establece solo el organizador (con advertencia y confirmación), incluso iniciado el torneo.
+
+Precisión A3: el organizador guarda con `publication=draft` y publica explícitamente con `publication=open` (`PATCH`), conservando la configuración válida necesaria para publicar e iniciar. Completar o editar un borrador no abre inscripciones. Por compatibilidad, los clientes que nunca envían `publication` mantienen la apertura automática legada al completar sus borradores; una vez adoptado el modo explícito, se persiste y no se vuelve al legado. Un torneo abierto no vuelve a borrador. Sin inscripción, vista pública ni inicio de borradores; publicar no inicia la competición. `MATCH_BLOCKED` distingue el rechazo de operaciones autorizadas sobre un partido bloqueado sin cambiar permisos ni impedir consultas autorizadas.
 
 ### 6.6 Retiro, expulsión y descalificación
+- **Precisión A2:** toda baja exitosa en Abierto o En curso registra auditoría de torneo con responsable, afectado, categoría, explicación cuando corresponda, fecha y consecuencias reales. Expulsar (`expelled`) requiere explicación de 1–500 caracteres tras recortar espacios y confirmación explícita; retiro y descalificación conservan sus reglas y admiten explicación opcional. Se notifica dentro de la misma transacción al afectado y a rivales activos directamente afectados, sin motivos ni datos privados en el aviso. **Precisión R1:** una retirada voluntaria ejecutada por el propio jugador no genera autoaviso para el actor; conserva la auditoría y avisos a los demás destinatarios afectados. Expulsiones y descalificaciones mantienen sus destinatarios; los avisos históricos no se borran. No se habilitan bajas en Borrador, Finalizado ni Cancelado.
+- La consulta de un aviso identifica su evento auditado exacto y al destinatario autenticado: solo el afectado y la organización actualmente autorizada pueden consultar la explicación privada; un rival recibe únicamente el contexto no privado. La consulta privada usa `GET /tournaments/:id/removal`, `GET /tournaments/:id/members/:memberId/removal` y el aviso contextual. No se exige explicación para retirarse.
 - **Liga y fase de grupos:** los partidos jugados permanecen en el historial; sus resultados y puntos **dejan de contar para la tabla**; los pendientes se cancelan y salen del calendario; **nunca** se crean marcadores ni puntos ficticios.
 - **Eliminatorias (cualquier formato):** el rival avanza por **W.O.**; los partidos jugados conservan su resultado real; no se inventan marcadores.
 - Los partidos realmente disputados siguen aportando a las estadísticas personales del retirado.
 
 ### 6.7 Generación
-Al iniciar, el sistema genera todas las jornadas y partidos de la fase regular. El cuadro eliminatorio se genera al iniciar (eliminación directa) o al validar la siembra tras los grupos. Envía **un aviso agrupado** por inicio de fase a moderadores (no uno por partido).
+Al iniciar, el sistema genera todas las jornadas y partidos de la fase regular (Grupos: calendario de cada grupo). El cuadro eliminatorio se genera al iniciar (eliminación directa) o al completarse la fase regular (Liga/Grupos), sin aprobación manual (A4). En Grupos, el último resultado o baja que complete todos los grupos confirma/cancela pendientes según las reglas vigentes, congela la clasificación y genera las eliminatorias en una misma transacción con auditoría de sistema y notificaciones deduplicadas. La recuperación periódica `groups_advancement` procesa torneos legados en `awaiting_validation` bajo lock del torneo, sin reconstruir tablas congeladas ni promover terceros; cancelados/finalizados no se reactivan. El endpoint antiguo de validación queda obsoleto e idempotente por compatibilidad. Envía **un aviso agrupado** por inicio de fase a moderadores (no uno por partido).
 
 ## 7. Dominio: partidos, evidencias y disputas
 
@@ -211,7 +218,7 @@ Al iniciar, el sistema genera todas las jornadas y partidos de la fase regular. 
 
 **Reporte:** cualquiera de los dos jugadores reporta marcador con **exactamente una imagen obligatoria** (JPG, JPEG, PNG o WebP estático; sin video). La imagen se conserva completa y el Backend la procesa a WebP con máximo de 1920 px en el lado mayor; la lectura histórica mantiene hasta dos evidencias. El rival recibe notificación y **confirma** o **disputa** (motivo breve). Sin respuesta en **24 horas** desde el reporte, se **confirma automáticamente**. Quien reportó puede editar mientras el rival no haya actuado; la edición actualiza la notificación y **reinicia el plazo de 24 h**. Un moderador puede registrar o corregir un resultado directamente (sin evidencia obligatoria) mientras no esté confirmado; el registro directo queda confirmado de inmediato.
 
-**Disputa:** un moderador distinto de los jugadores revisa evidencias y fija el marcador final, que queda confirmado y bloqueado.
+**Disputa:** un moderador distinto de ambos jugadores revisa evidencias y fija el marcador final, que queda confirmado y bloqueado. Si ambos jugadores son los únicos moderadores, el organizador designa un tercero de confianza temporal con permiso exclusivo para ver evidencias y resolver esa disputa (`moderation_delegations`).
 
 **Bloqueo:** un resultado confirmado queda bloqueado permanentemente; ni organizador ni colaboradores pueden modificarlo. Refuerza en servicio **y** en BD (trigger).
 
@@ -233,7 +240,7 @@ Al iniciar, el sistema genera todas las jornadas y partidos de la fase regular. 
 
 **Notificaciones (solo dentro de la plataforma, sin correo ni push):** campana con contador de no leídas; historial; marcar una o todas como leídas; eliminar las leídas; al pulsar, abrir el partido o sección.
 
-Destinatarios: nuevo partido → sus dos jugadores; resultado reportado → rival y moderadores; confirmación o disputa → jugadores implicados y moderadores que deban intervenir; nueva jornada o fase → participantes afectados; invitaciones y solicitudes → destinatario. **Nadie recibe información privada de disputas ajenas.**
+Destinatarios: nuevo partido → sus dos jugadores; resultado reportado → rival y moderadores; confirmación o disputa → jugadores implicados y moderadores que deban intervenir; nueva jornada o fase → participantes afectados; invitaciones y solicitudes → destinatario. **Nadie recibe información privada de disputas ajenas.** En bajas (A2/R1): afectado y rivales activos directamente afectados en la misma transacción, sin motivos ni datos privados en el aviso; retirada voluntaria del propio actor sin autoaviso; expulsión y descalificación mantienen destinatarios; los avisos históricos no se borran. El diálogo de bajas distingue retirada, expulsión y descalificación, omite explicación y nota de privacidad cuando no hay texto autorizado y ofrece «Ver torneo» sin alterar roles ni navegación.
 
 **Estadísticas por torneo:** máximo goleador, mejor defensa (menos goles recibidos), campeón y subcampeón. Sin métricas extra.
 **Estadísticas del perfil:** torneos disputados y ganados; partidos jugados, ganados, empatados y perdidos; porcentaje de victorias; goles marcados y recibidos; diferencia de goles. Solo cuentan torneos **Finalizados**; los cancelados no. Se calculan sobre partidos confirmados.
@@ -265,6 +272,7 @@ Restricciones clave: marcador no negativo; un solo reporte activo por partido; u
 2. Ejecutar eliminaciones de cuenta tras 7 días.
 3. Borrar evidencias en R2 cuando el torneo pasa a Finalizado.
 4. Limpiar tokens y bloqueos expirados.
+5. Recuperar la transición automática de grupos (`groups_advancement`) bajo lock del torneo, sin reconstruir tablas congeladas ni promover terceros.
 
 Registran su ejecución y toleran reinicios y ejecuciones duplicadas.
 
@@ -281,13 +289,13 @@ Comunes a todos: guards por sesión y rol, interceptores para JWT y errores; mos
 ### 13.2 Web Cliente (Angular + Ionic)
 
 - Para los usuarios finales (organizadores, participantes y espectadores). **No es la AdminWeb.**
-- Componentes de **Ionic** con estilos responsivos compartidos. Navegación: barra superior y rutas por característica. El enlace de espectador se abre aquí.
+- Componentes de **Ionic** con estilos responsivos compartidos. Navegación: barra superior (Torneos, Buscar usuarios, Mi perfil, Ajustes), campana de notificaciones y rutas por característica. El enlace de espectador se abre aquí.
 - Vive en `FCMatch-Frontend/web/`.
 
 ### 13.3 App móvil, `FCMatch-Frontend/mobile/` (Angular + Ionic + Capacitor)
 
 - Prioriza los **componentes nativos de Ionic** y el sistema de diseño compartido. Capacitor se reserva para las funciones y compilaciones móviles.
-- Navegación: pestañas inferiores (Torneos, Amigos, Notificaciones, Perfil).
+- Navegación actual verificada: cuatro pestañas inferiores, en este orden: **Torneos, Avisos, Perfil, Ajustes**. La ruta `/buscar` existe en móvil, pero no hay pestaña Buscar ni enlace visible desde Perfil en el código revisado; no documentar ese acceso como implementado. La evolución aprobada (Ajustes dentro de Perfil y Buscar dentro de Amigos) sigue futura y no autoriza reorganizar ahora ni crear funciones.
 
 ### 13.4 FCMatch-AdminWeb (Angular + Ionic)
 
@@ -296,22 +304,31 @@ Comunes a todos: guards por sesión y rol, interceptores para JWT y errores; mos
 - **Funciones concretas pendientes de definir en el DERCAS.** No implementes ninguna función de administración hasta que el DERCAS o el usuario la especifiquen; si te piden construir el panel, empieza solo por autenticación, guard de rol y la estructura base, y pregunta cuáles son las funciones.
 - Navegación: barra superior o lateral con rutas por característica.
 
+### 13.5 Refinamientos implementados y documentados en R4
+
+- **R1:** el organizador se muestra una sola vez en Jugadores con su identidad y condición sin introducirlo en el roster competitivo ni alterar cupos; «Grupo» no se duplica como prefijo en Partidos; diálogos y acciones permiten scroll en poca altura o texto ampliado; objetivos táctiles de 44 px sin ampliar iconos.
+- **R1.1:** avisos privados de bajas, categorías diferenciadas, auditoría exacta y permisos actuales; sin autoaviso en retirada voluntaria; no se borran avisos históricos.
+- **R2:** cabecera Web compacta, título único y acciones agrupadas en Avisos; cabecera móvil común `fc-brand-header` con `back`/`historyBack` dibujado internamente y sin proyección condicional del botón; logos y marcas consistentes; retorno de Búsqueda con consulta/página/scroll y de sección del torneo.
+- **R3/R3.1:** filtros de Partidos con estados visibles, panel Ionic con borrador, Aplicar/Limpiar/Cancelar, contador y resumen; `MatchQuery` (UUID público de jugador y jornada numérica + fase) y `TournamentViewState` en memoria de sesión con consulta/página/desplazamiento por torneo y retorno tras cargar; los `ion-select` conservan popover con `interfaceOptions` (`match-filter-options`) y `--max-height: min(19rem, calc(100dvh - 2rem))`, scroll nativo y sin buscador ni paginación de opciones (commit `d9f2ea5`). Sin funcionalidades nuevas.
+- **R4 — cierre documental y calidad (14/12/2026):** documentación conciliada en tres repositorios, cuatro `AGENTS.md`, DERCAS, plan del workspace y `DESIGN.md` compartido. `@defer ConfirmDialog` y `ToastController` dinámico reducen el bundle inicial de ~730 kB a ~630 kB sin bajar presupuestos (persisten avisos de inicial >500 kB y estilos heredados >4 kB). Prettier LF normalizado y verificado en los cuatro paquetes; prueba móvil de cuatro pestañas con cobertura de `/buscar` corregida; regresiones focalizadas R1–R4 y demo operativa. Funciones AdminWeb, actualizaciones de dependencias, validación nativa, staging/SSE y tiendas quedan fuera de R4; sin push ni merge. Detalle en `FCMatch-Frontend/docs/r4-informe-final-2026-12-14.md`.
+
 ## 14. Sistema de diseño y modo oscuro
 
 **Modo oscuro es el predeterminado** y se puede alternar a claro (Dark Mode Toggle). La preferencia se guarda en el dispositivo y se aplica antes del primer render para evitar parpadeos. El tema se controla con el atributo `data-theme="dark|light"` en `:root`.
 
 ### 14.1 Variables obligatorias
 
-Definidas **únicamente** en `src/styles/themes.scss` de cada cliente (archivo idéntico en `FCMatch-AdminWeb` y `FCMatch-Frontend`, ver 3.3):
+Definidas **únicamente** en `src/styles/themes.scss` de cada cliente (archivo idéntico en `FCMatch-AdminWeb` y `FCMatch-Frontend`, ver 3.3). La implementación vigente corresponde a **Arena Elite** con paleta oscura suavizada:
 
 ```scss
 :root,
 :root[data-theme="dark"] {
-  --bg-primary:    #0B0F19; /* Azul Noche Oscuro */
-  --bg-surface:    #1E2430; /* Superficie / Tarjetas */
-  --color-primary: #00FF87; /* Verde Neón Deportivo */
-  --color-secondary: #3B82F6; /* Azul Eléctrico */
-  --text-primary:  #F9FAFB;
+  --bg-primary:    #18212D; /* Azul noche / fondo */
+  --bg-surface:    #253141; /* Superficie */
+  --bg-elevated:   #2C3A4D; /* Superficie elevada */
+  --color-primary: #00FF87; /* Verde deportivo */
+  --color-secondary: #3B82F6; /* Azul eléctrico */
+  --text-primary:  #F1F5F9;
 
   --status-success: #10B981; /* Confirmado / Victoria */
   --status-warning: #F59E0B; /* Pendiente / Reportado */
@@ -322,7 +339,8 @@ Definidas **únicamente** en `src/styles/themes.scss` de cada cliente (archivo i
 :root[data-theme="light"] {
   --bg-primary:    #F3F4F6;
   --bg-surface:    #FFFFFF;
-  --color-primary: #059669; /* Verde Esmeralda */
+  --bg-elevated:   #FFFFFF;
+  --color-primary: #059669; /* Verde esmeralda */
   --color-secondary: #2563EB;
   --text-primary:  #111827;
 
@@ -332,6 +350,8 @@ Definidas **únicamente** en `src/styles/themes.scss` de cada cliente (archivo i
   --status-locked:  #6B7280;
 }
 ```
+
+En claro, la acción accesible usa `--button-background`/`--nav-active` `#047857` para texto legible sobre blanco. Tipografías locales: **Manrope Variable** para interfaz y cuerpo, y **Barlow Condensed** para titulares y cifras deportivas (`@fontsource`), declaradas en `angular.json` de los tres clientes. Los logos oficiales por tema son `Logo.png` (claro) y `Logo-modo-oscuro.png` (oscuro), con PNG originales intactos y favicons incluidos.
 
 ### 14.2 Colores de estado de partido
 
@@ -346,7 +366,7 @@ Mapeo: `confirmado` y victoria → success; `pendiente` y `reportado` → warnin
 
 ### 14.3 Tokens derivados permitidos
 
-Para contraste y detalles que las variables obligatorias no cubren, el agente puede definir (solo en `themes.scss`, para ambos temas) tokens neutros como `--text-secondary`, `--border-color` y `--color-on-primary` (texto sobre fondos `--color-primary`: oscuro en modo oscuro, claro en modo claro). Verifica contraste legible (objetivo WCAG AA) y documenta los valores elegidos en `docs/decisiones.md`.
+Para contraste y detalles que las variables obligatorias no cubren, el agente puede definir (solo en `themes.scss`, para ambos temas) tokens derivados como `--text-secondary`, `--border-color`, `--border-subtle`, `--color-on-primary` (texto sobre fondos `--color-primary`: oscuro en modo oscuro, claro en modo claro), `--button-background`, `--focus-color` y la escala de superficies de overlays Ionic. Verifica contraste legible (objetivo WCAG AA) y documenta los valores elegidos en `docs/decisiones.md`; la escala y valores vigentes viven únicamente en `themes.scss`.
 
 ### 14.4 Integración con Ionic en los tres clientes
 
@@ -390,7 +410,7 @@ Para contraste y detalles que las variables obligatorias no cubren, el agente pu
 
 ## 17. Decisiones asumidas (corregibles por el usuario)
 
-1. Borrador pasa a Abierto al guardar configuración válida.
+1. A3: Borrador (parcial o completo sin publicar) pasa a Abierto mediante publicación explícita (`publication=open`); la apertura automática al completar configuración se conserva solo como compatibilidad del modo legado. No se vuelve de abierto a borrador ni se publica para iniciar la competición.
 2. Editar un reporte reinicia el plazo de 24 h.
 3. Registros directos de moderadores: sin evidencia obligatoria, confirmados al instante; corregibles solo antes de confirmarse.
 4. Desempates adicionales: resultado directo y sorteo determinista registrado.
@@ -399,9 +419,15 @@ Para contraste y detalles que las variables obligatorias no cubren, el agente pu
 7. Transferencia de torneo: a un colaborador o participante existente.
 8. Cuenta eliminada: se muestra «Usuario eliminado» en datos históricos.
 9. Disputas: motivo breve, sin contraevidencia.
-10. Tokens de diseño derivados (`--text-secondary`, `--border-color`, `--color-on-primary`) definidos por el agente en `themes.scss`.
+10. Tokens de diseño derivados (Arena Elite: `--text-secondary`, `--border-color`, `--border-subtle`, `--color-on-primary`, `--button-background` y escala de overlays) definidos solo en `themes.scss` en ambos temas.
 11. `FCMatch-AdminWeb` es el panel del administrador de plataforma (propietario), enfocado en la administración y gestión del sistema; sus funciones exactas están pendientes de definir.
 12. La Web Cliente y la app móvil (Angular + Ionic) viven en el mismo repositorio `FCMatch-Frontend`, en las carpetas `web/` y `mobile/`; junto a AdminWeb comparten el sistema de diseño, componentes y estilos responsivos, manteniendo aplicaciones, rutas y navegación independientes. Capacitor se utiliza en móvil.
+13. A1: participación y rol administrativo independientes; la retirada voluntaria de un organizador o colaborador conserva permisos pero no cupo ni condición de jugador activo; nuevas asignaciones de colaborador solo a jugadores activos; `unknown` legado no es retiro.
+14. A2/R1: bajas en Abierto o En curso con auditoría de torneo y notificación transaccional al afectado y rivales activos directamente afectados; expulsión con explicación de 1–500 caracteres y confirmación explícita; retirada propia sin autoaviso; sin motivos privados en el aviso; avisos históricos conservados.
+15. A4: al cerrarse todos los grupos se congelan clasificación y se genera el cuadro automáticamente sin validación manual; `groups_advancement` recupera torneos legados `awaiting_validation` bajo lock; sin promoción de terceros ni recálculo de tablas cerradas.
+16. La fecha de inicio se retiró únicamente del formulario aprobado: los clientes no envían `startDate`; permanece en contrato/datos históricos y no condiciona el inicio.
+17. Navegación móvil actual: cuatro pestañas Torneos, Avisos, Perfil y Ajustes; `/buscar` existe sin enlace visible desde Perfil en el código revisado. La evolución Ajustes dentro de Perfil y Buscar dentro de Amigos sigue futura y no autoriza reorganizar ahora.
+18. R1–R3.1 implementados y documentados: R1 (organizador visible una vez, 44 px, diálogos con scroll, «Grupo» sin duplicar), R1.1 (avisos privados de bajas y categorías), R2 (cabeceras Web/móvil, `fc-brand-header` con `back`/`historyBack`, logos y marcas), R3 (filtros con borrador, contador, `MatchQuery` y `TournamentViewState` con scroll/retorno) y R3.1 (`d9f2ea5`: popover `match-filter-options` con `--max-height: min(19rem, calc(100dvh - 2rem))`, scroll nativo, sin buscador ni paginación ni funcionalidades nuevas).
 
 ## 18. Lista de verificación antes de entregar una tarea
 
