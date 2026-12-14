@@ -42,6 +42,7 @@ export function tournamentsRoutes(
   router.get('/:id', controller.get);
   router.get('/:id/members', controller.members);
   router.get('/:id/removal', controller.selfRemoval);
+  router.get('/:id/removal-notices/:notificationId', controller.removalNotice);
   router.get('/:id/members/:memberId/removal', controller.removal);
   router.post('/', mutation, json, controller.create);
   router.patch('/:id', mutation, json, controller.update);

@@ -466,6 +466,19 @@ export type TournamentRemovalDetail = {
     createdAt: string;
 };
 
+export type TournamentRemovalNotice = {
+    reason: 'withdrawn' | 'expelled' | 'disqualified';
+    /**
+     * Contexto autorizado del destinatario para este evento; no cambia sus permisos.
+     */
+    audience: 'self' | 'organization' | 'opponent';
+    /**
+     * Nula cuando no existe explicación o el lector es un rival sin permiso de organización.
+     */
+    explanation: string | null;
+    createdAt: string;
+};
+
 export type TournamentStartRequest = {
     [key: string]: never;
 };
@@ -2707,6 +2720,50 @@ export type GetMyTournamentRemovalResponses = {
 };
 
 export type GetMyTournamentRemovalResponse = GetMyTournamentRemovalResponses[keyof GetMyTournamentRemovalResponses];
+
+export type GetTournamentRemovalNoticeData = {
+    body?: never;
+    path: {
+        id: string;
+        notificationId: string;
+    };
+    query?: never;
+    url: '/tournaments/{id}/removal-notices/{notificationId}';
+};
+
+export type GetTournamentRemovalNoticeErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type GetTournamentRemovalNoticeError = GetTournamentRemovalNoticeErrors[keyof GetTournamentRemovalNoticeErrors];
+
+export type GetTournamentRemovalNoticeResponses = {
+    /**
+     * Contexto del aviso con explicación únicamente si está autorizada.
+     */
+    200: TournamentRemovalNotice;
+};
+
+export type GetTournamentRemovalNoticeResponse = GetTournamentRemovalNoticeResponses[keyof GetTournamentRemovalNoticeResponses];
 
 export type TransferTournamentData = {
     body: TournamentTransferRequest;

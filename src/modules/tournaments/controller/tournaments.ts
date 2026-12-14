@@ -95,6 +95,17 @@ export function tournamentsController(
         ),
       );
     },
+    async removalNotice(req: Request, res: Response) {
+      noQuery(req);
+      res.json(
+        await service.removalNotice(
+          tournamentsAccess(req),
+          readContext(req),
+          id(req),
+          parseDto(tournamentId, req.params['notificationId']),
+        ),
+      );
+    },
     async removal(req: Request, res: Response) {
       noQuery(req);
       res.json(

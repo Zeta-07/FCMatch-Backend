@@ -6,7 +6,10 @@ import type { SessionsService } from '../../users/service/sessions.js';
 import { TournamentsRepository } from '../repository/tournaments.js';
 import { tournamentRemoval } from '../dto/tournaments.js';
 import { parseDto } from '../../../shared/utils/parse-dto.js';
-import { emit } from '../../notifications/service/notifications.js';
+import {
+  emit,
+  removalNotificationAudit,
+} from '../../notifications/service/notifications.js';
 import type {
   CollaboratorInput,
   ConfirmTournamentInput,
@@ -582,7 +585,10 @@ export class TournamentsService {
                 : 'participation_expelled',
           eventKey: `member-removal:${auditId}`,
           target: { kind: 'tournament', id, section: 'overview' },
-          recipientIds: consequences.affectedPlayerIds,
+          recipientIds: consequences.affectedPlayerIds.filter(
+            (recipient) =>
+              input.reason !== 'withdrawn' || recipient !== user.id,
+          ),
         });
         return this.memberView(after, row.organizer_id);
       }),
@@ -594,7 +600,12 @@ export class TournamentsService {
     tournamentId: string,
     member: MemberRow,
   ) {
-    if (member.status === 'active') throw missing();
+    if (
+      !['withdrawn', 'expelled', 'disqualified'].includes(
+        member.participation_status,
+      )
+    )
+      throw missing();
     const detail = await this.repo.removalDetail(
       client,
       tournamentId,
@@ -629,6 +640,63 @@ export class TournamentsService {
           const member = await this.repo.member(client, id, user.id, true);
           if (!member) throw missing();
           return this.removalView(client, id, member);
+        },
+        true,
+      ),
+    );
+  }
+
+  async removalNotice(
+    access: string,
+    context: BrowserContext,
+    id: string,
+    notificationId: string,
+  ) {
+    return this.safe(() =>
+      this.sessions.authorized(
+        access,
+        context,
+        async (client, user) => {
+          const event = await removalNotificationAudit(
+            client,
+            user.id,
+            notificationId,
+            id,
+          );
+          const row = await this.required(client, id);
+          const audit = await this.repo.removalNoticeAudit(
+            client,
+            id,
+            event.auditId,
+          );
+          const reason = audit?.data.reason;
+          if (
+            !audit ||
+            !['withdrawn', 'expelled', 'disqualified'].includes(reason ?? '') ||
+            !audit.data.affectedUserId ||
+            (event.type !== 'participation_ended' &&
+              event.type !== `participation_${reason}`)
+          )
+            throw missing();
+          const self = audit.data.affectedUserId === user.id;
+          const viewer = await this.repo.member(client, id, user.id, true);
+          const organization =
+            row.organizer_id === user.id ||
+            Boolean(viewer?.status === 'active' && viewer.is_collaborator);
+          return {
+            reason: reason as 'withdrawn' | 'expelled' | 'disqualified',
+            audience: self
+              ? ('self' as const)
+              : organization
+                ? ('organization' as const)
+                : ('opponent' as const),
+            explanation:
+              (self || organization) &&
+              typeof audit.data.explanation === 'string'
+                ? audit.data.explanation
+                : null,
+            createdAt: audit.created_at.toISOString(),
+          };
         },
         true,
       ),

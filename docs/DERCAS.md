@@ -5,11 +5,11 @@
 > Las lecturas históricas conservan hasta dos evidencias y sus formatos originales.
 > Nuevos avatares y evidencias se almacenan únicamente como WebP optimizado;
 > avatar cuadrado <=512 px (calidad 80), evidencia completa <=1920 px (calidad 90), sin ampliar.
-> Recorte de avatar opcional validado en backend; sin editor en esta entrega.
+> Recorte de avatar opcional validado en backend; el editor de cliente se incorporó posteriormente en la adaptación aprobada.
 > Esta enmienda sustituye exclusivamente la cantidad y formatos de carga de §6.3;
 > no cambia permisos, auditoría, disputas, plazos ni retención. Especificación y
-> transición de clientes: `docs/imagenes-webp-fase-5.md`. Copias externas y AGENTS
-> todavía contienen la redacción histórica; sincronizarlas en la adaptación posterior autorizada.
+> transición de clientes: `FCMatch-Backend/docs/imagenes-webp-fase-5.md` (ruta desde el workspace).
+> R4 (14/12/2026) sincroniza esta enmienda y las decisiones A1–A4 en los tres repositorios y Contexto.
 
 Documento de Especificación de Requisitos, Condiciones y Alcance del Sistema. Versión 1.1 – 04/11/2026 (incorpora la WebAdmin, la Web Cliente como aplicación propia y los estándares de interfaz e identidad visual). Fuentes: «registro\_acuerdos\_proyecto\_fc\_mobile.md» y «Arquitectura y decisiones técnicas confirmadas». Este documento es la referencia para elaborar el AGENTS.md.
 
@@ -65,7 +65,8 @@ Todos los cálculos de torneo (calendarios, tablas, cuadros, desempates) se hace
 - **Web Cliente, WebAdmin y app móvil:** Angular + Ionic, priorizando los componentes nativos de Ionic. Comparten un sistema de diseño con componentes reutilizables, estilos responsivos y temas oscuro y claro, manteniendo sus propias rutas, navegación y responsabilidades.
 - **Capacitor:** se utiliza para las funciones y compilaciones móviles.
 - Todas las aplicaciones mantienen los colores corporativos y la identidad visual definidos para el proyecto, para garantizar consistencia en el diseño y la experiencia de usuario en todas las plataformas.
-- Logo oficial del proyecto: `Logo.png` (carpeta del proyecto `fc_torneos`), usado en todas las aplicaciones.
+- Logos oficiales por tema: `Logo.png` en claro y `Logo-modo-oscuro.png` en oscuro, incluidos favicons. PNG originales intactos, completos y proporcionales, sin transformar ni referenciar rutas absolutas en producto.
+- Arena Elite aprobado: fondo oscuro `#18212D`, superficie `#253141`, elevada `#2C3A4D`, texto `#F1F5F9`; verde `#00FF87`. En claro: fondo `#F3F4F6`, superficie `#FFFFFF`, texto `#111827`, verde `#059669` y acción accesible `#047857`. Manrope Variable para interfaz y Barlow Condensed para titulares/cifras deportivos, fuentes locales. `themes.scss` idéntico en los tres clientes es el único lugar de literales de color en producto; `DESIGN.md` describe el sistema compartido. Oscuro predeterminado, `data-theme="dark|light"`, preferencia persistente aplicada antes del render.
 - La Web Cliente y la app móvil conviven en el repositorio del frontend, en carpetas separadas (`web/` y `mobile/`), como aplicaciones independientes.
 
 ## 3. Roles y permisos
@@ -83,7 +84,7 @@ Todos los cálculos de torneo (calendarios, tablas, cuadros, desempates) se hace
 | Ver tablas, llaves, resultados confirmados | Sí | Sí | Sí | Sí (con enlace) |
 
 - Los permisos son **por torneo**; se verifican en el backend en cada operación.
-- Precisión autorizada 05/12/2026: se persisten el estado y las transiciones de participación independientemente del rol administrativo. Un organizador o colaborador que se retira voluntariamente sigue administrando, pero no es jugador activo ni ocupa cupo; se identifica como retirado incluso sin partidos asignados. Nuevas asignaciones de colaboradores solo a jugadores activos. El retiro posterior no revoca el permiso ni borra membresías históricas; colaboradores existentes no se revocan automáticamente. Esta ampliación se registra solo en Backend por el alcance autorizado.
+- Precisión A1 autorizada 05/12/2026: se persisten el estado y las transiciones de participación independientemente del rol administrativo. Un organizador o colaborador que se retira voluntariamente sigue administrando, pero no es jugador activo ni ocupa cupo; se identifica como retirado incluso sin partidos asignados. Nuevas asignaciones de colaboradores solo a jugadores activos. El retiro posterior no revoca el permiso ni borra membresías históricas; colaboradores existentes no se revocan automáticamente. `unknown` legado no se interpreta como retiro.
 - Un moderador también puede participar. Si reporta su partido no puede confirmarlo (lo confirma su rival). En disputas de un partido donde juega un moderador, decide otro moderador.
 - Si los dos jugadores son los únicos moderadores, el organizador designa a un **tercero de confianza temporal**, con permiso exclusivo de ver evidencias y resolver esa disputa.
 - Los colaboradores comparten un único perfil operativo y no pueden cambiar estructura o reglas, gestionar colaboradores, ni cancelar o eliminar el torneo.
@@ -108,7 +109,7 @@ Todos los cálculos de torneo (calendarios, tablas, cuadros, desempates) se hace
 
 ### 4.3 Torneos (módulo `tournaments`)
 
-- **RF-10** Crear torneo con: nombre (obligatorio), descripción (opcional), imagen/insignia (genérica por defecto), formato, cantidad de participantes dentro del rango del formato, modalidad de avance (Ritmo Libre o Por Jornadas; solo Liga y Grupos) y fecha de inicio. No hay más configuración.
+- **RF-10** Crear torneo con: nombre (obligatorio), descripción (opcional), imagen/insignia (genérica por defecto), formato, cantidad de participantes dentro del rango del formato y modalidad de avance (Ritmo Libre o Por Jornadas; solo Liga y Grupos). La fecha de inicio informativa permanece en contrato/datos históricos, pero se retiró únicamente del formulario aprobado: los clientes no envían `startDate`. No se elimina del Backend ni condiciona el inicio. No hay más configuración competitiva.
 - **RF-11** Cada torneo tiene enlace de invitación y código único. Al abrirlo se muestra confirmación para unirse; si hay cupo queda inscrito. Al completarse el cupo se bloquean inscripciones y quien tenga el enlace entra como espectador.
 - **RF-12** El organizador gestiona participantes (lista, expulsión, retiro, descalificación) y colaboradores, y revisa grupos y siembra antes de iniciar.
 - **RF-13** El organizador puede iniciar en cualquier momento si se cumple el mínimo del formato; la fecha configurada es informativa y no lo impide. No se puede iniciar fuera del rango.
@@ -126,6 +127,8 @@ Ver sección 6.
 - **RF-18** Solo dentro de la plataforma: campana con contador de no leídas, historial, marcar una o todas como leídas, eliminar las leídas, y apertura del partido o sección correspondiente al pulsar.
 - **RF-19** Destinatarios: nuevo partido → sus dos participantes; resultado reportado → el rival y los moderadores; confirmación o disputa → participantes implicados y moderadores que deban intervenir; nueva jornada o fase → participantes afectados; invitaciones y solicitudes de amistad → destinatario.
 - **RF-20** Nadie recibe información privada de disputas ajenas. Se evita saturar a moderadores con avisos de generación de partidos (un aviso agrupado por inicio de fase).
+
+**Precisión R1 autorizada — 12/12/2026:** una retirada voluntaria ejecutada por el propio jugador no genera una notificación para ese mismo actor. Conserva la auditoría y todos los avisos a los demás destinatarios afectados según A2; expulsiones y descalificaciones mantienen sus destinatarios. Los avisos históricos no se borran. La consulta de un aviso identifica su evento auditado exacto y al destinatario autenticado: solo el afectado y la organización actualmente autorizada pueden consultar una explicación privada; un rival recibe únicamente el contexto no privado. No se exige explicación para retirarse. El diálogo distingue las categorías, omite explicación y nota de privacidad cuando no hay texto autorizado y ofrece «Ver torneo» sin alterar roles ni navegación.
 
 ### 4.6 Estadísticas (módulo `statistics`)
 
@@ -149,7 +152,7 @@ Ver sección 6.
 - Se conservan todos los resultados confirmados, el historial y la auditoría.
 - En el criterio de enfrentamientos directos, tres o más empatados se ordenan mediante minitabla de puntos, diferencia de goles y goles a favor. Si queda un empate parcial, se recalcula solo entre quienes continúan empatados. Si el subconjunto no se reduce, no se repite indefinidamente: se usa el sorteo determinista persistido y auditable cuando los criterios deportivos no resuelven el empate. Se mantiene el orden general de criterios de la sección 5.4.
 
-Esta ampliación está autorizada para Backend; su sincronización documental hacia otros repositorios queda pendiente porque la tarea prohíbe modificarlos.
+Ampliación Backend aprobada, sincronizada documentalmente en R4; no modifica resultados ni auditorías históricas.
 
 ### 5.2 Eliminación directa pura (8–64)
 
@@ -175,7 +178,7 @@ Esta ampliación está autorizada para Backend; su sincronización documental ha
 - Se conserva el tamaño de cuadro previsto al iniciar según los dos clasificados por grupo (4, 8 o 16), con pases directos por vacantes. Con dos elegibles se disputa la final automáticamente; con uno se declara campeón sin partidos eliminatorios y con ninguno se finaliza sin campeón, registrando el motivo. No se generan cuadros inexistentes.
 - Resultados confirmados, historia y auditoría permanecen inmutables. Los retiros durante eliminatorias se resuelven por W.O. como en Fases 5–6.
 
-La sincronización de esta ampliación a Contexto y otros repositorios queda pendiente: esta tarea autoriza modificaciones exclusivamente en Backend.
+Ampliación Backend aprobada, sincronizada documentalmente en R4; A4 sustituye exclusivamente la aprobación manual posterior a los grupos.
 
 ### 5.4 Reglas comunes
 
@@ -194,11 +197,11 @@ La sincronización de esta ampliación a Contexto y otros repositorios queda pen
 
 **Borrador** (configuración parcial o completa sin publicar) → **Abierto** (inscripciones) → **En curso** (al iniciar) → **Finalizado** (automático). **Cancelado** lo establece solo el organizador.
 
-Precisión A3 autorizada 05/12/2026: el organizador puede guardar con `publication=draft` y publicar explícitamente con `publication=open`, conservando la configuración válida necesaria para publicar e iniciar. La intención de publicación es una operación de ciclo de vida, no otra regla configurable de competición. En modo explícito, completar o editar un borrador no abre inscripciones. Por compatibilidad, clientes que nunca envían este campo mantienen la apertura automática anterior al completar sus borradores legados. Una vez adoptado el modo explícito, se persiste y no se vuelve implícitamente al legado; un torneo abierto no vuelve a borrador. Sin inscripción, vista pública o inicio de borradores, ni relajación del mínimo para iniciar. Esta ampliación queda solo en Backend por alcance.
+Precisión A3 autorizada 05/12/2026: el organizador puede guardar con `publication=draft` y publicar explícitamente con `publication=open`, conservando la configuración válida necesaria para publicar e iniciar. La intención de publicación es una operación de ciclo de vida, no otra regla configurable de competición. En modo explícito, completar o editar un borrador no abre inscripciones. Por compatibilidad, clientes que nunca envían este campo mantienen la apertura automática anterior al completar sus borradores legados. Una vez adoptado el modo explícito, se persiste y no se vuelve implícitamente al legado; un torneo abierto no vuelve a borrador. Sin inscripción, vista pública o inicio de borradores, ni relajación del mínimo para iniciar. Publicar no inicia la competición. `MATCH_BLOCKED` distingue el rechazo de operaciones autorizadas sobre un partido bloqueado sin cambiar permisos ni impedir consultas autorizadas.
 
 ### 5.7 Retiro, expulsión y descalificación
 
-- Precisión A2 autorizada 05/12/2026 (solo Backend): toda baja exitosa en Abierto o En curso registra auditoría de torneo con responsable, afectado, categoría, explicación cuando corresponda, fecha y consecuencias reales. Expulsar (`expelled`) requiere explicación de 1–500 caracteres tras recortar espacios y confirmación explícita; retiro y descalificación conservan sus reglas y admiten explicación opcional. Se notifica dentro de la misma transacción al afectado y a rivales activos directamente afectados, sin motivos ni datos privados en el aviso. Se preservan resultados confirmados, auditorías por partido e historial de participación A1. No se habilitan bajas en Borrador, Finalizado ni Cancelado. La sincronización fuera de Backend sigue pendiente por alcance.
+- Precisión A2 autorizada 05/12/2026: toda baja exitosa en Abierto o En curso registra auditoría de torneo con responsable, afectado, categoría, explicación cuando corresponda, fecha y consecuencias reales. Expulsar (`expelled`) requiere explicación de 1–500 caracteres tras recortar espacios y confirmación explícita; retiro y descalificación conservan sus reglas y admiten explicación opcional. Se notifica dentro de la misma transacción al afectado y a rivales activos directamente afectados, sin motivos ni datos privados en el aviso, con la excepción R1 de no avisar al propio actor de su retiro voluntario (§4.5). Se preservan resultados confirmados, auditorías por partido e historial de participación A1. No se habilitan bajas en Borrador, Finalizado ni Cancelado.
 
 - **Liga y fase de grupos:** los partidos jugados permanecen en el historial; sus resultados y puntos dejan de contar para la tabla; los pendientes se cancelan y desaparecen del calendario; no se crean marcadores ni puntos ficticios.
 - **Eliminatorias:** el rival avanza por W.O.; los partidos jugados conservan su resultado real; no se inventan marcadores.
@@ -327,7 +330,7 @@ Respuestas JSON, errores con formato `{ error: { code, message, details } }`, c�
 - **Públicas:** inicio de sesión, registro, recuperar contraseña, verificar correo, unirse por enlace/código, vista de espectador.
 - **Autenticadas:** inicio (mis torneos y torneos por unirse mediante código), crear torneo, vista general del torneo (pestañas: resumen, partidos con filtros, tablas/grupos, cuadro, estadísticas, participantes, administración según rol), detalle de partido (reportar, confirmar, disputar, evidencias), amigos y solicitudes, búsqueda de usuarios, perfil público e historial, notificaciones, ajustes de cuenta (perfil, correo, contraseña, sesiones, eliminar cuenta).
 - **WebAdmin:** pantallas de administración y gestión del sistema, solo para el administrador de plataforma (por definir).
-- **Navegación:** web con barra superior y rutas por característica; móvil con pestañas inferiores (Torneos, Amigos, Notificaciones, Perfil).
+- **Navegación actual verificada en R4:** Web con barra superior (Torneos, Buscar usuarios, Mi perfil, Ajustes), campana de notificaciones y rutas por característica; móvil con cuatro pestañas inferiores, en este orden: Torneos, Avisos, Perfil, Ajustes. `/buscar` existe en móvil, pero no hay pestaña Buscar ni acceso desde Perfil en el código revisado; no documentar ese acceso como implementado. La evolución aprobada de Ajustes dentro de Perfil y Buscar dentro de Amigos sigue futura, no autoriza reorganizar ahora ni crear funciones. AdminWeb conserva navegación propia.
 
 ### 9.5 Tareas programadas
 
@@ -335,6 +338,7 @@ Respuestas JSON, errores con formato `{ error: { code, message, details } }`, c�
 - Ejecución de eliminaciones de cuenta tras 7 días.
 - Eliminación de evidencias en R2 al pasar un torneo a Finalizado.
 - Limpieza de tokens y bloqueos expirados.
+- Recuperación de transición automática de grupos (`groups_advancement`), con las condiciones de §6.1.
 
 Todas son idempotentes y registran su ejecución.
 
@@ -374,3 +378,12 @@ Se documentan para que el agente las respete y el usuario pueda corregirlas:
 7. Mantener migraciones versionadas, validación de entradas y manejo uniforme de errores.
 8. No agregar funcionalidades fuera del alcance de la sección 1.3.
 9. Cumplir los estándares de interfaz e identidad visual de la sección 2.1.
+
+## 13. Refinamiento aprobado y límites de cierre R4 — 14/12/2026
+
+- R1: organizador visible una sola vez en Jugadores sin alterar roster/cupos; Grupo sin prefijo duplicado; diálogos y acciones desplazables en poca altura/texto ampliado; objetivos táctiles de 44 px sin ampliar iconos.
+- R1.1: precisión de avisos de bajas de §4.5, auditoría exacta y permisos actuales; sin borrar avisos históricos.
+- R2: cabecera Web compacta, título único y acciones agrupadas de Avisos; cabecera móvil común y vuelta interna por `back`/`historyBack`, sin proyección condicional del botón. Se conserva el retorno con consulta/página/scroll de Búsqueda y sección del torneo.
+- R3/R3.1 (`d9f2ea5`): estados de Partidos visibles y un panel Ionic de filtros Jugador/Jornada o ronda con borrador, Aplicar/Limpiar/Cancelar, contador y resumen; filtros/página/scroll por torneo en memoria de sesión. Los dos `ion-select` conservan popover con clase acotada y `--max-height: min(19rem, calc(100dvh - 2rem))`, unas 5–6 opciones y scroll nativo, sin buscador ni paginación de opciones.
+- Evidencia histórica: informes `FCMatch-Frontend/docs/refinamiento-r1-2026-12-11.md`, `refinamiento-r1-1-notificaciones-bajas-2026-12-12.md`, `refinamiento-r2-cabecera-notificaciones-2026-12-12.md`, `refinamiento-r2-movil-cabeceras-2026-12-13.md` y `refinamiento-r3-filtros-2026-12-13.md`. No se reescriben resultados ni se atribuyen nuevas pruebas a R4.
+- R4 concilia documentación, no implementa funciones ni autoriza fases 8–11, administración no definida, pagos, requisitos legales, staging, builds nativos o publicación. Staging/SSE/tiendas conservan exclusivamente la planificación ya aprobada del plan del workspace; requieren su autorización correspondiente. La definición de operaciones de AdminWeb y la discrepancia de acceso móvil a Buscar siguen pendientes; no se inventa su solución.
