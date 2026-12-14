@@ -191,6 +191,7 @@ test('contrato API: conserva identidad/notificaciones y limita la ampliación a 
       'spectateTournamentSchedule',
       'getTournamentGroups',
       'getTournamentMemberRemoval',
+      'getTournamentRemovalNotice',
       'spectateTournamentGroups',
       'drawTournamentGroups',
       'setTournamentGroups',
