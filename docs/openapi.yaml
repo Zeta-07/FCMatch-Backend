@@ -2757,7 +2757,7 @@ paths:
     get:
       operationId: listMyTournamentInvitations
       tags: [Invitaciones]
-      x-implementation-status: planned
+      x-implementation-status: implemented
       summary: Listar invitaciones personales a torneos recibidas por el usuario
       parameters:
         - $ref: '#/components/parameters/BrowserOrigin'
@@ -2805,7 +2805,7 @@ paths:
     get:
       operationId: getMyTournamentInvitation
       tags: [Invitaciones]
-      x-implementation-status: planned
+      x-implementation-status: implemented
       summary: Consultar el detalle y estado actual de una invitación recibida
       parameters:
         - $ref: '#/components/parameters/BrowserOrigin'
@@ -2841,7 +2841,7 @@ paths:
     post:
       operationId: acceptTournamentInvitation
       tags: [Invitaciones]
-      x-implementation-status: planned
+      x-implementation-status: implemented
       summary: Aceptar explícitamente una invitación personal a torneo
       security:
         - AccessToken: []
@@ -2892,7 +2892,7 @@ paths:
     post:
       operationId: rejectTournamentInvitation
       tags: [Invitaciones]
-      x-implementation-status: planned
+      x-implementation-status: implemented
       summary: Rechazar una invitación personal a torneo (sin aviso al organizador)
       security:
         - AccessToken: []
@@ -2943,7 +2943,7 @@ paths:
     get:
       operationId: listTournamentInvitations
       tags: [Invitaciones]
-      x-implementation-status: planned
+      x-implementation-status: implemented
       summary: Listar invitaciones personales enviadas en un torneo (solo organizador actual)
       parameters:
         - $ref: '#/components/parameters/BrowserOrigin'
@@ -2998,7 +2998,7 @@ paths:
     post:
       operationId: sendTournamentInvitation
       tags: [Invitaciones]
-      x-implementation-status: planned
+      x-implementation-status: implemented
       summary: Enviar una invitación personal a un amigo (solo organizador actual, torneo abierto con cupo)
       security:
         - AccessToken: []
@@ -3049,7 +3049,7 @@ paths:
     get:
       operationId: listTournamentEligibleFriends
       tags: [Invitaciones]
-      x-implementation-status: planned
+      x-implementation-status: implemented
       summary: Consultar amigos del organizador actual con estado de elegibilidad para invitar al torneo
       parameters:
         - $ref: '#/components/parameters/BrowserOrigin'
@@ -3105,7 +3105,7 @@ paths:
     post:
       operationId: revokeTournamentInvitation
       tags: [Invitaciones]
-      x-implementation-status: planned
+      x-implementation-status: implemented
       summary: Revocar una invitación personal pendiente (solo organizador actual, sin aviso)
       security:
         - AccessToken: []

@@ -236,41 +236,38 @@ test('contrato API: conserva identidad/notificaciones/torneos y declara Fase 3 p
   );
   for (const [path, methods] of Object.entries(contract.paths)) {
     for (const [method, item] of operationEntries(methods)) {
-      const plannedTournamentInvitations = path.startsWith(
-        '/tournaments/{id}/invitations',
-      );
       const implemented =
-        !plannedTournamentInvitations &&
-        (path === '/health' ||
-          path === '/auth/csrf' ||
-          [
-            '/auth/register',
-            '/auth/verify-email',
-            '/auth/resend-verification',
-            '/auth/login',
-            '/auth/refresh',
-            '/auth/logout',
-            '/auth/logout-all',
-            '/auth/forgot-password',
-            '/auth/reset-password',
-            '/auth/change-password',
-            '/users/me',
-            '/users/me/email-change',
-            '/users/me/email-change/confirm',
-            '/users/me/avatar',
-            '/users',
-            '/users/{publicId}',
-            '/notifications',
-            '/notifications/unread-count',
-            '/notifications/{id}/read',
-            '/notifications/read-all',
-            '/notifications/read',
-          ].includes(path) ||
-          path.startsWith('/tournaments') ||
-          path.startsWith('/matches') ||
-          path.startsWith('/friends') ||
-          path.startsWith('/blocks') ||
-          path === '/reports');
+        path === '/health' ||
+        path === '/auth/csrf' ||
+        [
+          '/auth/register',
+          '/auth/verify-email',
+          '/auth/resend-verification',
+          '/auth/login',
+          '/auth/refresh',
+          '/auth/logout',
+          '/auth/logout-all',
+          '/auth/forgot-password',
+          '/auth/reset-password',
+          '/auth/change-password',
+          '/users/me',
+          '/users/me/email-change',
+          '/users/me/email-change/confirm',
+          '/users/me/avatar',
+          '/users',
+          '/users/{publicId}',
+          '/notifications',
+          '/notifications/unread-count',
+          '/notifications/{id}/read',
+          '/notifications/read-all',
+          '/notifications/read',
+        ].includes(path) ||
+        path.startsWith('/tournaments') ||
+        path.startsWith('/matches') ||
+        path.startsWith('/friends') ||
+        path.startsWith('/blocks') ||
+        path.startsWith('/invitations') ||
+        path === '/reports';
       assert.equal(
         item['x-implementation-status'],
         implemented ? 'implemented' : 'planned',

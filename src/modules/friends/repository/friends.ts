@@ -181,6 +181,69 @@ export class FriendsRepository {
     };
   }
 
+  async searchActiveFriends(
+    client: PoolClient,
+    userId: string,
+    opts: {
+      query?: string | undefined;
+      excludeUserIds?: readonly string[];
+      page: number;
+      limit: number;
+    },
+  ): Promise<{ total: number; items: SocialUserRow[] }> {
+    const offset = (opts.page - 1) * opts.limit;
+    const excluded = opts.excludeUserIds ?? [];
+    const term = opts.query?.trim() ?? '';
+    const hasQuery = term.length > 0;
+    const escaped = term
+      .replaceAll('\\', '\\\\')
+      .replaceAll('%', '\\%')
+      .replaceAll('_', '\\_');
+    const likePattern = `%${escaped}%`;
+    const isNumber = /^[1-9][0-9]{7}$/.test(term);
+
+    const whereClause = `
+      f.status = 'active'
+      AND (f.user_low_id = $1 OR f.user_high_id = $1)
+      AND (cardinality($2::uuid[]) = 0 OR NOT (u.id = ANY($2::uuid[])))
+      AND (
+        NOT $3::boolean
+        OR lower(u.username) LIKE lower($4) ESCAPE '\\'
+        OR ($5::boolean AND u.public_number = $6::bigint)
+      )
+    `;
+    const params = [
+      userId,
+      excluded,
+      hasQuery,
+      likePattern,
+      isNumber,
+      isNumber ? term : null,
+    ];
+    const countResult = await client.query<{ total: number }>(
+      `SELECT count(*)::int AS total
+       FROM fcmatch.friendships f
+       JOIN fcmatch.users u
+         ON u.id = CASE WHEN f.user_low_id = $1 THEN f.user_high_id ELSE f.user_low_id END
+       WHERE ${whereClause}`,
+      params,
+    );
+    const itemsResult = await client.query<SocialUserRow>(
+      `SELECT u.id, u.public_id, u.public_number, u.username, u.league_name, u.avatar_key, u.email_verified_at
+       FROM fcmatch.friendships f
+       JOIN fcmatch.users u
+         ON u.id = CASE WHEN f.user_low_id = $1 THEN f.user_high_id ELSE f.user_low_id END
+       WHERE ${whereClause}
+       ORDER BY lower(u.username) ASC, u.id ASC
+       LIMIT $7 OFFSET $8`,
+      [...params, opts.limit, offset],
+    );
+    return {
+      total: countResult.rows[0]?.total ?? 0,
+      items: itemsResult.rows,
+    };
+  }
+
   async findActiveFriendship(
     client: PoolClient,
     lowId: string,

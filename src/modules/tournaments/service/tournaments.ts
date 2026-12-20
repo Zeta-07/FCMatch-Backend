@@ -537,6 +537,18 @@ export class TournamentsService {
             'El nuevo organizador debe ser participante o colaborador.',
           );
         await this.repo.transfer(client, id, member.user_id);
+        const blockedWithNewOrganizer = await this.visibility.blockedUserIds(
+          client,
+          member.user_id,
+        );
+        if (blockedWithNewOrganizer.length) {
+          await this.repo.invalidatePendingInvitationsForUsers?.(
+            client,
+            id,
+            blockedWithNewOrganizer,
+            'blocked',
+          );
+        }
         return this.view((await this.repo.get(client, id))!, true);
       }),
     );
@@ -580,6 +592,14 @@ export class TournamentsService {
           input.reason === 'withdrawn' &&
             (member.user_id === row.organizer_id || member.is_collaborator),
         );
+        if (input.reason === 'expelled' || input.reason === 'disqualified') {
+          await this.repo.invalidatePendingInvitationsForMember?.(
+            client,
+            id,
+            member.user_id,
+            'member_ineligible',
+          );
+        }
         const consequences: RemovalConsequences = (row.status === 'in_progress'
           ? await this.competition!.withdraw(
               client,
@@ -793,6 +813,11 @@ export class TournamentsService {
           await this.competition.cancel(client, id, user.id);
         }
         await this.repo.cancel(client, id);
+        await this.repo.invalidatePendingInvitationsForTournament?.(
+          client,
+          id,
+          'tournament_cancelled',
+        );
         return this.view((await this.repo.get(client, id))!, true);
       }),
     );
@@ -810,6 +835,11 @@ export class TournamentsService {
           ['knockout', 'league', 'groups'].includes(row.format ?? '')
         ) {
           await this.competition.start(client, id, user.id);
+          await this.repo.invalidatePendingInvitationsForTournament?.(
+            client,
+            id,
+            'tournament_closed',
+          );
           return this.view((await this.repo.get(client, id))!, true);
         }
         throw new ApiError(

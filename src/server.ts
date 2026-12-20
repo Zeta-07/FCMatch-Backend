@@ -18,6 +18,8 @@ import { NotificationsRepository } from './modules/notifications/repository/noti
 import { NotificationsService } from './modules/notifications/service/notifications.js';
 import { TournamentsRepository } from './modules/tournaments/repository/tournaments.js';
 import { TournamentsService } from './modules/tournaments/service/tournaments.js';
+import { TournamentInvitationsRepository } from './modules/tournaments/repository/invitations.js';
+import { TournamentInvitationsService } from './modules/tournaments/service/invitations.js';
 import { MatchesRepository } from './modules/matches/repository/matches.js';
 import { MatchesService } from './modules/matches/service/matches.js';
 import { S3EvidenceStorage } from './shared/storage/evidence.js';
@@ -76,10 +78,8 @@ const profiles = new ProfilesService(
     'email-change',
   ),
 );
-const tournaments = new TournamentsService(
-  new TournamentsRepository(database),
-  sessions,
-);
+const tournamentsRepo = new TournamentsRepository(database);
+const tournaments = new TournamentsService(tournamentsRepo, sessions);
 const evidenceStorage =
   config.STORAGE_PROVIDER === 'disabled' ? null : new S3EvidenceStorage(config);
 const matches = new MatchesService(
@@ -99,6 +99,14 @@ const friends = new FriendsService(
 const visibilityPolicy = friends.visibilityPolicy();
 profiles.setVisibilityPolicy(visibilityPolicy);
 tournaments.setVisibilityPolicy(visibilityPolicy);
+const invitations = new TournamentInvitationsService(
+  new TournamentInvitationsRepository(database),
+  tournamentsRepo,
+  sessions,
+  friends,
+  storage,
+  socialLimits,
+);
 const safety = new SafetyService(
   new SafetyRepository(),
   sessions,
@@ -115,6 +123,7 @@ const server = createApp(config, database, {
   sessions,
   profiles,
   tournaments,
+  invitations,
   matches,
   friends,
   safety,

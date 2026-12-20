@@ -15,7 +15,9 @@ import { profilesRoutes } from './modules/users/routes/profiles.js';
 import type { NotificationsService } from './modules/notifications/service/notifications.js';
 import { notificationsRoutes } from './modules/notifications/routes/notifications.js';
 import type { TournamentsService } from './modules/tournaments/service/tournaments.js';
+import type { TournamentInvitationsService } from './modules/tournaments/service/invitations.js';
 import { tournamentsRoutes } from './modules/tournaments/routes/tournaments.js';
+import { invitationsRoutes } from './modules/tournaments/routes/invitations.js';
 import type { MatchesService } from './modules/matches/service/matches.js';
 import { matchesRoutes } from './modules/matches/routes/matches.js';
 import type { FriendsService } from './modules/friends/service/friends.js';
@@ -34,6 +36,7 @@ export function createApp(
     profiles?: ProfilesService;
     notifications?: NotificationsService;
     tournaments?: TournamentsService;
+    invitations?: TournamentInvitationsService;
     matches?: MatchesService;
     friends?: FriendsService;
     safety?: SafetyService;
@@ -118,6 +121,16 @@ export function createApp(
       '/api/v1/tournaments',
       tournamentsRoutes(
         identity.tournaments,
+        identity.sessions,
+        identity.config,
+        identity.invitations,
+      ),
+    );
+  if (identity?.invitations && identity.sessions)
+    app.use(
+      '/api/v1/invitations',
+      invitationsRoutes(
+        identity.invitations,
         identity.sessions,
         identity.config,
       ),

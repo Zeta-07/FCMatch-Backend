@@ -250,6 +250,31 @@ export class FriendsService {
     return Boolean(await this.repo.findActiveFriendship(client, low, high));
   }
 
+  // Frontera de servicio para que tournaments consulte amigos activos elegibles
+  // dentro de la transacción del llamador sin acceder al repositorio de friends.
+  async searchActiveFriendsInTx(
+    client: PoolClient,
+    userId: string,
+    opts: {
+      query?: string | undefined;
+      excludeUserIds?: readonly string[];
+      page: number;
+      limit: number;
+    },
+  ): Promise<{
+    total: number;
+    items: { id: string; summary: SocialUserSummary }[];
+  }> {
+    const page = await this.repo.searchActiveFriends(client, userId, opts);
+    const items = await Promise.all(
+      page.items.map(async (row) => ({
+        id: row.id,
+        summary: await this.toUserSummary(row, false),
+      })),
+    );
+    return { total: page.total, items };
+  }
+
   async listFriends(
     access: string,
     context: BrowserContext,
