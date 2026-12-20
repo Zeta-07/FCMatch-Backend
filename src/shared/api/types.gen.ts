@@ -357,6 +357,10 @@ export type TournamentMember = {
      * Estado persistido del jugador independiente del rol administrativo y de los partidos. none significa que nunca se inscribió desde la creación de la membresía; unknown es un dato legado sin historial suficiente, no un jugador activo. Solo active ocupa cupo. El retiro se conserva aunque no haya partidos. Una reinscripción válida vuelve a active y conserva las transiciones históricas en Backend.
      */
     readonly participationStatus: 'none' | 'unknown' | 'active' | 'withdrawn' | 'expelled' | 'disqualified';
+    /**
+     * Indica que el Backend suprime la foto por bloqueo bilateral y la interfaz debe mostrar avatar genérico sin descargar el original.
+     */
+    avatarSuppressed?: boolean;
     createdAt: string;
     updatedAt: string;
 };
@@ -503,7 +507,7 @@ export type NotificationTarget = {
 
 export type Notification = {
     id: string;
-    type: 'match_created' | 'result_reported' | 'result_confirmed' | 'match_disputed' | 'round_started' | 'phase_started' | 'participation_ended' | 'participation_expelled' | 'participation_withdrawn' | 'participation_disqualified' | 'friend_request' | 'tournament_invitation';
+    type: 'match_created' | 'result_reported' | 'result_confirmed' | 'match_disputed' | 'round_started' | 'phase_started' | 'participation_ended' | 'participation_expelled' | 'participation_withdrawn' | 'participation_disqualified' | 'friend_request' | 'friend_request_accepted' | 'tournament_invitation' | 'tournament_invitation_accepted';
     /**
      * Los tipos de participación apuntan solo a tournament/overview y no incluyen actor, categoría, explicación, marcadores ni disputas. La explicación se consulta aparte solo por el afectado o un responsable autorizado. participation_ended se conserva para filas históricas. Los demás tipos conservan sus destinos.
      */
@@ -643,6 +647,7 @@ export type NumericPublicProfile = {
     avatar: Avatar | null;
     statistics: null;
     history: Array<unknown>;
+    relationship?: ViewerRelationship;
 };
 
 export type NumericOwnProfile = {
@@ -675,6 +680,7 @@ export type PublicProfile = {
      * Vacío en Fase 1; historial competitivo diferido a Fase 8.
      */
     history: Array<unknown>;
+    relationship?: ViewerRelationship;
 };
 
 export type OwnProfile = {
@@ -710,6 +716,176 @@ export type ApiError = {
     };
 };
 
+export type EmptyObjectRequest = {
+    [key: string]: never;
+};
+
+export type TargetUserRequest = {
+    /**
+     * UUID público o número público de ocho dígitos del usuario objetivo.
+     */
+    targetPublicId: string | PublicNumber;
+};
+
+/**
+ * Proyección relacional viewer-specific calculada exclusivamente en Backend. Nunca revela bloqueos de terceros.
+ */
+export type ViewerRelationship = {
+    status: 'self' | 'none' | 'friends' | 'outgoing_request' | 'incoming_request';
+    requestId: string | null;
+    canSendRequest: boolean;
+    cooldownUntil: string | null;
+};
+
+export type SocialUserSummary = {
+    publicId: string;
+    publicNumber: PublicNumber;
+    username: Username;
+    leagueName: string | null;
+    avatar: Avatar | null;
+    /**
+     * Verdadero cuando el Backend omite la foto y el cliente debe mostrar avatar genérico.
+     */
+    avatarSuppressed: boolean;
+};
+
+export type FriendItem = {
+    friendshipId: string;
+    since: string;
+    user: SocialUserSummary;
+};
+
+export type FriendsPage = {
+    page: number;
+    limit: number;
+    total: number;
+    items: Array<FriendItem>;
+};
+
+export type FriendRequestStatus = 'pending' | 'accepted' | 'rejected' | 'cancelled' | 'invalidated';
+
+export type FriendRequestItem = {
+    id: string;
+    direction: 'received' | 'sent';
+    status: FriendRequestStatus;
+    counterpart: SocialUserSummary;
+    createdAt: string;
+    respondedAt: string | null;
+};
+
+export type FriendRequestsPage = {
+    page: number;
+    limit: number;
+    total: number;
+    items: Array<FriendRequestItem>;
+};
+
+/**
+ * Identidad mínima en lista privada de bloqueados; nunca incluye URL de avatar ni abre perfil restringido.
+ */
+export type BlockedUserItem = {
+    publicId: string;
+    publicNumber: PublicNumber;
+    username: Username;
+    blockedAt: string;
+};
+
+export type BlockedUsersPage = {
+    page: number;
+    limit: number;
+    total: number;
+    items: Array<BlockedUserItem>;
+};
+
+export type BlockUserResult = {
+    blocked: BlockedUserItem;
+};
+
+export type TournamentInvitationStatus = 'pending' | 'accepted' | 'rejected' | 'revoked' | 'invalidated';
+
+export type TournamentInvitationItem = {
+    id: string;
+    status: TournamentInvitationStatus;
+    tournamentId: string;
+    tournamentName: string | null;
+    tournamentFormat: 'league' | 'knockout' | 'groups' | null;
+    tournamentStatus: 'draft' | 'open' | 'in_progress' | 'finished' | 'cancelled';
+    occupiedSlots: number;
+    maxParticipants: number | null;
+    alreadyMember: boolean;
+    canAccept: boolean;
+    inviter: SocialUserSummary;
+    currentOrganizer: SocialUserSummary;
+    invitee: SocialUserSummary;
+    createdAt: string;
+    respondedAt: string | null;
+};
+
+export type TournamentInvitationsPage = {
+    page: number;
+    limit: number;
+    total: number;
+    items: Array<TournamentInvitationItem>;
+};
+
+export type AcceptTournamentInvitationResult = {
+    outcome: 'joined' | 'already_member';
+    invitation: TournamentInvitationItem;
+    tournament: TournamentDetail;
+};
+
+export type EligibleFriendState = 'eligible' | 'pending_invitation' | 'already_member' | 'cooldown' | 'tournament_full' | 'tournament_closed';
+
+export type EligibleFriendItem = {
+    user: SocialUserSummary;
+    state: EligibleFriendState;
+    cooldownUntil: string | null;
+};
+
+export type EligibleFriendsPage = {
+    page: number;
+    limit: number;
+    total: number;
+    tournamentFull: boolean;
+    tournamentOpen: boolean;
+    items: Array<EligibleFriendItem>;
+};
+
+export type SafetyReportTargetType = 'user' | 'profile' | 'avatar' | 'tournament_name' | 'tournament_description' | 'match_evidence';
+
+/**
+ * Cinco categorías definitivas aprobadas del prototipo:
+ * - harassment_discrimination_threats: Acoso, discriminación o amenazas
+ * - sexual_or_child_safety: Contenido sexual o riesgo para menores
+ * - impersonation_or_privacy: Suplantación o vulneración de privacidad
+ * - violence_or_offensive: Contenido violento u ofensivo
+ * - spam_or_other: Spam u otros motivos
+ *
+ */
+export type SafetyReportCategory = 'harassment_discrimination_threats' | 'sexual_or_child_safety' | 'impersonation_or_privacy' | 'violence_or_offensive' | 'spam_or_other';
+
+export type CreateSafetyReportRequest = {
+    targetType: SafetyReportTargetType;
+    /**
+     * Identificador del objeto denunciado (UUID de usuario/torneo/evidencia o número público de usuario).
+     */
+    targetId: string | PublicNumber;
+    category: SafetyReportCategory;
+    /**
+     * Detalle adicional opcional del denunciante (máximo 500 caracteres).
+     */
+    detail?: string | null;
+};
+
+/**
+ * Acuse neutro de recepción segura; no promete SLA ni expone datos de terceros.
+ */
+export type SafetyReportReceipt = {
+    id: string;
+    status: 'received';
+    createdAt: string;
+};
+
 export type TournamentMemberWritable = {
     id: string;
     publicId: string;
@@ -731,6 +907,10 @@ export type TournamentMemberWritable = {
      * Estado de la membresía, no del jugador. Un administrador retirado conserva una membresía active y sus permisos.
      */
     status: 'active' | 'withdrawn' | 'expelled' | 'disqualified';
+    /**
+     * Indica que el Backend suprime la foto por bloqueo bilateral y la interfaz debe mostrar avatar genérico sin descargar el original.
+     */
+    avatarSuppressed?: boolean;
     createdAt: string;
     updatedAt: string;
 };
@@ -787,6 +967,7 @@ export type NumericPublicProfileWritable = {
     avatar: Avatar | null;
     statistics: null;
     history: Array<unknown>;
+    relationship?: ViewerRelationship;
 };
 
 export type NumericOwnProfileWritable = {
@@ -815,6 +996,7 @@ export type PublicProfileWritable = {
      * Vacío en Fase 1; historial competitivo diferido a Fase 8.
      */
     history: Array<unknown>;
+    relationship?: ViewerRelationship;
 };
 
 export type OwnProfileWritable = {
@@ -1718,6 +1900,14 @@ export type GetPublicProfileData = {
 };
 
 export type GetPublicProfileErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * PROFILE_UNAVAILABLE; perfil no disponible por bloqueo bilateral, sin revelar quién bloqueó.
+     */
+    403: ApiError;
     /**
      * NOT_FOUND; perfil no encontrado.
      */
@@ -4267,3 +4457,1177 @@ export type GetMatchAuditResponses = {
 };
 
 export type GetMatchAuditResponse = GetMatchAuditResponses[keyof GetMatchAuditResponses];
+
+export type ListMyFriendsData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: {
+        page?: number;
+        limit?: number;
+    };
+    url: '/friends';
+};
+
+export type ListMyFriendsErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type ListMyFriendsError = ListMyFriendsErrors[keyof ListMyFriendsErrors];
+
+export type ListMyFriendsResponses = {
+    /**
+     * Lista privada paginada de amigos vigentes.
+     */
+    200: FriendsPage;
+};
+
+export type ListMyFriendsResponse = ListMyFriendsResponses[keyof ListMyFriendsResponses];
+
+export type RemoveFriendData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        publicId: string | PublicNumber;
+    };
+    query?: never;
+    url: '/friends/{publicId}';
+};
+
+export type RemoveFriendErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; recurso social, invitación o usuario inexistente o no accesible.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type RemoveFriendError = RemoveFriendErrors[keyof RemoveFriendErrors];
+
+export type RemoveFriendResponses = {
+    /**
+     * Operación completada sin cuerpo.
+     */
+    204: void;
+};
+
+export type RemoveFriendResponse = RemoveFriendResponses[keyof RemoveFriendResponses];
+
+export type ListMyFriendRequestsData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: {
+        direction?: 'received' | 'sent';
+        status?: 'pending' | 'resolved';
+        page?: number;
+        limit?: number;
+    };
+    url: '/friends/requests';
+};
+
+export type ListMyFriendRequestsErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type ListMyFriendRequestsError = ListMyFriendRequestsErrors[keyof ListMyFriendRequestsErrors];
+
+export type ListMyFriendRequestsResponses = {
+    /**
+     * Página de solicitudes del usuario autenticado.
+     */
+    200: FriendRequestsPage;
+};
+
+export type ListMyFriendRequestsResponse = ListMyFriendRequestsResponses[keyof ListMyFriendRequestsResponses];
+
+export type SendFriendRequestData = {
+    body: TargetUserRequest;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/friends/requests';
+};
+
+export type SendFriendRequestErrors = {
+    /**
+     * INVALID_JSON; cuerpo JSON malformado.
+     */
+    400: ApiError;
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; recurso social, invitación o usuario inexistente o no accesible.
+     */
+    404: ApiError;
+    /**
+     * Conflicto de estado o regla social/invitación (p. ej. ALREADY_FRIENDS, FRIEND_REQUEST_PENDING, INCOMING_FRIEND_REQUEST_EXISTS, BLOCKED_RELATIONSHIP, COOLDOWN_ACTIVE, TOURNAMENT_FULL, INVITATION_TOURNAMENT_CLOSED, INVITATION_UNAVAILABLE).
+     */
+    409: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; el cuerpo debe enviarse como application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type SendFriendRequestError = SendFriendRequestErrors[keyof SendFriendRequestErrors];
+
+export type SendFriendRequestResponses = {
+    /**
+     * Solicitud creada; emite aviso friend_request al destinatario.
+     */
+    201: FriendRequestItem;
+};
+
+export type SendFriendRequestResponse = SendFriendRequestResponses[keyof SendFriendRequestResponses];
+
+export type GetMyFriendRequestData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/friends/requests/{id}';
+};
+
+export type GetMyFriendRequestErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; recurso social, invitación o usuario inexistente o no accesible.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type GetMyFriendRequestError = GetMyFriendRequestErrors[keyof GetMyFriendRequestErrors];
+
+export type GetMyFriendRequestResponses = {
+    /**
+     * Detalle autorizado de la solicitud.
+     */
+    200: FriendRequestItem;
+};
+
+export type GetMyFriendRequestResponse = GetMyFriendRequestResponses[keyof GetMyFriendRequestResponses];
+
+export type AcceptFriendRequestData = {
+    body?: EmptyObjectRequest;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/friends/requests/{id}/accept';
+};
+
+export type AcceptFriendRequestErrors = {
+    /**
+     * INVALID_JSON; cuerpo JSON malformado.
+     */
+    400: ApiError;
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; recurso social, invitación o usuario inexistente o no accesible.
+     */
+    404: ApiError;
+    /**
+     * Conflicto de estado o regla social/invitación (p. ej. ALREADY_FRIENDS, FRIEND_REQUEST_PENDING, INCOMING_FRIEND_REQUEST_EXISTS, BLOCKED_RELATIONSHIP, COOLDOWN_ACTIVE, TOURNAMENT_FULL, INVITATION_TOURNAMENT_CLOSED, INVITATION_UNAVAILABLE).
+     */
+    409: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; el cuerpo debe enviarse como application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type AcceptFriendRequestError = AcceptFriendRequestErrors[keyof AcceptFriendRequestErrors];
+
+export type AcceptFriendRequestResponses = {
+    /**
+     * Solicitud aceptada; crea amistad y emite aviso friend_request_accepted al emisor.
+     */
+    200: FriendRequestItem;
+};
+
+export type AcceptFriendRequestResponse = AcceptFriendRequestResponses[keyof AcceptFriendRequestResponses];
+
+export type RejectFriendRequestData = {
+    body?: EmptyObjectRequest;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/friends/requests/{id}/reject';
+};
+
+export type RejectFriendRequestErrors = {
+    /**
+     * INVALID_JSON; cuerpo JSON malformado.
+     */
+    400: ApiError;
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; recurso social, invitación o usuario inexistente o no accesible.
+     */
+    404: ApiError;
+    /**
+     * Conflicto de estado o regla social/invitación (p. ej. ALREADY_FRIENDS, FRIEND_REQUEST_PENDING, INCOMING_FRIEND_REQUEST_EXISTS, BLOCKED_RELATIONSHIP, COOLDOWN_ACTIVE, TOURNAMENT_FULL, INVITATION_TOURNAMENT_CLOSED, INVITATION_UNAVAILABLE).
+     */
+    409: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; el cuerpo debe enviarse como application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type RejectFriendRequestError = RejectFriendRequestErrors[keyof RejectFriendRequestErrors];
+
+export type RejectFriendRequestResponses = {
+    /**
+     * Solicitud rechazada; aplica ventana de espera configurable al reenvío.
+     */
+    200: FriendRequestItem;
+};
+
+export type RejectFriendRequestResponse = RejectFriendRequestResponses[keyof RejectFriendRequestResponses];
+
+export type CancelFriendRequestData = {
+    body?: EmptyObjectRequest;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/friends/requests/{id}/cancel';
+};
+
+export type CancelFriendRequestErrors = {
+    /**
+     * INVALID_JSON; cuerpo JSON malformado.
+     */
+    400: ApiError;
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; recurso social, invitación o usuario inexistente o no accesible.
+     */
+    404: ApiError;
+    /**
+     * Conflicto de estado o regla social/invitación (p. ej. ALREADY_FRIENDS, FRIEND_REQUEST_PENDING, INCOMING_FRIEND_REQUEST_EXISTS, BLOCKED_RELATIONSHIP, COOLDOWN_ACTIVE, TOURNAMENT_FULL, INVITATION_TOURNAMENT_CLOSED, INVITATION_UNAVAILABLE).
+     */
+    409: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; el cuerpo debe enviarse como application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type CancelFriendRequestError = CancelFriendRequestErrors[keyof CancelFriendRequestErrors];
+
+export type CancelFriendRequestResponses = {
+    /**
+     * Solicitud cancelada; aplica ventana de espera configurable al reenvío.
+     */
+    200: FriendRequestItem;
+};
+
+export type CancelFriendRequestResponse = CancelFriendRequestResponses[keyof CancelFriendRequestResponses];
+
+export type ListMyBlockedUsersData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: {
+        page?: number;
+        limit?: number;
+    };
+    url: '/blocks';
+};
+
+export type ListMyBlockedUsersErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type ListMyBlockedUsersError = ListMyBlockedUsersErrors[keyof ListMyBlockedUsersErrors];
+
+export type ListMyBlockedUsersResponses = {
+    /**
+     * Lista privada paginada de bloqueos propios; siempre con avatar genérico.
+     */
+    200: BlockedUsersPage;
+};
+
+export type ListMyBlockedUsersResponse = ListMyBlockedUsersResponses[keyof ListMyBlockedUsersResponses];
+
+export type BlockUserData = {
+    body: TargetUserRequest;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/blocks';
+};
+
+export type BlockUserErrors = {
+    /**
+     * INVALID_JSON; cuerpo JSON malformado.
+     */
+    400: ApiError;
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; recurso social, invitación o usuario inexistente o no accesible.
+     */
+    404: ApiError;
+    /**
+     * Conflicto de estado o regla social/invitación (p. ej. ALREADY_FRIENDS, FRIEND_REQUEST_PENDING, INCOMING_FRIEND_REQUEST_EXISTS, BLOCKED_RELATIONSHIP, COOLDOWN_ACTIVE, TOURNAMENT_FULL, INVITATION_TOURNAMENT_CLOSED, INVITATION_UNAVAILABLE).
+     */
+    409: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; el cuerpo debe enviarse como application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type BlockUserError = BlockUserErrors[keyof BlockUserErrors];
+
+export type BlockUserResponses = {
+    /**
+     * Bloqueo registrado; elimina amistad e invalida solicitudes e invitaciones pendientes sin notificar al bloqueado ni alterar datos deportivos.
+     */
+    201: BlockUserResult;
+};
+
+export type BlockUserResponse = BlockUserResponses[keyof BlockUserResponses];
+
+export type UnblockUserData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        publicId: string | PublicNumber;
+    };
+    query?: never;
+    url: '/blocks/{publicId}';
+};
+
+export type UnblockUserErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; recurso social, invitación o usuario inexistente o no accesible.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type UnblockUserError = UnblockUserErrors[keyof UnblockUserErrors];
+
+export type UnblockUserResponses = {
+    /**
+     * Operación completada sin cuerpo.
+     */
+    204: void;
+};
+
+export type UnblockUserResponse = UnblockUserResponses[keyof UnblockUserResponses];
+
+export type ListMyTournamentInvitationsData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: {
+        status?: 'pending' | 'history';
+        page?: number;
+        limit?: number;
+    };
+    url: '/invitations';
+};
+
+export type ListMyTournamentInvitationsErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type ListMyTournamentInvitationsError = ListMyTournamentInvitationsErrors[keyof ListMyTournamentInvitationsErrors];
+
+export type ListMyTournamentInvitationsResponses = {
+    /**
+     * Página de invitaciones recibidas.
+     */
+    200: TournamentInvitationsPage;
+};
+
+export type ListMyTournamentInvitationsResponse = ListMyTournamentInvitationsResponses[keyof ListMyTournamentInvitationsResponses];
+
+export type GetMyTournamentInvitationData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/invitations/{id}';
+};
+
+export type GetMyTournamentInvitationErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; recurso social, invitación o usuario inexistente o no accesible.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type GetMyTournamentInvitationError = GetMyTournamentInvitationErrors[keyof GetMyTournamentInvitationErrors];
+
+export type GetMyTournamentInvitationResponses = {
+    /**
+     * Detalle actualizado de la invitación; abrir no acepta ni reserva cupo.
+     */
+    200: TournamentInvitationItem;
+};
+
+export type GetMyTournamentInvitationResponse = GetMyTournamentInvitationResponses[keyof GetMyTournamentInvitationResponses];
+
+export type AcceptTournamentInvitationData = {
+    body?: EmptyObjectRequest;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/invitations/{id}/accept';
+};
+
+export type AcceptTournamentInvitationErrors = {
+    /**
+     * INVALID_JSON; cuerpo JSON malformado.
+     */
+    400: ApiError;
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; recurso social, invitación o usuario inexistente o no accesible.
+     */
+    404: ApiError;
+    /**
+     * Conflicto de estado o regla social/invitación (p. ej. ALREADY_FRIENDS, FRIEND_REQUEST_PENDING, INCOMING_FRIEND_REQUEST_EXISTS, BLOCKED_RELATIONSHIP, COOLDOWN_ACTIVE, TOURNAMENT_FULL, INVITATION_TOURNAMENT_CLOSED, INVITATION_UNAVAILABLE).
+     */
+    409: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; el cuerpo debe enviarse como application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type AcceptTournamentInvitationError = AcceptTournamentInvitationErrors[keyof AcceptTournamentInvitationErrors];
+
+export type AcceptTournamentInvitationResponses = {
+    /**
+     * Invitación aceptada atómicamente (inscripción o confirmación sin duplicar si ya participa) y aviso al organizador actual.
+     */
+    200: AcceptTournamentInvitationResult;
+};
+
+export type AcceptTournamentInvitationResponse = AcceptTournamentInvitationResponses[keyof AcceptTournamentInvitationResponses];
+
+export type RejectTournamentInvitationData = {
+    body?: EmptyObjectRequest;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/invitations/{id}/reject';
+};
+
+export type RejectTournamentInvitationErrors = {
+    /**
+     * INVALID_JSON; cuerpo JSON malformado.
+     */
+    400: ApiError;
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; recurso social, invitación o usuario inexistente o no accesible.
+     */
+    404: ApiError;
+    /**
+     * Conflicto de estado o regla social/invitación (p. ej. ALREADY_FRIENDS, FRIEND_REQUEST_PENDING, INCOMING_FRIEND_REQUEST_EXISTS, BLOCKED_RELATIONSHIP, COOLDOWN_ACTIVE, TOURNAMENT_FULL, INVITATION_TOURNAMENT_CLOSED, INVITATION_UNAVAILABLE).
+     */
+    409: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; el cuerpo debe enviarse como application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type RejectTournamentInvitationError = RejectTournamentInvitationErrors[keyof RejectTournamentInvitationErrors];
+
+export type RejectTournamentInvitationResponses = {
+    /**
+     * Invitación rechazada; aplica ventana de espera de reinvitación configurable.
+     */
+    200: TournamentInvitationItem;
+};
+
+export type RejectTournamentInvitationResponse = RejectTournamentInvitationResponses[keyof RejectTournamentInvitationResponses];
+
+export type ListTournamentInvitationsData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: {
+        status?: 'pending' | 'history';
+        page?: number;
+        limit?: number;
+    };
+    url: '/tournaments/{id}/invitations';
+};
+
+export type ListTournamentInvitationsErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type ListTournamentInvitationsError = ListTournamentInvitationsErrors[keyof ListTournamentInvitationsErrors];
+
+export type ListTournamentInvitationsResponses = {
+    /**
+     * Página de invitaciones del torneo.
+     */
+    200: TournamentInvitationsPage;
+};
+
+export type ListTournamentInvitationsResponse = ListTournamentInvitationsResponses[keyof ListTournamentInvitationsResponses];
+
+export type SendTournamentInvitationData = {
+    body: TargetUserRequest;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/tournaments/{id}/invitations';
+};
+
+export type SendTournamentInvitationErrors = {
+    /**
+     * INVALID_JSON; cuerpo JSON malformado.
+     */
+    400: ApiError;
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * Conflicto de estado o regla social/invitación (p. ej. ALREADY_FRIENDS, FRIEND_REQUEST_PENDING, INCOMING_FRIEND_REQUEST_EXISTS, BLOCKED_RELATIONSHIP, COOLDOWN_ACTIVE, TOURNAMENT_FULL, INVITATION_TOURNAMENT_CLOSED, INVITATION_UNAVAILABLE).
+     */
+    409: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; el cuerpo debe enviarse como application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type SendTournamentInvitationError = SendTournamentInvitationErrors[keyof SendTournamentInvitationErrors];
+
+export type SendTournamentInvitationResponses = {
+    /**
+     * Invitación creada; emite aviso tournament_invitation al invitado.
+     */
+    201: TournamentInvitationItem;
+};
+
+export type SendTournamentInvitationResponse = SendTournamentInvitationResponses[keyof SendTournamentInvitationResponses];
+
+export type ListTournamentEligibleFriendsData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: {
+        query?: string;
+        page?: number;
+        limit?: number;
+    };
+    url: '/tournaments/{id}/invitations/eligible-friends';
+};
+
+export type ListTournamentEligibleFriendsErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type ListTournamentEligibleFriendsError = ListTournamentEligibleFriendsErrors[keyof ListTournamentEligibleFriendsErrors];
+
+export type ListTournamentEligibleFriendsResponses = {
+    /**
+     * Lista paginada de amigos con estado individual calculado en Backend.
+     */
+    200: EligibleFriendsPage;
+};
+
+export type ListTournamentEligibleFriendsResponse = ListTournamentEligibleFriendsResponses[keyof ListTournamentEligibleFriendsResponses];
+
+export type RevokeTournamentInvitationData = {
+    body?: EmptyObjectRequest;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+        invitationId: string;
+    };
+    query?: never;
+    url: '/tournaments/{id}/invitations/{invitationId}/revoke';
+};
+
+export type RevokeTournamentInvitationErrors = {
+    /**
+     * INVALID_JSON; cuerpo JSON malformado.
+     */
+    400: ApiError;
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED, CSRF_INVALID o FORBIDDEN por permisos insuficientes para esta acción del torneo.
+     */
+    403: ApiError;
+    /**
+     * Torneo, membresía o código no accesible o inexistente; sin revelar datos privados.
+     */
+    404: ApiError;
+    /**
+     * Conflicto de estado o regla social/invitación (p. ej. ALREADY_FRIENDS, FRIEND_REQUEST_PENDING, INCOMING_FRIEND_REQUEST_EXISTS, BLOCKED_RELATIONSHIP, COOLDOWN_ACTIVE, TOURNAMENT_FULL, INVITATION_TOURNAMENT_CLOSED, INVITATION_UNAVAILABLE).
+     */
+    409: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; el cuerpo debe enviarse como application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type RevokeTournamentInvitationError = RevokeTournamentInvitationErrors[keyof RevokeTournamentInvitationErrors];
+
+export type RevokeTournamentInvitationResponses = {
+    /**
+     * Invitación revocada; aplica ventana de espera configurable de reinvitación.
+     */
+    200: TournamentInvitationItem;
+};
+
+export type RevokeTournamentInvitationResponse = RevokeTournamentInvitationResponses[keyof RevokeTournamentInvitationResponses];
+
+export type CreateSafetyReportData = {
+    body: CreateSafetyReportRequest;
+    headers: {
+        /**
+         * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/reports';
+};
+
+export type CreateSafetyReportErrors = {
+    /**
+     * INVALID_JSON; cuerpo JSON malformado.
+     */
+    400: ApiError;
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; recurso social, invitación o usuario inexistente o no accesible.
+     */
+    404: ApiError;
+    /**
+     * REPORT_ALREADY_SUBMITTED (sin consumir cuota) o CONTENT_VERSION_CHANGED.
+     */
+    409: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; el cuerpo debe enviarse como application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type CreateSafetyReportError = CreateSafetyReportErrors[keyof CreateSafetyReportErrors];
+
+export type CreateSafetyReportResponses = {
+    /**
+     * Denuncia registrada de forma segura; sin promesa de SLA ni pantalla de seguimiento.
+     */
+    201: SafetyReportReceipt;
+};
+
+export type CreateSafetyReportResponse = CreateSafetyReportResponses[keyof CreateSafetyReportResponses];

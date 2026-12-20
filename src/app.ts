@@ -38,9 +38,14 @@ export function createApp(
   app.use(
     [
       '/api/v1/auth',
+      '/api/v1/users',
       '/api/v1/notifications',
       '/api/v1/tournaments',
       '/api/v1/matches',
+      '/api/v1/friends',
+      '/api/v1/blocks',
+      '/api/v1/invitations',
+      '/api/v1/reports',
     ],
     (_req, res, next) => {
       res.set('Cache-Control', 'no-store');

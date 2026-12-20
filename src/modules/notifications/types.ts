@@ -12,7 +12,9 @@ export type NotificationType =
   | 'participation_withdrawn'
   | 'participation_disqualified'
   | 'friend_request'
-  | 'tournament_invitation';
+  | 'friend_request_accepted'
+  | 'tournament_invitation'
+  | 'tournament_invitation_accepted';
 
 export type NotificationTarget =
   | { kind: 'match'; id: string }

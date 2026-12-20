@@ -35,6 +35,18 @@ export class SessionsRepository extends IdentityRepository {
       )
     ).rows[0];
   }
+  async lockedUsers(client: PoolClient, ids: readonly string[]) {
+    // Orden determinista ascendente por UUID en una sola consulta para prevenir
+    // deadlocks 40P01 en operaciones simultáneas multiusuario (A→B vs B→A).
+    const uniqueSorted = [...new Set(ids)].sort();
+    if (uniqueSorted.length === 0) return [];
+    return (
+      await client.query<Credentials>(
+        'SELECT id, email, email_verified_at, password_hash FROM fcmatch.users WHERE id = ANY($1::uuid[]) ORDER BY id ASC FOR NO KEY UPDATE',
+        [uniqueSorted],
+      )
+    ).rows;
+  }
   async byRefresh(client: PoolClient, hash: Buffer) {
     return (
       await client.query<SessionRow>(
