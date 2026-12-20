@@ -10,6 +10,9 @@
 > no cambia permisos, auditoría, disputas, plazos ni retención. Especificación y
 > transición de clientes: `FCMatch-Backend/docs/imagenes-webp-fase-5.md` (ruta desde el workspace).
 > R4 (14/12/2026) sincroniza esta enmienda y las decisiones A1–A4 en los tres repositorios y Contexto.
+>
+> Enmienda Fase 3 autorizada por el propietario — 20/12/2026 (Etapa 0, antes de implementar):
+> unifica en Fase 3 **RF-08** (amistades, solicitudes y perfiles públicos con relación), **RF-09** (invitaciones personales a torneos), **bloqueo y desbloqueo bilateral de usuarios** (`RF-08B`, retirado de §1.3) y **recepción segura de denuncias de seguridad** (`RF-08C`, módulo `safety` separado de `matches`, con gestión administrativa diferida a Fase 10). Fija la navegación definitiva de Web y móvil en cuatro destinos (**Torneos · Amigos · Avisos · Perfil**), integrando `Buscar` en `Amigos` y `Ajustes` en `Perfil`, y eliminando la campana separada en Web. Confirma las cinco categorías definitivas de denuncia del prototipo aprobado (`prototipo-fase-3/`), límites configurables de denuncias (`10/hora`, `30/día`, duplicados sin consumo de cuota) y persistencia en Fase 3 de metadatos, `content_version` y snapshots textuales sin copias adicionales de imágenes en R2 ni TTL todavía. No altera las reglas deportivas existentes ni habilita usuarios reales sin moderación operativa, vía alternativa urgente, política de retención, términos y privacidad.
 
 Documento de Especificación de Requisitos, Condiciones y Alcance del Sistema. Versión 1.1 – 04/11/2026 (incorpora la WebAdmin, la Web Cliente como aplicación propia y los estándares de interfaz e identidad visual). Fuentes: «registro\_acuerdos\_proyecto\_fc\_mobile.md» y «Arquitectura y decisiones técnicas confirmadas». Este documento es la referencia para elaborar el AGENTS.md.
 
@@ -23,12 +26,13 @@ La plataforma permite crear, organizar, administrar y consultar torneos de FC Mo
 
 - Solo FC Mobile. Resultados registrados manualmente con capturas como evidencia.
 - Tres formatos: Liga, Eliminación directa pura y Grupos + eliminación directa.
-- Cuentas, perfiles públicos, amigos, invitaciones, notificaciones internas y estadísticas.
-- Administración y gestión del sistema mediante la **WebAdmin**, de uso exclusivo del propietario de la plataforma (funciones concretas por definir).
+- Cuentas, perfiles públicos, amigos, invitaciones personales, bloqueo y desbloqueo de usuarios, recepción segura de denuncias de seguridad (gestión administrativa en Fase 10), notificaciones internas y estadísticas.
+- Administración y gestión del sistema mediante la **WebAdmin**, de uso exclusivo del propietario de la plataforma (funciones concretas por definir; incluirá la gestión de denuncias en Fase 10).
+- Restricción operativa: no se admitirán usuarios reales hasta disponer de moderación operativa, vía alternativa para situaciones graves, política de retención de contenido denunciado, términos de uso y política de privacidad.
 
 ### 1.3 Fuera de alcance
 
-Otros videojuegos, campeonatos de fútbol real, reservas de canchas, pagos o premios, integración automática con FC Mobile, rangos de FC Mobile, bloqueo de usuarios, notificaciones por correo o push, fechas y horarios por partido, catálogo público de torneos.
+Otros videojuegos, campeonatos de fútbol real, reservas de canchas, pagos o premios, integración automática con FC Mobile, rangos de FC Mobile, notificaciones por correo o push de torneo, fechas y horarios por partido, catálogo público de torneos, contraevidencia en disputas, chat/mensajería libre entre usuarios y sanciones automáticas por denuncias.
 
 ### 1.4 Glosario
 
@@ -44,7 +48,7 @@ Otros videojuegos, campeonatos de fútbol real, reservas de canchas, pagos o pre
 ## 2. Arquitectura y tecnología (decisiones confirmadas)
 
 - **Cliente-servidor** con tres clientes (Web Cliente, WebAdmin y app móvil) y **una única API REST compartida** que centraliza lógica de negocio, autenticación, validaciones y datos. Prohibido crear backends separados.
-- **Backend Modular + Capas** (sustituye la mención previa a «Clean Architecture»). Módulos: `users`, `tournaments`, `matches`, `friends`, `notifications`, `statistics`. Cada módulo: Controladores (HTTP) → Servicios (lógica y reglas) → Repositorios (acceso a BD). Los controladores no acceden a la BD; los repositorios no contienen reglas de negocio.
+- **Backend Modular + Capas** (sustituye la mención previa a «Clean Architecture»). Módulos: `users`, `tournaments`, `matches`, `friends`, `notifications`, `statistics` y `safety` (coordinación de bloqueos y recepción segura de denuncias, separado de `matches`). Cada módulo: Controladores (HTTP) → Servicios (lógica y reglas) → Repositorios (acceso a BD). Los controladores no acceden a la BD; los repositorios no contienen reglas de negocio. Sin dependencias circulares entre módulos.
 
 | Componente | Tecnología |
 | --- | --- |
@@ -102,10 +106,12 @@ Todos los cálculos de torneo (calendarios, tablas, cuadros, desempates) se hace
 - **RF-06** Cierre de sesión en el dispositivo actual y en todos los dispositivos (invalida refresh tokens).
 - **RF-07** Eliminación de cuenta con confirmación por contraseña y correo, espera de 7 días y posibilidad de cancelar iniciando sesión. Un participante puede eliminar su cuenta con partidos pendientes (se aplica retiro). Un organizador debe transferir antes sus torneos activos. Al ejecutarse se eliminan los datos personales y se conservan los resultados necesarios, mostrando «Usuario eliminado».
 
-### 4.2 Amigos (módulo `friends`)
+### 4.2 Amigos, invitaciones y seguridad social (módulos `friends`, `tournaments` y `safety`)
 
-- **RF-08** Enviar, aceptar o rechazar solicitudes; la amistad existe solo al aceptar. Listar y eliminar amigos. La lista es privada del propietario. Sin bloqueo.
-- **RF-09** El organizador invita amigos a un torneo; el invitado recibe notificación y acepta o rechaza. Si acepta sin cupos, no se inscribe.
+- **RF-08** Enviar, aceptar o rechazar solicitudes de amistad; cancelar solicitudes enviadas pendientes. La amistad existe únicamente después de aceptar. Las solicitudes cruzadas no se autoaceptan (se muestra la recibida para responder). Lista privada **«Mis amigos»** del propietario y eliminación de amistad (desamistad no invalida invitaciones previas ni altera participación, roles o resultados). Sin caducidad temporal; protección antiabuso configurable en Backend (`10/hora`, `40/día`, máximo `100` enviadas pendientes, espera de `24 h` tras rechazo y `10 min` tras cancelación propia).
+- **RF-09** Solo el **organizador actual** invita amigos a un torneo abierto con cupo y revoca invitaciones pendientes (no los colaboradores). El invitado acepta o rechaza; abrir o actualizar nunca reserva cupo ni acepta automáticamente. Sin cupo, la invitación permanece pendiente y reintentable mientras el torneo siga abierto y se impiden nuevas invitaciones. Unirse por código o enlace no acepta automáticamente invitaciones ni genera aviso de aceptación; si un invitado ya inscrito acepta manualmente una invitación pendiente, no duplica membresía y notifica una sola vez al organizador actual. La transferencia conserva invitaciones pendientes, valida bloqueos contra organizador original y actual, y notifica la aceptación únicamente al organizador actual. Al cerrarse inscripciones, cancelarse o finalizarse el torneo, las invitaciones pendientes se invalidan sin nuevos avisos sociales. Antiabuso configurable en Backend: `20/hora` y `80/día` por organizador, y `24 h` de espera tras rechazo o revocación.
+- **RF-08B (Bloqueo y desbloqueo de usuarios)** Gestión privada en **Perfil → Ajustes → Usuarios bloqueados**. Registro direccional con efectos bilaterales: elimina la amistad, invalida solicitudes e invitaciones personales pendientes entre ambas cuentas (incluyendo transferencias frente a organizador original y actual), impide nuevas en ambos sentidos y no notifica al bloqueado. Excluye bilateralmente en búsquedas y restringe el perfil ajeno con estado neutro («Este perfil no está disponible») sin revelar quién bloqueó. El Backend proyecta avatar genérico sin entregar URL firmada de imagen oculta. Conserva intactos nombres, roles, participación, resultados, clasificaciones, cuadros y evidencias deportivas autorizadas. Desbloquear retira solo el bloqueo propio y no restaura relaciones previas. Sin sistema independiente de ocultación individual de contenido.
+- **RF-08C (Denuncias de seguridad)** Terminología estricta: **Denunciar** (seguridad), **Reportar resultado** (marcador deportivo) y **Disputar** (desacuerdo sobre resultado). Objetos denunciables según permisos verificados en Backend: usuario/perfil/avatar, nombre o descripción de torneo y evidencia deportiva autorizada. Catálogo definitivo de cinco categorías: `Acoso, discriminación o amenazas`; `Contenido sexual o riesgo para menores`; `Suplantación o vulneración de privacidad`; `Contenido violento u ofensivo`; `Spam u otros motivos`. Detalle adicional opcional (máx. 500 caracteres), sin adjuntos adicionales, sin sanciones automáticas ni pantalla pública de seguimiento; la identidad del denunciante se protege frente al denunciado y frente a organizadores. Deduplicación por `denunciante + objeto + content_version`. Frecuencia configurable en Backend: `10/hora` y `30/día` por cuenta autenticada; los duplicados devuelven conflicto sin consumir cuota. En Fase 3 se persisten metadatos inmutables, `content_version` y snapshots textuales en PostgreSQL **sin copias adicionales de imágenes en R2 ni TTL todavía** (sin alterar el borrado ordinario de imágenes; limitación asumida: las imágenes eliminadas por el ciclo ordinario no serán recuperables hasta definir la política de retención). Antes de habilitar usuarios reales o moderación real son obligatorios: política y plazos de retención, vía alternativa para situaciones graves/urgentes, moderación operativa, términos de uso y política de privacidad. La gestión administrativa de denuncias corresponde a Fase 10.
 
 ### 4.3 Torneos (módulo `tournaments`)
 
@@ -124,8 +130,8 @@ Ver sección 6.
 
 ### 4.5 Notificaciones (módulo `notifications`)
 
-- **RF-18** Solo dentro de la plataforma: campana con contador de no leídas, historial, marcar una o todas como leídas, eliminar las leídas, y apertura del partido o sección correspondiente al pulsar.
-- **RF-19** Destinatarios: nuevo partido → sus dos participantes; resultado reportado → el rival y los moderadores; confirmación o disputa → participantes implicados y moderadores que deban intervenir; nueva jornada o fase → participantes afectados; invitaciones y solicitudes de amistad → destinatario.
+- **RF-18** Solo dentro de la plataforma: acceso unificado **Avisos** con contador de no leídas (integrado en la navegación Web sin campana separada y en la pestaña Avisos en móvil), historial, marcar una o todas como leídas, eliminar las leídas sin alterar solicitudes, invitaciones ni otros recursos subyacentes, y apertura del recurso autorizado al pulsar.
+- **RF-19** Destinatarios: nuevo partido → sus dos participantes; resultado reportado → el rival y los moderadores; confirmación o disputa → participantes implicados y moderadores que deban intervenir; nueva jornada o fase → participantes afectados; recepción de solicitud de amistad o invitación a torneo → destinatario; aceptación de solicitud de amistad → emisor original; aceptación de invitación a torneo → únicamente el organizador actual. No se generan avisos en rechazos, cancelaciones, revocaciones, eliminación de amistades ni bloqueos. Los avisos históricos se conservan sin acciones inválidas.
 - **RF-20** Nadie recibe información privada de disputas ajenas. Se evita saturar a moderadores con avisos de generación de partidos (un aviso agrupado por inicio de fase).
 
 **Precisión R1 autorizada — 12/12/2026:** una retirada voluntaria ejecutada por el propio jugador no genera una notificación para ese mismo actor. Conserva la auditoría y todos los avisos a los demás destinatarios afectados según A2; expulsiones y descalificaciones mantienen sus destinatarios. Los avisos históricos no se borran. La consulta de un aviso identifica su evento auditado exacto y al destinatario autenticado: solo el afectado y la organización actualmente autorizada pueden consultar una explicación privada; un rival recibe únicamente el contexto no privado. No se exige explicación para retirarse. El diálogo distingue las categorías, omite explicación y nota de privacidad cuando no hay texto autorizado y ofrece «Ver torneo» sin alterar roles ni navegación.
@@ -290,10 +296,13 @@ Identificadores UUID, marcas `created_at/updated_at` en UTC, claves foráneas co
 | `sessions` | id, user\_id, refresh\_token\_hash, family\_id, device, expires\_at, revoked\_at |
 | `action_tokens` | user\_id, tipo (verificar correo, recuperar contraseña, cambio de correo), token\_hash, new\_email, expires\_at, used\_at |
 | `login_attempts` | clave (correo/IP), intentos, locked\_until |
-| `friendships` | requester\_id, addressee\_id, estado (pendiente/aceptada), único por pareja |
-| `tournaments` | nombre, descripción, formato, max\_participants, advance\_mode, start\_date, estado, organizer\_id, invite\_code único |
-| `tournament_members` | tournament\_id, user\_id, rol (participante/colaborador), estado (activo/retirado/expulsado/descalificado), seed; único (torneo, usuario) |
-| `tournament_invitations` | tournament\_id, invitee\_id, estado |
+| `friend_requests` | sender\_id, recipient\_id, pareja canónica, estado (pending/accepted/rejected/cancelled/invalidated), motivo de invalidación, fechas; índice único parcial por pareja en `pending` |
+| `friendships` | pareja canónica (user\_low\_id, user\_high\_id), origin\_request\_id, estado (active/removed), removed\_by, fechas; índice único parcial por pareja en `active` |
+| `user_blocks` | blocker\_id, blocked\_id (direccional, único por par, efectos bilaterales) |
+| `tournaments` | nombre, descripción, formato, max\_participants, advance\_mode, start\_date, estado, publication\_mode, organizer\_id, invite\_code único |
+| `tournament_members` | tournament\_id, user\_id, rol (participante/colaborador), estado (activo/retirado/expulsado/descalificado), participation\_status, seed; único (torneo, usuario) |
+| `tournament_invitations` | tournament\_id, inviter\_user\_id, invitee\_user\_id, estado (pending/accepted/rejected/revoked/invalidated), motivo de invalidación, fechas; único parcial en `pending` |
+| `safety_reports` | reporter\_user\_id, reported\_user\_id, target\_type, target\_id, content\_version, category (5 categorías aprobadas), detail (<=500), context\_snapshot textual, status; único `(reporter_user_id, target_type, target_id, content_version)` |
 | `stages`, `groups`, `group_members`, `rounds` | fases (regular/eliminatoria), grupos, jornadas y rondas |
 | `ties` | serie ida/vuelta: participantes, ganador, estado |
 | `matches` | stage/round/group, tie\_id, leg (ida/vuelta/extra), home\_id, away\_id, estado, marcador confirmado, confirmed\_at |
@@ -313,8 +322,9 @@ Respuestas JSON, errores con formato `{ error: { code, message, details } }`, c�
 | Módulo | Endpoints principales |
 | --- | --- |
 | auth/users | `POST /auth/register, /login, /refresh, /logout, /logout-all, /verify-email, /forgot-password, /reset-password`; `GET/PATCH /users/me`; `POST /users/me/email-change`; `POST/DELETE /users/me/deletion`; `GET /users?search=`; `GET /users/:publicId` |
-| friends | `GET /friends`; `POST /friends/requests`; `PATCH /friends/requests/:id`; `DELETE /friends/:id` |
-| tournaments | `POST/GET /tournaments/:id`; `PATCH /tournaments/:id`; `POST /tournaments/:id/start, /cancel`; `GET /tournaments/join/:code`; `POST /tournaments/:id/join`; `GET /tournaments/:id/members`; `POST /tournaments/:id/invitations`; `PATCH /invitations/:id`; gestión de colaboradores, expulsión, retiro y transferencia; edición de grupos y siembra; `GET /tournaments/:id/overview, /standings, /bracket, /stats, /summary` |
+| friends | `GET /friends`; `GET /friends/requests`; `GET /friends/requests/:id`; `POST /friends/requests`; `POST /friends/requests/:id/accept, /reject, /cancel`; `DELETE /friends/:publicId` |
+| safety | `GET /blocks`; `POST /blocks`; `DELETE /blocks/:publicId`; `POST /reports` |
+| tournaments | `POST/GET /tournaments/:id`; `PATCH /tournaments/:id`; `POST /tournaments/:id/start, /cancel`; `GET /tournaments/join/:code`; `POST /tournaments/:id/join`; `GET /tournaments/:id/members`; `GET /tournaments/:id/removal`, `GET /tournaments/:id/removal-notices/:notificationId`, `GET /tournaments/:id/members/:memberId/removal`; `GET /invitations`, `GET /invitations/:id`, `POST /invitations/:id/accept, /reject`; `GET /tournaments/:id/invitations`, `GET /tournaments/:id/invitations/eligible-friends`, `POST /tournaments/:id/invitations`, `POST /tournaments/:id/invitations/:invitationId/revoke`; gestión de colaboradores, expulsión, retiro y transferencia; edición de grupos y siembra; `GET /tournaments/:id/overview, /standings, /bracket, /stats, /summary` |
 | matches | `GET /tournaments/:id/matches` (filtros); `POST /matches/:id/report`; `PATCH /matches/:id/report`; `POST /matches/:id/confirm, /dispute`; `POST /matches/:id/resolve`; `PUT /matches/:id/result` (moderador); `GET /matches/:id/evidence`; `GET /matches/:id/audit` |
 | notifications | `GET /notifications`; `PATCH /notifications/:id/read`; `POST /notifications/read-all`; `DELETE /notifications/read` |
 | statistics | `GET /users/:publicId/stats, /history` |
@@ -328,9 +338,9 @@ Respuestas JSON, errores con formato `{ error: { code, message, details } }`, c�
 ### 9.4 Pantallas y navegación
 
 - **Públicas:** inicio de sesión, registro, recuperar contraseña, verificar correo, unirse por enlace/código, vista de espectador.
-- **Autenticadas:** inicio (mis torneos y torneos por unirse mediante código), crear torneo, vista general del torneo (pestañas: resumen, partidos con filtros, tablas/grupos, cuadro, estadísticas, participantes, administración según rol), detalle de partido (reportar, confirmar, disputar, evidencias), amigos y solicitudes, búsqueda de usuarios, perfil público e historial, notificaciones, ajustes de cuenta (perfil, correo, contraseña, sesiones, eliminar cuenta).
-- **WebAdmin:** pantallas de administración y gestión del sistema, solo para el administrador de plataforma (por definir).
-- **Navegación actual verificada en R4:** Web con barra superior (Torneos, Buscar usuarios, Mi perfil, Ajustes), campana de notificaciones y rutas por característica; móvil con cuatro pestañas inferiores, en este orden: Torneos, Avisos, Perfil, Ajustes. `/buscar` existe en móvil, pero no hay pestaña Buscar ni acceso desde Perfil en el código revisado; no documentar ese acceso como implementado. La evolución aprobada de Ajustes dentro de Perfil y Buscar dentro de Amigos sigue futura, no autoriza reorganizar ahora ni crear funciones. AdminWeb conserva navegación propia.
+- **Autenticadas:** inicio (mis torneos, subvista Invitaciones recibidas y acceso por código), crear torneo, vista general del torneo (pestañas: resumen, partidos con filtros, tablas/grupos, cuadro, estadísticas, participantes, gestión según rol con invitaciones personales para el organizador actual), detalle de partido (reportar resultado, confirmar, disputar, evidencias y acción separada de denuncia), hub Amigos (`Mis amigos`, `Solicitudes` recibidas/enviadas y `Buscar usuarios`), perfil público/ajeno/restringido e historial, Avisos y Ajustes dentro de Perfil (cuenta, tema, sesiones, eliminar cuenta y `Usuarios bloqueados`).
+- **WebAdmin:** pantallas de administración y gestión del sistema (incluida la gestión de denuncias en Fase 10), solo para el administrador de plataforma (funciones concretas pendientes de definir).
+- **Navegación definitiva aprobada (Enmienda Fase 3 — 20/12/2026):** Web y móvil comparten cuatro destinos principales en orden idéntico: **Torneos · Amigos · Avisos · Perfil**. En Web se elimina la campana separada (Avisos muestra el contador de no leídas); `Buscar usuarios` se integra dentro de `Amigos`; `Ajustes` (y su subvista `Usuarios bloqueados`) se integra dentro de `Perfil`; `Invitaciones recibidas` vive bajo `Torneos`. *(Nota de transición: el árbol publicado en R4 conserva la navegación anterior hasta completarse la implementación de Fase 3).* AdminWeb conserva navegación propia.
 
 ### 9.5 Tareas programadas
 
@@ -356,7 +366,8 @@ Se documentan para que el agente las respete y el usuario pueda corregirlas:
 8. Al eliminar una cuenta se muestra «Usuario eliminado» en datos históricos.
 9. Las disputas requieren un motivo breve; no hay contraevidencia adicional.
 10. La Web Cliente y la app móvil (Angular + Ionic) viven en el mismo repositorio del frontend, en carpetas separadas. Junto a WebAdmin comparten el sistema de diseño, componentes reutilizables y estilos responsivos, conservando rutas, navegación y responsabilidades propias. Capacitor se utiliza para funciones y compilaciones móviles.
-11. Las funciones concretas de la WebAdmin se definirán más adelante; hasta entonces solo se construye su base (autenticación, rol y estructura).
+11. Las funciones concretas de la WebAdmin se definirán más adelante (incluyendo la gestión administrativa de denuncias en Fase 10); hasta entonces solo se conserva su base técnica y contrato compartido.
+12. Enmienda Fase 3 (20/12/2026): RF-08, RF-09, bloqueo bilateral y recepción segura de denuncias se planifican e implementan en Fase 3 tomando `prototipo-fase-3/` como referencia visual y funcional aprobada (5 categorías de denuncia, 10/h y 30/d sin cuota en duplicados, metadatos + `content_version` + snapshots textuales sin copias R2 ni TTL todavía). Limitación explícita: imágenes eliminadas por el ciclo ordinario no son recuperables hasta definir política de retención; no se habilitan usuarios reales sin política de retención, vía alternativa urgente, moderación operativa, términos y privacidad.
 
 ## 11. Revisión de consistencia
 
@@ -365,7 +376,8 @@ Se documentan para que el agente las respete y el usuario pueda corregirlas:
 - Por defecto no hay plazo máximo para jugar; solo el reporte tiene plazo (24 h).
 - Un participante retirado conserva estadísticas personales aunque sus resultados no cuenten en la tabla.
 - La v1.1 incorpora al administrador de plataforma (antes fuera de alcance) y la Web Cliente como aplicación propia.
-- No hay contradicciones críticas de negocio pendientes, salvo la definición de las funciones de la WebAdmin.
+- La enmienda de Fase 3 (20/12/2026) incorpora el bloqueo bilateral de usuarios (retirado de §1.3) y la recepción segura de denuncias (módulo `safety`), unifica la navegación de Web y móvil a cuatro destinos sin campana separada en Web y conserva intactas todas las reglas deportivas existentes.
+- No hay contradicciones críticas de negocio pendientes; siguen pendientes de definición las operaciones concretas de WebAdmin (Fase 10), la política/plazos de retención de copias de imágenes denunciadas, la vía alternativa para casos graves, los términos/privacidad previos a usuarios reales y el tratamiento social durante la eliminación de cuenta de Fase 9.
 
 ## 12. Instrucciones para el agente de desarrollo
 
