@@ -415,4 +415,22 @@ export class ProfilesService {
       return this.view(row, true, numeric);
     });
   }
+
+  // Frontera de servicio para que el módulo safety inspeccione objetivos de usuario/perfil/avatar
+  // dentro de la transacción del llamador sin acceder al repositorio de users.
+  async inspectForSafetyReport(
+    client: import('pg').PoolClient,
+    targetRef: string,
+  ) {
+    const row = await this.repo.publicProfileByRef(client, targetRef);
+    if (!row) return undefined;
+    return {
+      id: row.id,
+      publicId: row.public_id,
+      publicNumber: String(row.public_number),
+      username: row.username,
+      leagueName: row.league_name,
+      avatarKey: row.avatar_key,
+    };
+  }
 }

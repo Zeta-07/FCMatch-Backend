@@ -2274,7 +2274,7 @@ paths:
     get:
       operationId: listMyFriends
       tags: [Amigos]
-      x-implementation-status: planned
+      x-implementation-status: implemented
       summary: Listar amigos activos del usuario autenticado («Mis amigos»)
       parameters:
         - $ref: '#/components/parameters/BrowserOrigin'
@@ -2316,7 +2316,7 @@ paths:
     delete:
       operationId: removeFriend
       tags: [Amigos]
-      x-implementation-status: planned
+      x-implementation-status: implemented
       summary: Eliminar una amistad vigente sin alterar invitaciones ni torneos
       security:
         - AccessToken: []
@@ -2350,7 +2350,7 @@ paths:
     get:
       operationId: listMyFriendRequests
       tags: [Amigos]
-      x-implementation-status: planned
+      x-implementation-status: implemented
       summary: Listar solicitudes de amistad recibidas o enviadas
       parameters:
         - $ref: '#/components/parameters/BrowserOrigin'
@@ -2403,7 +2403,7 @@ paths:
     post:
       operationId: sendFriendRequest
       tags: [Amigos]
-      x-implementation-status: planned
+      x-implementation-status: implemented
       summary: Enviar una solicitud de amistad (sin autoaceptar cruzadas)
       security:
         - AccessToken: []
@@ -2448,7 +2448,7 @@ paths:
     get:
       operationId: getMyFriendRequest
       tags: [Amigos]
-      x-implementation-status: planned
+      x-implementation-status: implemented
       summary: Consultar el detalle de una solicitud de amistad propia
       parameters:
         - $ref: '#/components/parameters/BrowserOrigin'
@@ -2484,7 +2484,7 @@ paths:
     post:
       operationId: acceptFriendRequest
       tags: [Amigos]
-      x-implementation-status: planned
+      x-implementation-status: implemented
       summary: Aceptar una solicitud de amistad recibida
       security:
         - AccessToken: []
@@ -2535,7 +2535,7 @@ paths:
     post:
       operationId: rejectFriendRequest
       tags: [Amigos]
-      x-implementation-status: planned
+      x-implementation-status: implemented
       summary: Rechazar una solicitud de amistad recibida (sin aviso al emisor)
       security:
         - AccessToken: []
@@ -2586,7 +2586,7 @@ paths:
     post:
       operationId: cancelFriendRequest
       tags: [Amigos]
-      x-implementation-status: planned
+      x-implementation-status: implemented
       summary: Cancelar una solicitud de amistad enviada pendiente (sin aviso)
       security:
         - AccessToken: []
@@ -2637,7 +2637,7 @@ paths:
     get:
       operationId: listMyBlockedUsers
       tags: [Seguridad social]
-      x-implementation-status: planned
+      x-implementation-status: implemented
       summary: Listar usuarios bloqueados por el titular (sin descargar avatares)
       parameters:
         - $ref: '#/components/parameters/BrowserOrigin'
@@ -2678,7 +2678,7 @@ paths:
     post:
       operationId: blockUser
       tags: [Seguridad social]
-      x-implementation-status: planned
+      x-implementation-status: implemented
       summary: Bloquear a un usuario con efectos sociales bilaterales en una transacción
       security:
         - AccessToken: []
@@ -2723,7 +2723,7 @@ paths:
     delete:
       operationId: unblockUser
       tags: [Seguridad social]
-      x-implementation-status: planned
+      x-implementation-status: implemented
       summary: Retirar un bloqueo propio sin restaurar relaciones anteriores
       security:
         - AccessToken: []
@@ -3162,7 +3162,7 @@ paths:
     post:
       operationId: createSafetyReport
       tags: [Seguridad social]
-      x-implementation-status: planned
+      x-implementation-status: implemented
       summary: Registrar una denuncia de seguridad sobre usuario, perfil, avatar, torneo o evidencia autorizada
       description: |
         Módulo safety separado de match_reports y disputes. Valida permisos y

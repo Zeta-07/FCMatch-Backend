@@ -255,4 +255,22 @@ export class TournamentsRepository {
       )
     ).rows[0];
   }
+
+  async invalidatePendingInvitationsForBlock(
+    client: PoolClient,
+    userA: string,
+    userB: string,
+  ): Promise<number> {
+    const result = await client.query(
+      `UPDATE fcmatch.tournament_invitations
+       SET status = 'invalidated',
+           invalidation_reason = 'blocked',
+           responded_at = clock_timestamp()
+       WHERE status = 'pending'
+         AND ((inviter_user_id = $1 AND invitee_user_id = $2)
+           OR (inviter_user_id = $2 AND invitee_user_id = $1))`,
+      [userA, userB],
+    );
+    return result.rowCount ?? 0;
+  }
 }

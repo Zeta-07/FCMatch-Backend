@@ -267,7 +267,10 @@ test('contrato API: conserva identidad/notificaciones/torneos y declara Fase 3 p
             '/notifications/read',
           ].includes(path) ||
           path.startsWith('/tournaments') ||
-          path.startsWith('/matches'));
+          path.startsWith('/matches') ||
+          path.startsWith('/friends') ||
+          path.startsWith('/blocks') ||
+          path === '/reports');
       assert.equal(
         item['x-implementation-status'],
         implemented ? 'implemented' : 'planned',

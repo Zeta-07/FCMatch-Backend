@@ -1743,6 +1743,36 @@ export class MatchesService {
       ),
     );
   }
+  async inspectEvidenceForSafetyReport(
+    client: PoolClient,
+    actorUserId: string,
+    evidenceId: string,
+  ) {
+    const row = await this.repo.evidenceById(client, evidenceId);
+    if (!row) return undefined;
+    const m = await this.repo.match(client, row.match_id);
+    if (!m) return undefined;
+    const ctx = await this.context(client, m.tournament_id, actorUserId, false);
+    if (
+      !ctx.moderator &&
+      actorUserId !== m.home_id &&
+      actorUserId !== m.away_id &&
+      !(await this.repo.delegated(client, m.id, actorUserId))
+    ) {
+      throw forbidden();
+    }
+    if (ctx.tournament.status === 'finished') return undefined;
+    return {
+      evidenceId: row.id,
+      matchId: m.id,
+      tournamentId: m.tournament_id,
+      reporterId: row.reporter_id,
+      objectKey: row.object_key,
+      contentType: row.content_type,
+      size: row.size,
+      createdAt: row.created_at.toISOString(),
+    };
+  }
   async audit(
     access: string,
     context: BrowserContext,

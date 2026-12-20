@@ -18,6 +18,10 @@ import type { TournamentsService } from './modules/tournaments/service/tournamen
 import { tournamentsRoutes } from './modules/tournaments/routes/tournaments.js';
 import type { MatchesService } from './modules/matches/service/matches.js';
 import { matchesRoutes } from './modules/matches/routes/matches.js';
+import type { FriendsService } from './modules/friends/service/friends.js';
+import { friendsRoutes } from './modules/friends/routes/friends.js';
+import type { SafetyService } from './modules/safety/service/safety.js';
+import { blocksRoutes, reportsRoutes } from './modules/safety/routes/safety.js';
 
 // Una única API; cada módulo se habilita mediante composición explícita.
 export function createApp(
@@ -31,6 +35,8 @@ export function createApp(
     notifications?: NotificationsService;
     tournaments?: TournamentsService;
     matches?: MatchesService;
+    friends?: FriendsService;
+    safety?: SafetyService;
   },
 ) {
   const app = express();
@@ -116,6 +122,21 @@ export function createApp(
         identity.config,
       ),
     );
+  if (identity?.friends && identity.sessions)
+    app.use(
+      '/api/v1/friends',
+      friendsRoutes(identity.friends, identity.sessions, identity.config),
+    );
+  if (identity?.safety && identity.sessions) {
+    app.use(
+      '/api/v1/blocks',
+      blocksRoutes(identity.safety, identity.sessions, identity.config),
+    );
+    app.use(
+      '/api/v1/reports',
+      reportsRoutes(identity.safety, identity.sessions, identity.config),
+    );
+  }
   app.use(express.json({ limit: '64kb' }));
   app.get('/api/v1/health', async (_req, res) => {
     try {

@@ -21,6 +21,11 @@ import { TournamentsService } from './modules/tournaments/service/tournaments.js
 import { MatchesRepository } from './modules/matches/repository/matches.js';
 import { MatchesService } from './modules/matches/service/matches.js';
 import { S3EvidenceStorage } from './shared/storage/evidence.js';
+import { loadSocialLimitsConfig } from './shared/config/social.js';
+import { FriendsRepository } from './modules/friends/repository/friends.js';
+import { FriendsService } from './modules/friends/service/friends.js';
+import { SafetyRepository } from './modules/safety/repository/safety.js';
+import { SafetyService } from './modules/safety/service/safety.js';
 import { scheduleCompetitionJobs } from './jobs/competition.js';
 
 const config = loadConfig();
@@ -84,6 +89,25 @@ const matches = new MatchesService(
   evidenceStorage,
 );
 tournaments.configureCompetition(matches);
+const socialLimits = loadSocialLimitsConfig();
+const friends = new FriendsService(
+  new FriendsRepository(database),
+  sessions,
+  storage,
+  socialLimits,
+);
+const visibilityPolicy = friends.visibilityPolicy();
+profiles.setVisibilityPolicy(visibilityPolicy);
+tournaments.setVisibilityPolicy(visibilityPolicy);
+const safety = new SafetyService(
+  new SafetyRepository(),
+  sessions,
+  friends,
+  profiles,
+  socialLimits,
+  tournaments,
+  matches,
+);
 const stopCompetitionJobs = scheduleCompetitionJobs(matches);
 const server = createApp(config, database, {
   service,
@@ -92,6 +116,8 @@ const server = createApp(config, database, {
   profiles,
   tournaments,
   matches,
+  friends,
+  safety,
   notifications: new NotificationsService(
     new NotificationsRepository(),
     sessions,

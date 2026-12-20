@@ -38,6 +38,20 @@ export class ProfilesRepository extends IdentityRepository {
       )
     ).rows[0];
   }
+  async publicProfileByRef(client: PoolClient, ref: string) {
+    const byUuid =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        ref,
+      );
+    return (
+      await client.query<ProfileRow>(
+        byUuid
+          ? `SELECT ${columns} FROM fcmatch.users WHERE public_id = $1 AND email_verified_at IS NOT NULL`
+          : `SELECT ${columns} FROM fcmatch.users WHERE public_number = $1::bigint AND email_verified_at IS NOT NULL`,
+        [ref],
+      )
+    ).rows[0];
+  }
   async patch(
     client: PoolClient,
     id: string,
