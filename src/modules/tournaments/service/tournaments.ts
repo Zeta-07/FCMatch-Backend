@@ -3,6 +3,10 @@ import type { PoolClient } from 'pg';
 import { ApiError } from '../../../shared/errors/api-error.js';
 import type { BrowserContext } from '../../../shared/types/browser-context.js';
 import type { SessionsService } from '../../users/service/sessions.js';
+import {
+  defaultVisibilityPolicy,
+  type VisibilityPolicy,
+} from '../../users/service/visibility.js';
 import { TournamentsRepository } from '../repository/tournaments.js';
 import { tournamentRemoval } from '../dto/tournaments.js';
 import { parseDto } from '../../../shared/utils/parse-dto.js';
@@ -37,6 +41,7 @@ const invalid = (message: string) =>
   new ApiError(422, 'VALIDATION_ERROR', message);
 
 export class TournamentsService {
+  private visibility: VisibilityPolicy = defaultVisibilityPolicy;
   private competition?: {
     start(client: PoolClient, id: string, actor: string): Promise<void>;
     withdraw(
@@ -51,6 +56,34 @@ export class TournamentsService {
     competition: NonNullable<TournamentsService['competition']>,
   ) {
     this.competition = competition;
+  }
+  setVisibilityPolicy(policy: VisibilityPolicy) {
+    this.visibility = policy;
+  }
+  async invalidatePendingInvitationsForBlock(
+    client: PoolClient,
+    userA: string,
+    userB: string,
+  ): Promise<number> {
+    return this.repo.invalidatePendingInvitationsForBlock(client, userA, userB);
+  }
+  async inspectForSafetyReport(
+    client: PoolClient,
+    actorUserId: string,
+    tournamentId: string,
+  ) {
+    const row = await this.repo.get(client, tournamentId);
+    if (!row) return undefined;
+    if (row.status === 'draft' && row.organizer_id !== actorUserId) {
+      return undefined;
+    }
+    return {
+      id: row.id,
+      organizerId: row.organizer_id,
+      name: row.name,
+      description: row.description,
+      status: row.status,
+    };
   }
   // Internal service boundary: callers retain the same transaction and parent lock.
   async competitionContext(client: PoolClient, id: string, lock = true) {
@@ -211,7 +244,7 @@ export class TournamentsService {
     };
   }
 
-  private memberView(row: MemberRow, owner: string) {
+  private memberView(row: MemberRow, owner: string, avatarSuppressed = false) {
     return {
       id: row.id,
       publicId: row.public_id,
@@ -224,6 +257,7 @@ export class TournamentsService {
       participationStatus: row.participation_status,
       createdAt: row.created_at.toISOString(),
       updatedAt: row.updated_at.toISOString(),
+      ...(avatarSuppressed ? { avatarSuppressed: true } : {}),
     };
   }
 
@@ -370,11 +404,18 @@ export class TournamentsService {
           const row = await this.required(client, id);
           await this.visible(client, row, user.id);
           const result = await this.repo.members(client, id, query);
+          const blockedIds = new Set(
+            await this.visibility.blockedUserIds(client, user.id),
+          );
           return {
             ...query,
             total: result.total,
             items: result.items.map((member) =>
-              this.memberView(member, row.organizer_id),
+              this.memberView(
+                member,
+                row.organizer_id,
+                blockedIds.has(member.user_id),
+              ),
             ),
           };
         },
@@ -496,6 +537,18 @@ export class TournamentsService {
             'El nuevo organizador debe ser participante o colaborador.',
           );
         await this.repo.transfer(client, id, member.user_id);
+        const blockedWithNewOrganizer = await this.visibility.blockedUserIds(
+          client,
+          member.user_id,
+        );
+        if (blockedWithNewOrganizer.length) {
+          await this.repo.invalidatePendingInvitationsForUsers?.(
+            client,
+            id,
+            blockedWithNewOrganizer,
+            'blocked',
+          );
+        }
         return this.view((await this.repo.get(client, id))!, true);
       }),
     );
@@ -539,6 +592,14 @@ export class TournamentsService {
           input.reason === 'withdrawn' &&
             (member.user_id === row.organizer_id || member.is_collaborator),
         );
+        if (input.reason === 'expelled' || input.reason === 'disqualified') {
+          await this.repo.invalidatePendingInvitationsForMember?.(
+            client,
+            id,
+            member.user_id,
+            'member_ineligible',
+          );
+        }
         const consequences: RemovalConsequences = (row.status === 'in_progress'
           ? await this.competition!.withdraw(
               client,
@@ -752,6 +813,11 @@ export class TournamentsService {
           await this.competition.cancel(client, id, user.id);
         }
         await this.repo.cancel(client, id);
+        await this.repo.invalidatePendingInvitationsForTournament?.(
+          client,
+          id,
+          'tournament_cancelled',
+        );
         return this.view((await this.repo.get(client, id))!, true);
       }),
     );
@@ -769,6 +835,11 @@ export class TournamentsService {
           ['knockout', 'league', 'groups'].includes(row.format ?? '')
         ) {
           await this.competition.start(client, id, user.id);
+          await this.repo.invalidatePendingInvitationsForTournament?.(
+            client,
+            id,
+            'tournament_closed',
+          );
           return this.view((await this.repo.get(client, id))!, true);
         }
         throw new ApiError(

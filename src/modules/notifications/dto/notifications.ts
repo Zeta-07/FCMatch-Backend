@@ -45,7 +45,9 @@ export const notificationEvent = z
       'participation_withdrawn',
       'participation_disqualified',
       'friend_request',
+      'friend_request_accepted',
       'tournament_invitation',
+      'tournament_invitation_accepted',
     ]),
     target: notificationTarget,
     recipientIds: z.array(notificationId),
@@ -57,13 +59,17 @@ export const notificationEvent = z
       event.type === 'participation_withdrawn' ||
       event.type === 'participation_disqualified';
     const kind =
-      event.type === 'friend_request' || event.type === 'tournament_invitation'
-        ? event.type
-        : event.type === 'round_started' ||
-            event.type === 'phase_started' ||
-            participation
-          ? 'tournament'
-          : 'match';
+      event.type === 'friend_request' ||
+      event.type === 'friend_request_accepted'
+        ? 'friend_request'
+        : event.type === 'tournament_invitation' ||
+            event.type === 'tournament_invitation_accepted'
+          ? 'tournament_invitation'
+          : event.type === 'round_started' ||
+              event.type === 'phase_started' ||
+              participation
+            ? 'tournament'
+            : 'match';
     if (
       event.target.kind !== kind ||
       (kind === 'tournament' &&

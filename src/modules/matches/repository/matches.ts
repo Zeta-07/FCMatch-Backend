@@ -183,6 +183,25 @@ export class MatchesRepository {
       )
     ).rows;
   }
+  async evidenceById(c: PoolClient, evidenceId: string) {
+    return (
+      await c.query<{
+        id: string;
+        object_key: string;
+        content_type: string;
+        size: number;
+        created_at: Date;
+        match_id: string;
+        reporter_id: string;
+      }>(
+        `SELECT e.id, e.object_key, e.content_type, e.size, e.created_at, r.match_id, r.reporter_id
+         FROM fcmatch.evidence_files e
+         JOIN fcmatch.match_reports r ON r.id = e.report_id
+         WHERE e.id = $1 AND NOT e.obsolete AND e.deleted_at IS NULL`,
+        [evidenceId],
+      )
+    ).rows[0];
+  }
   async dispute(c: PoolClient, match: string) {
     return (
       await c.query<{ id: string; resolved_at: Date | null }>(

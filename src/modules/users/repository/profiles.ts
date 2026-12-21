@@ -38,6 +38,20 @@ export class ProfilesRepository extends IdentityRepository {
       )
     ).rows[0];
   }
+  async publicProfileByRef(client: PoolClient, ref: string) {
+    const byUuid =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        ref,
+      );
+    return (
+      await client.query<ProfileRow>(
+        byUuid
+          ? `SELECT ${columns} FROM fcmatch.users WHERE public_id = $1 AND email_verified_at IS NOT NULL`
+          : `SELECT ${columns} FROM fcmatch.users WHERE public_number = $1::bigint AND email_verified_at IS NOT NULL`,
+        [ref],
+      )
+    ).rows[0];
+  }
   async patch(
     client: PoolClient,
     id: string,
@@ -73,12 +87,15 @@ export class ProfilesRepository extends IdentityRepository {
     limit: number,
     after?: { username: string; publicId: string },
     number: number | null = null,
+    excludeUserIds: readonly string[] = [],
   ) {
     const escaped = prefix.replace(/[\\%_]/g, '\\$&') + '%';
     return (
       await client.query<ProfileRow>(
         `SELECT ${columns} FROM fcmatch.users
-      WHERE (lower(username) LIKE $1 COLLATE "C" OR public_number = $5::integer) AND ($2::text IS NULL OR (lower(username) COLLATE "C", public_id) > ($2 COLLATE "C", $3::uuid))
+      WHERE (lower(username) LIKE $1 COLLATE "C" OR public_number = $5::integer)
+        AND (cardinality($6::uuid[]) = 0 OR NOT (id = ANY($6::uuid[])))
+        AND ($2::text IS NULL OR (lower(username) COLLATE "C", public_id) > ($2 COLLATE "C", $3::uuid))
       ORDER BY lower(username) COLLATE "C", public_id LIMIT $4`,
         [
           escaped,
@@ -86,6 +103,7 @@ export class ProfilesRepository extends IdentityRepository {
           after?.publicId ?? null,
           limit + 1,
           number,
+          [...excludeUserIds],
         ],
       )
     ).rows;

@@ -15,9 +15,15 @@ import { profilesRoutes } from './modules/users/routes/profiles.js';
 import type { NotificationsService } from './modules/notifications/service/notifications.js';
 import { notificationsRoutes } from './modules/notifications/routes/notifications.js';
 import type { TournamentsService } from './modules/tournaments/service/tournaments.js';
+import type { TournamentInvitationsService } from './modules/tournaments/service/invitations.js';
 import { tournamentsRoutes } from './modules/tournaments/routes/tournaments.js';
+import { invitationsRoutes } from './modules/tournaments/routes/invitations.js';
 import type { MatchesService } from './modules/matches/service/matches.js';
 import { matchesRoutes } from './modules/matches/routes/matches.js';
+import type { FriendsService } from './modules/friends/service/friends.js';
+import { friendsRoutes } from './modules/friends/routes/friends.js';
+import type { SafetyService } from './modules/safety/service/safety.js';
+import { blocksRoutes, reportsRoutes } from './modules/safety/routes/safety.js';
 
 // Una única API; cada módulo se habilita mediante composición explícita.
 export function createApp(
@@ -30,7 +36,10 @@ export function createApp(
     profiles?: ProfilesService;
     notifications?: NotificationsService;
     tournaments?: TournamentsService;
+    invitations?: TournamentInvitationsService;
     matches?: MatchesService;
+    friends?: FriendsService;
+    safety?: SafetyService;
   },
 ) {
   const app = express();
@@ -38,9 +47,14 @@ export function createApp(
   app.use(
     [
       '/api/v1/auth',
+      '/api/v1/users',
       '/api/v1/notifications',
       '/api/v1/tournaments',
       '/api/v1/matches',
+      '/api/v1/friends',
+      '/api/v1/blocks',
+      '/api/v1/invitations',
+      '/api/v1/reports',
     ],
     (_req, res, next) => {
       res.set('Cache-Control', 'no-store');
@@ -109,8 +123,33 @@ export function createApp(
         identity.tournaments,
         identity.sessions,
         identity.config,
+        identity.invitations,
       ),
     );
+  if (identity?.invitations && identity.sessions)
+    app.use(
+      '/api/v1/invitations',
+      invitationsRoutes(
+        identity.invitations,
+        identity.sessions,
+        identity.config,
+      ),
+    );
+  if (identity?.friends && identity.sessions)
+    app.use(
+      '/api/v1/friends',
+      friendsRoutes(identity.friends, identity.sessions, identity.config),
+    );
+  if (identity?.safety && identity.sessions) {
+    app.use(
+      '/api/v1/blocks',
+      blocksRoutes(identity.safety, identity.sessions, identity.config),
+    );
+    app.use(
+      '/api/v1/reports',
+      reportsRoutes(identity.safety, identity.sessions, identity.config),
+    );
+  }
   app.use(express.json({ limit: '64kb' }));
   app.get('/api/v1/health', async (_req, res) => {
     try {

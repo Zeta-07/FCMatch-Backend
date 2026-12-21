@@ -243,6 +243,40 @@ export class SessionsService {
       return work(client, user, root);
     });
   }
+  async authorizedWithUsers<T>(
+    access: string,
+    context: BrowserContext,
+    targetUserIds: readonly string[],
+    work: (
+      client: PoolClient,
+      user: import('../repository/sessions.js').Credentials,
+      root: SessionRow,
+      lockedUsers: ReadonlyMap<
+        string,
+        import('../repository/sessions.js').Credentials
+      >,
+    ) => Promise<T>,
+    readOnly = false,
+  ) {
+    const claims = await this.tokens.verify(access, context);
+    const orderedIds = [...new Set([claims.userId, ...targetUserIds])].sort();
+    return this.tx(async (client) => {
+      const locked = await this.repo.lockedUsers(client, orderedIds);
+      const lockedById = new Map(locked.map((row) => [row.id, row]));
+      const user = lockedById.get(claims.userId);
+      const root = await this.repo.session(client, claims.family);
+      if (!user?.email_verified_at || !this.alive(root, claims.userId))
+        throw unauthenticated();
+      if (readOnly) {
+        if (
+          root.client_origin !== context.origin ||
+          root.client_context !== context.client
+        )
+          throw unauthenticated();
+      } else this.match(root, context);
+      return work(client, user, root, lockedById);
+    });
+  }
   async logout(refresh: string, context: BrowserContext) {
     await this.tx(async (client) => {
       const row = await this.repo.byRefresh(client, tokenDigest(refresh));

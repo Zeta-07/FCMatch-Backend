@@ -33,6 +33,7 @@ interface Schema {
   pattern?: string;
   minLength?: number;
   maxLength?: number;
+  enum?: string[];
   'x-max-file-size-bytes'?: number;
 }
 
@@ -134,7 +135,7 @@ function fields(value: Schema, seen = new Set<string>()): string[] {
   ];
 }
 
-test('contrato API: conserva identidad/notificaciones y limita la ampliación a Fase 7 Backend', () => {
+test('contrato API: conserva identidad/notificaciones/torneos y declara Fase 3 planificada', () => {
   const ids = Object.values(contract.paths).flatMap((path) =>
     operationEntries(path).map(([, item]) => item.operationId),
   );
@@ -206,6 +207,26 @@ test('contrato API: conserva identidad/notificaciones y limita la ampliación a 
       'delegateMatchDispute',
       'getMatchEvidence',
       'getMatchAudit',
+      'listMyFriends',
+      'removeFriend',
+      'listMyFriendRequests',
+      'sendFriendRequest',
+      'getMyFriendRequest',
+      'acceptFriendRequest',
+      'rejectFriendRequest',
+      'cancelFriendRequest',
+      'listMyBlockedUsers',
+      'blockUser',
+      'unblockUser',
+      'listMyTournamentInvitations',
+      'getMyTournamentInvitation',
+      'acceptTournamentInvitation',
+      'rejectTournamentInvitation',
+      'listTournamentInvitations',
+      'sendTournamentInvitation',
+      'listTournamentEligibleFriends',
+      'revokeTournamentInvitation',
+      'createSafetyReport',
     ].sort(),
   );
   assert.equal(new Set(ids).size, ids.length);
@@ -242,7 +263,11 @@ test('contrato API: conserva identidad/notificaciones y limita la ampliación a 
           '/notifications/read',
         ].includes(path) ||
         path.startsWith('/tournaments') ||
-        path.startsWith('/matches');
+        path.startsWith('/matches') ||
+        path.startsWith('/friends') ||
+        path.startsWith('/blocks') ||
+        path.startsWith('/invitations') ||
+        path === '/reports';
       assert.equal(
         item['x-implementation-status'],
         implemented ? 'implemented' : 'planned',
@@ -414,6 +439,27 @@ test('contrato ID numérico: representación opt-in sin alterar el perfil UUID a
     assert.equal(schema(name).properties?.['publicNumber'], undefined);
     assert.equal(schema(name).additionalProperties, false);
   }
+});
+
+test('contrato Fase 3: categorías exactas de denuncia, privacidad de bloqueos y avisos de aceptación', () => {
+  assert.deepEqual(schema('SafetyReportCategory').enum, [
+    'harassment_discrimination_threats',
+    'sexual_or_child_safety',
+    'impersonation_or_privacy',
+    'violence_or_offensive',
+    'spam_or_other',
+  ]);
+  const blocked = schema('BlockedUserItem');
+  assert.equal(blocked.additionalProperties, false);
+  assert.ok(!fields(blocked).includes('avatar'));
+  assert.ok(!fields(blocked).includes('email'));
+  const notificationTypes = schema('Notification').properties?.['type']?.enum;
+  assert.ok(notificationTypes?.includes('friend_request_accepted'));
+  assert.ok(notificationTypes?.includes('tournament_invitation_accepted'));
+  assert.ok(schema('PublicProfile').properties?.['relationship']);
+  assert.ok(schema('NumericPublicProfile').properties?.['relationship']);
+  assert.ok(schema('TournamentMember').properties?.['avatarSuppressed']);
+  assert.ok(operation('/users/{publicId}', 'get').responses['403']);
 });
 
 test('contrato identidad: declarar operaciones planned no las implementa ni modifica health', async () => {
