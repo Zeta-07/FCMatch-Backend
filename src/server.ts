@@ -18,9 +18,16 @@ import { NotificationsRepository } from './modules/notifications/repository/noti
 import { NotificationsService } from './modules/notifications/service/notifications.js';
 import { TournamentsRepository } from './modules/tournaments/repository/tournaments.js';
 import { TournamentsService } from './modules/tournaments/service/tournaments.js';
+import { TournamentInvitationsRepository } from './modules/tournaments/repository/invitations.js';
+import { TournamentInvitationsService } from './modules/tournaments/service/invitations.js';
 import { MatchesRepository } from './modules/matches/repository/matches.js';
 import { MatchesService } from './modules/matches/service/matches.js';
 import { S3EvidenceStorage } from './shared/storage/evidence.js';
+import { loadSocialLimitsConfig } from './shared/config/social.js';
+import { FriendsRepository } from './modules/friends/repository/friends.js';
+import { FriendsService } from './modules/friends/service/friends.js';
+import { SafetyRepository } from './modules/safety/repository/safety.js';
+import { SafetyService } from './modules/safety/service/safety.js';
 import { scheduleCompetitionJobs } from './jobs/competition.js';
 
 const config = loadConfig();
@@ -71,10 +78,8 @@ const profiles = new ProfilesService(
     'email-change',
   ),
 );
-const tournaments = new TournamentsService(
-  new TournamentsRepository(database),
-  sessions,
-);
+const tournamentsRepo = new TournamentsRepository(database);
+const tournaments = new TournamentsService(tournamentsRepo, sessions);
 const evidenceStorage =
   config.STORAGE_PROVIDER === 'disabled' ? null : new S3EvidenceStorage(config);
 const matches = new MatchesService(
@@ -84,6 +89,33 @@ const matches = new MatchesService(
   evidenceStorage,
 );
 tournaments.configureCompetition(matches);
+const socialLimits = loadSocialLimitsConfig();
+const friends = new FriendsService(
+  new FriendsRepository(database),
+  sessions,
+  storage,
+  socialLimits,
+);
+const visibilityPolicy = friends.visibilityPolicy();
+profiles.setVisibilityPolicy(visibilityPolicy);
+tournaments.setVisibilityPolicy(visibilityPolicy);
+const invitations = new TournamentInvitationsService(
+  new TournamentInvitationsRepository(database),
+  tournamentsRepo,
+  sessions,
+  friends,
+  storage,
+  socialLimits,
+);
+const safety = new SafetyService(
+  new SafetyRepository(),
+  sessions,
+  friends,
+  profiles,
+  socialLimits,
+  tournaments,
+  matches,
+);
 const stopCompetitionJobs = scheduleCompetitionJobs(matches);
 const server = createApp(config, database, {
   service,
@@ -91,7 +123,10 @@ const server = createApp(config, database, {
   sessions,
   profiles,
   tournaments,
+  invitations,
   matches,
+  friends,
+  safety,
   notifications: new NotificationsService(
     new NotificationsRepository(),
     sessions,

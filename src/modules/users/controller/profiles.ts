@@ -173,12 +173,17 @@ export function profilesController(
     },
     async publicProfile(req: Request, res: Response) {
       parseDto(emptySchema, req.query);
+      const viewer =
+        req.header('authorization') !== undefined
+          ? { access: access(req), context: readContext(req) }
+          : undefined;
       profileJson(
         req,
         res,
         await service.publicProfile(
           parseDto(publicId, req.params['publicId']),
           numericProfile(req, res),
+          viewer,
         ),
       );
     },

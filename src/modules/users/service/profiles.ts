@@ -14,6 +14,11 @@ import { unauthenticated } from './access-token.js';
 import { validateAvatar } from './avatar-image.js';
 import type { AvatarCrop } from '../../../shared/storage/image-processing.js';
 import { cleanupAvatarObjects } from './avatar-cleanup.js';
+import {
+  defaultVisibilityPolicy,
+  type ViewerRelationship,
+  type VisibilityPolicy,
+} from './visibility.js';
 
 const unavailable = () =>
   new ApiError(
@@ -41,7 +46,11 @@ export class ProfilesService {
     private readonly storage: AvatarStorage | null,
     private readonly cursorSecret: string,
     private readonly deliver: (message: VerificationDelivery) => Promise<void>,
+    private visibility: VisibilityPolicy = defaultVisibilityPolicy,
   ) {}
+  setVisibilityPolicy(policy: VisibilityPolicy) {
+    this.visibility = policy;
+  }
   private async safe<T>(work: () => Promise<T>): Promise<T> {
     try {
       return await work();
@@ -57,7 +66,12 @@ export class ProfilesService {
       throw unavailable();
     }
   }
-  private async view(row: ProfileRow, own = false, numeric = false) {
+  private async view(
+    row: ProfileRow,
+    own = false,
+    numeric = false,
+    relationship?: ViewerRelationship,
+  ) {
     const profile = {
       publicId: row.public_id,
       ...(numeric ? { publicNumber: String(row.public_number) } : {}),
@@ -68,6 +82,7 @@ export class ProfilesService {
         : null,
       statistics: null,
       history: [],
+      ...(relationship ? { relationship } : {}),
     };
     return own
       ? {
@@ -93,15 +108,50 @@ export class ProfilesService {
       return this.view(row, true, numeric);
     });
   }
-  async publicProfile(id: string, numeric = false) {
+  async publicProfile(
+    id: string,
+    numeric = false,
+    viewer?: { access: string; context: BrowserContext },
+  ) {
     return this.safe(async () => {
-      const row = await this.repo.transaction((client) =>
-        /^[1-9][0-9]{7}$/.test(id)
-          ? this.repo.byPublicNumber(client, id)
-          : this.repo.publicProfile(client, id),
+      if (!viewer) {
+        const row = await this.repo.transaction((client) =>
+          /^[1-9][0-9]{7}$/.test(id)
+            ? this.repo.byPublicNumber(client, id)
+            : this.repo.publicProfile(client, id),
+        );
+        if (!row) throw new ApiError(404, 'NOT_FOUND', 'Perfil no encontrado.');
+        return this.view(row, false, numeric);
+      }
+      const result = await this.sessions.authorized(
+        viewer.access,
+        viewer.context,
+        async (client, user) => {
+          const row = /^[1-9][0-9]{7}$/.test(id)
+            ? await this.repo.byPublicNumber(client, id)
+            : await this.repo.publicProfile(client, id);
+          if (!row)
+            throw new ApiError(404, 'NOT_FOUND', 'Perfil no encontrado.');
+          if (
+            row.id !== user.id &&
+            (await this.visibility.isBlockedBetween(client, user.id, row.id))
+          ) {
+            throw new ApiError(
+              403,
+              'PROFILE_UNAVAILABLE',
+              'Este perfil no está disponible.',
+            );
+          }
+          const relationships = await this.visibility.relationships(
+            client,
+            user.id,
+            [row.id],
+          );
+          return { row, relationship: relationships.get(row.id) };
+        },
+        true,
       );
-      if (!row) throw new ApiError(404, 'NOT_FOUND', 'Perfil no encontrado.');
-      return this.view(row, false, numeric);
+      return this.view(result.row, false, numeric, result.relationship);
     });
   }
   async patch(
@@ -164,17 +214,27 @@ export class ProfilesService {
           );
         }
       }
-      const rows = await this.sessions.authorized(
+      const { rows, relationships } = await this.sessions.authorized(
         access,
         context,
-        (client) =>
-          this.repo.search(
+        async (client, user) => {
+          const blocked = await this.visibility.blockedUserIds(client, user.id);
+          const found = await this.repo.search(
             client,
             search,
             limit,
             after,
             unified && /^[1-9][0-9]{7}$/.test(search) ? Number(search) : null,
-          ),
+            blocked,
+          );
+          const visible = found.slice(0, limit);
+          const rels = await this.visibility.relationships(
+            client,
+            user.id,
+            visible.map((row) => row.id),
+          );
+          return { rows: found, relationships: rels };
+        },
         true,
       );
       const more = rows.length > limit;
@@ -194,7 +254,9 @@ export class ProfilesService {
       }
       return {
         items: await Promise.all(
-          page.map((row) => this.view(row, false, numeric)),
+          page.map((row) =>
+            this.view(row, false, numeric, relationships.get(row.id)),
+          ),
         ),
         nextCursor,
       };
@@ -207,14 +269,29 @@ export class ProfilesService {
     numeric = false,
   ) {
     return this.safe(async () => {
-      const row = await this.sessions.authorized(
+      const found = await this.sessions.authorized(
         access,
         context,
-        (client) => this.repo.byPublicNumber(client, number),
+        async (client, user) => {
+          const row = await this.repo.byPublicNumber(client, number);
+          if (!row) return null;
+          if (
+            row.id !== user.id &&
+            (await this.visibility.isBlockedBetween(client, user.id, row.id))
+          ) {
+            return null;
+          }
+          const rels = await this.visibility.relationships(client, user.id, [
+            row.id,
+          ]);
+          return { row, relationship: rels.get(row.id) };
+        },
         true,
       );
       return {
-        items: row ? [await this.view(row, false, numeric)] : [],
+        items: found
+          ? [await this.view(found.row, false, numeric, found.relationship)]
+          : [],
         nextCursor: null,
       };
     });
@@ -337,5 +414,23 @@ export class ProfilesService {
       );
       return this.view(row, true, numeric);
     });
+  }
+
+  // Frontera de servicio para que el módulo safety inspeccione objetivos de usuario/perfil/avatar
+  // dentro de la transacción del llamador sin acceder al repositorio de users.
+  async inspectForSafetyReport(
+    client: import('pg').PoolClient,
+    targetRef: string,
+  ) {
+    const row = await this.repo.publicProfileByRef(client, targetRef);
+    if (!row) return undefined;
+    return {
+      id: row.id,
+      publicId: row.public_id,
+      publicNumber: String(row.public_number),
+      username: row.username,
+      leagueName: row.league_name,
+      avatarKey: row.avatar_key,
+    };
   }
 }

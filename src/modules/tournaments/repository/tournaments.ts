@@ -255,4 +255,81 @@ export class TournamentsRepository {
       )
     ).rows[0];
   }
+
+  async invalidatePendingInvitationsForBlock(
+    client: PoolClient,
+    userA: string,
+    userB: string,
+  ): Promise<number> {
+    const result = await client.query(
+      `UPDATE fcmatch.tournament_invitations i
+       SET status = 'invalidated',
+           invalidation_reason = 'blocked',
+           responded_at = clock_timestamp()
+       FROM fcmatch.tournaments t
+       WHERE t.id = i.tournament_id
+         AND i.status = 'pending'
+         AND (
+           (i.inviter_user_id = $1 AND i.invitee_user_id = $2)
+           OR (i.inviter_user_id = $2 AND i.invitee_user_id = $1)
+           OR (t.organizer_id = $1 AND i.invitee_user_id = $2)
+           OR (t.organizer_id = $2 AND i.invitee_user_id = $1)
+         )`,
+      [userA, userB],
+    );
+    return result.rowCount ?? 0;
+  }
+
+  async invalidatePendingInvitationsForTournament(
+    client: PoolClient,
+    tournamentId: string,
+    reason: 'tournament_closed' | 'tournament_cancelled',
+  ): Promise<number> {
+    const result = await client.query(
+      `UPDATE fcmatch.tournament_invitations
+       SET status = 'invalidated',
+           invalidation_reason = $2,
+           responded_at = clock_timestamp()
+       WHERE tournament_id = $1 AND status = 'pending'`,
+      [tournamentId, reason],
+    );
+    return result.rowCount ?? 0;
+  }
+
+  async invalidatePendingInvitationsForMember(
+    client: PoolClient,
+    tournamentId: string,
+    userId: string,
+    reason: 'member_ineligible' | 'blocked',
+  ): Promise<number> {
+    const result = await client.query(
+      `UPDATE fcmatch.tournament_invitations
+       SET status = 'invalidated',
+           invalidation_reason = $3,
+           responded_at = clock_timestamp()
+       WHERE tournament_id = $1 AND invitee_user_id = $2 AND status = 'pending'`,
+      [tournamentId, userId, reason],
+    );
+    return result.rowCount ?? 0;
+  }
+
+  async invalidatePendingInvitationsForUsers(
+    client: PoolClient,
+    tournamentId: string,
+    inviteeIds: readonly string[],
+    reason: 'blocked',
+  ): Promise<number> {
+    if (!inviteeIds.length) return 0;
+    const result = await client.query(
+      `UPDATE fcmatch.tournament_invitations
+       SET status = 'invalidated',
+           invalidation_reason = $3,
+           responded_at = clock_timestamp()
+       WHERE tournament_id = $1
+         AND invitee_user_id = ANY($2::uuid[])
+         AND status = 'pending'`,
+      [tournamentId, inviteeIds, reason],
+    );
+    return result.rowCount ?? 0;
+  }
 }
