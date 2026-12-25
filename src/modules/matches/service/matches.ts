@@ -871,8 +871,14 @@ export class MatchesService {
       const games = matches
         .filter((m) => m.tie_id === tie.id)
         .sort((a, b) => a.leg - b.leg);
-      const first = games[0]!,
-        second = games[1]!;
+      const first = games[0];
+      const second = games[1];
+      if (!first || !second || first.leg !== 1 || second.leg !== 2) {
+        console.error(
+          'Inconsistencia estructural: cruce eliminatorio sin partidos de ida y vuelta.',
+        );
+        throw new ApiError(500, 'INTERNAL_ERROR', 'Ocurrió un error interno.');
+      }
       if (first.status !== 'confirmed') continue;
       if (second.status === 'blocked') {
         await this.repo.status(c, second.id, 'pending');
