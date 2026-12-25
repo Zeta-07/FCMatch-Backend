@@ -3,9 +3,12 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import express from 'express';
 import request from 'supertest';
+import type { PoolClient } from 'pg';
 import { matchesRoutes } from '../src/modules/matches/routes/matches.js';
-import type { MatchesService } from '../src/modules/matches/service/matches.js';
+import { MatchesService } from '../src/modules/matches/service/matches.js';
+import type { MatchesRepository } from '../src/modules/matches/repository/matches.js';
 import type { SessionsService } from '../src/modules/users/service/sessions.js';
+import type { TournamentsService } from '../src/modules/tournaments/service/tournaments.js';
 import type { IdentityConfig } from '../src/shared/config/identity.js';
 import { createBrowserCsrf } from '../src/shared/middleware/browser-csrf.js';
 import { errorHandler } from '../src/shared/middleware/errors.js';
@@ -287,4 +290,143 @@ test('partidos HTTP: limitaciÃ³n de cargas conserva error JSON uniforme en espaÃ
   assert.equal(limited.body.error.code, 'RATE_LIMITED');
   assert.deepEqual(limited.body.error.details, []);
   assert.equal(limited.headers['retry-after'], '900');
+});
+
+test('partidos servicio: cruce eliminatorio sin vuelta falla con 500 INTERNAL_ERROR sin ocultar la inconsistencia', async () => {
+  const tournamentId = randomUUID(),
+    tieId = randomUUID(),
+    roundId = randomUUID(),
+    matchId = randomUUID(),
+    organizerId = randomUUID(),
+    homeId = randomUUID(),
+    awayId = randomUUID();
+  let setTieCalls = 0,
+    finishCalls = 0;
+  const currentMatch = {
+    id: matchId,
+    tournament_id: tournamentId,
+    tie_id: tieId,
+    regular_round_id: null,
+    round_number: 1,
+    stage_kind: 'knockout' as const,
+    group_id: null,
+    leg: 1,
+    home_id: homeId,
+    away_id: awayId,
+    status: 'reported' as 'reported' | 'confirmed',
+    home_score: null as number | null,
+    away_score: null as number | null,
+    confirmed_at: null as Date | null,
+  };
+  const repo = {
+    async match() {
+      return currentMatch;
+    },
+    async participants() {
+      return [
+        {
+          user_id: organizerId,
+          public_id: '10000001',
+          username: 'Organizador',
+          is_collaborator: false,
+          is_participant: false,
+          status: 'active' as const,
+        },
+        {
+          user_id: homeId,
+          public_id: '10000002',
+          username: 'Local',
+          is_collaborator: false,
+          is_participant: true,
+          status: 'active' as const,
+        },
+        {
+          user_id: awayId,
+          public_id: '10000003',
+          username: 'Visitante',
+          is_collaborator: false,
+          is_participant: true,
+          status: 'active' as const,
+        },
+      ];
+    },
+    async confirm(
+      _c: PoolClient,
+      _id: string,
+      score: { homeScore: number; awayScore: number },
+    ) {
+      currentMatch.status = 'confirmed';
+      currentMatch.home_score = score.homeScore;
+      currentMatch.away_score = score.awayScore;
+    },
+    async audit() {},
+    async ties() {
+      return [
+        {
+          id: tieId,
+          round_id: roundId,
+          number: 1,
+          position: 1,
+          home_id: homeId,
+          away_id: awayId,
+          home_source: null,
+          away_source: null,
+          status: 'playing' as const,
+          winner_id: null,
+        },
+      ];
+    },
+    async matches() {
+      return [currentMatch];
+    },
+    async setTie() {
+      setTieCalls++;
+    },
+    async finish() {
+      finishCalls++;
+    },
+  } as unknown as MatchesRepository;
+  const fakeClient = {
+    async query() {
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as PoolClient;
+  const sessions = {
+    async authorized(
+      _access: string,
+      _ctx: unknown,
+      work: (c: PoolClient, u: { id: string }) => Promise<unknown>,
+    ) {
+      return work(fakeClient, { id: organizerId });
+    },
+  } as unknown as SessionsService;
+  const tournaments = {
+    async competitionContext() {
+      return {
+        id: tournamentId,
+        format: 'knockout' as const,
+        status: 'in_progress' as const,
+        organizer_id: organizerId,
+        max_participants: 8,
+        advance_mode: null,
+        completion_reason: null,
+      };
+    },
+  } as unknown as TournamentsService;
+  const service = new MatchesService(repo, sessions, tournaments, null);
+  await assert.rejects(
+    () =>
+      service.result(
+        'valid',
+        { client: 'web', origin: 'http://localhost:4200', csrfFamily: 'web' },
+        matchId,
+        { homeScore: 2, awayScore: 1 },
+      ),
+    (error: unknown) =>
+      error instanceof ApiError &&
+      error.status === 500 &&
+      error.code === 'INTERNAL_ERROR',
+  );
+  assert.equal(setTieCalls, 0);
+  assert.equal(finishCalls, 0);
 });
