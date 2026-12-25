@@ -29,10 +29,18 @@ import { FriendsService } from './modules/friends/service/friends.js';
 import { SafetyRepository } from './modules/safety/repository/safety.js';
 import { SafetyService } from './modules/safety/service/safety.js';
 import { scheduleCompetitionJobs } from './jobs/competition.js';
+import { loadAdminAuthConfig } from './shared/config/admin-auth.js';
+import { AdminAuditRepository } from './modules/admin/repository/admin-audit.js';
+import { AdminAuditService } from './modules/admin/service/admin-audit.js';
+import { AdminAuthRepository } from './modules/admin/repository/admin-auth.js';
+import { AdminAuthService } from './modules/admin/service/admin-auth.js';
+import { AdminAccessTokens } from './modules/admin/service/admin-access-token.js';
+import { scheduleAdminAuthCleanup } from './jobs/admin-auth.js';
 
 const config = loadConfig();
 const identityConfig = loadIdentityConfig(config);
 const jwtSecret = loadSessionSecret(identityConfig);
+const adminAuthConfig = loadAdminAuthConfig(config, identityConfig, jwtSecret);
 const passwords = await createPasswordCrypto();
 const mail = createMailTransport(config);
 const database = createPool(config.DATABASE_URL);
@@ -117,6 +125,24 @@ const safety = new SafetyService(
   matches,
 );
 const stopCompetitionJobs = scheduleCompetitionJobs(matches);
+const adminAuth = adminAuthConfig
+  ? {
+      config: adminAuthConfig,
+      service: new AdminAuthService(
+        new AdminAuthRepository(database),
+        new AdminAuditService(new AdminAuditRepository(database)),
+        passwords,
+        new AdminAccessTokens(
+          adminAuthConfig.jwtSecret,
+          adminAuthConfig.apiOrigin,
+        ),
+        adminAuthConfig,
+      ),
+    }
+  : undefined;
+const stopAdminAuthCleanup = adminAuth
+  ? scheduleAdminAuthCleanup(adminAuth.service)
+  : undefined;
 const server = createApp(config, database, {
   service,
   config: identityConfig,
@@ -127,6 +153,7 @@ const server = createApp(config, database, {
   matches,
   friends,
   safety,
+  ...(adminAuth ? { adminAuth } : {}),
   notifications: new NotificationsService(
     new NotificationsRepository(),
     sessions,
@@ -144,7 +171,10 @@ function shutdown() {
   closing = true;
   const timeout = setTimeout(() => process.exit(1), 10_000).unref();
   server.close(() => {
-    void stopCompetitionJobs().then(() => {
+    void Promise.all([
+      stopCompetitionJobs(),
+      stopAdminAuthCleanup ? stopAdminAuthCleanup() : Promise.resolve(),
+    ]).then(() => {
       mail.close();
       storage?.close();
       evidenceStorage?.close();
