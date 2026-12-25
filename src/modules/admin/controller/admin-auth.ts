@@ -214,6 +214,13 @@ export function adminAuthController(
       res.json(result);
     },
 
+    async cancelTotpSetup(req: Request, res: Response) {
+      parseDto(adminEmptySchema, req.body ?? {});
+      const context = csrf.verify(req);
+      await service.cancelTotpRotation(readAccess(req), context);
+      res.sendStatus(204);
+    },
+
     async regenerateRecoveryCodes(req: Request, res: Response) {
       parseDto(adminEmptySchema, req.body ?? {});
       const context = csrf.verify(req);

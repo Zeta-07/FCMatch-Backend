@@ -5969,11 +5969,11 @@ export type RefreshAdminSessionResponse = RefreshAdminSessionResponses[keyof Ref
 
 export type GetAdminSessionData = {
     body?: never;
-    headers: {
+    headers?: {
         /**
-         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         * Origen exclusivo ADMIN_ORIGIN configurado; ausente solo en navegación same-origin comprobada si API y AdminWeb comparten origen.
          */
-        Origin: string;
+        Origin?: string;
     };
     path?: never;
     query?: never;
@@ -6197,6 +6197,49 @@ export type ConfirmAdminTotpSetupResponses = {
 };
 
 export type ConfirmAdminTotpSetupResponse = ConfirmAdminTotpSetupResponses[keyof ConfirmAdminTotpSetupResponses];
+
+export type CancelAdminTotpSetupData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/admin/auth/totp/setup/cancel';
+};
+
+export type CancelAdminTotpSetupErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type CancelAdminTotpSetupError = CancelAdminTotpSetupErrors[keyof CancelAdminTotpSetupErrors];
+
+export type CancelAdminTotpSetupResponses = {
+    /**
+     * Rotación pendiente cancelada o inexistente.
+     */
+    204: void;
+};
+
+export type CancelAdminTotpSetupResponse = CancelAdminTotpSetupResponses[keyof CancelAdminTotpSetupResponses];
 
 export type RegenerateAdminRecoveryCodesData = {
     body?: never;

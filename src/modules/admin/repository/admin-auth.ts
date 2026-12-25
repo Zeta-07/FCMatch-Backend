@@ -1,4 +1,15 @@
 import type { Pool, PoolClient } from 'pg';
+import { ApiError } from '../../../shared/errors/api-error.js';
+
+export class AdminTransactionError extends Error {
+  constructor(
+    readonly causeError: unknown,
+    readonly rollbackConfirmed: boolean,
+  ) {
+    super('Error en transacción administrativa.');
+    this.name = 'AdminTransactionError';
+  }
+}
 
 export type AdminAccountRow = {
   id: string;
@@ -97,18 +108,40 @@ export class AdminAuthRepository {
   constructor(private readonly pool: Pool) {}
 
   async transaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect();
+    let client: PoolClient;
+    try {
+      client = await this.pool.connect();
+    } catch (error) {
+      // Never connected to PostgreSQL: zero writes possible -> rollback confirmed.
+      throw new AdminTransactionError(error, true);
+    }
+
+    let commitStarted = false;
+    let releaseError: Error | boolean | undefined;
     try {
       await client.query('BEGIN');
       await client.query("SET LOCAL lock_timeout = '3s'");
       const result = await work(client);
+      commitStarted = true;
       await client.query('COMMIT');
       return result;
     } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
+      if (commitStarted) {
+        // COMMIT was already dispatched: outcome is AMBIGUOUS. Destroy socket and never confirm rollback.
+        releaseError = error instanceof Error ? error : true;
+        throw new AdminTransactionError(error, false);
+      }
+      let rollbackOk = false;
+      try {
+        await client.query('ROLLBACK');
+        rollbackOk = true;
+      } catch (rollbackError) {
+        releaseError = rollbackError instanceof Error ? rollbackError : true;
+      }
+      if (error instanceof ApiError) throw error;
+      throw new AdminTransactionError(error, rollbackOk);
     } finally {
-      client.release();
+      client.release(releaseError);
     }
   }
 
@@ -201,12 +234,13 @@ export class AdminAuthRepository {
   }
 
   async revokePendingTotp(client: PoolClient, adminId: string) {
-    await client.query(
+    const result = await client.query(
       `UPDATE fcmatch.admin_totp_factors
       SET status = 'revoked', revoked_at = clock_timestamp()
       WHERE admin_id = $1 AND status = 'pending'`,
       [adminId],
     );
+    return (result.rowCount ?? 0) > 0;
   }
 
   async revokeActiveTotp(client: PoolClient, adminId: string) {
@@ -661,6 +695,16 @@ export class AdminAuthRepository {
       WHERE expires_at < clock_timestamp()
         AND (locked_until IS NULL OR locked_until < clock_timestamp())`,
     );
-    return (challenges.rowCount ?? 0) + (attempts.rowCount ?? 0);
+    const pendingTotp = await client.query(
+      `UPDATE fcmatch.admin_totp_factors
+      SET status = 'revoked', revoked_at = clock_timestamp()
+      WHERE status = 'pending'
+        AND created_at < clock_timestamp() - interval '15 minutes'`,
+    );
+    return (
+      (challenges.rowCount ?? 0) +
+      (attempts.rowCount ?? 0) +
+      (pendingTotp.rowCount ?? 0)
+    );
   }
 }

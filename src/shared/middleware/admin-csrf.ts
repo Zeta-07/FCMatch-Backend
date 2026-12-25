@@ -9,6 +9,7 @@ export const ADMIN_CSRF_COOKIE = 'fcmatch_admin_csrf';
 export const ADMIN_REFRESH_COOKIE = 'fcmatch_admin_refresh';
 export const ADMIN_CHALLENGE_COOKIE = 'fcmatch_admin_challenge';
 export const ADMIN_CSRF_TTL_MS = 3_600_000;
+const ADMIN_CSRF_MIN_REMAINING_MS = 360_000; // > 5 min MFA challenge TTL
 
 const equal = (a: string, b: string) =>
   a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -73,6 +74,7 @@ export function createAdminCsrf(
     if (
       renew ||
       !valid(cookie, origin) ||
+      Number(cookie.split('.')[0]) <= now() + ADMIN_CSRF_MIN_REMAINING_MS ||
       cookie.split('.')[2] !== (binding || '-')
     ) {
       const payload = `${now() + ADMIN_CSRF_TTL_MS}.${randomBytes(32).toString('base64url')}.${binding || '-'}.v1`;
@@ -106,20 +108,26 @@ export function createAdminCsrf(
         'La protección de la solicitud no es válida.',
       );
     }
-    const rawBinding = cookie.split('.')[2]!;
+    const parts = cookie.split('.');
+    const rawNonce = parts[1]!;
+    const rawBinding = parts[2]!;
     return {
       origin,
       client: 'admin_web',
       csrfFamily: rawBinding === '-' ? '' : rawBinding,
+      csrfNonce: rawNonce,
     };
   }
 
   function readOnlyContext(req: Request): AdminBrowserContext {
-    const { origin } = context(req, false);
+    // Allow Sec-Fetch-Site: same-origin fallback when API and AdminWeb share origin
+    // (browsers omit Origin on same-origin GET requests).
+    const { origin } = context(req, true);
     return {
       origin,
       client: 'admin_web',
       csrfFamily: '',
+      csrfNonce: '',
     };
   }
 

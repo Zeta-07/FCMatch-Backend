@@ -7,6 +7,7 @@ import type { PasswordCrypto } from '../../users/service/sessions.js';
 import { abuseDigest, tokenDigest } from '../../users/service/registration.js';
 import {
   AdminAuthRepository,
+  AdminTransactionError,
   type AdminAccountRow,
   type AdminAttemptScope,
   type AdminSessionRow,
@@ -31,6 +32,7 @@ export const ADMIN_SESSION_ABSOLUTE_SECONDS = 28_800; // 8 hours
 export const ADMIN_SESSION_IDLE_SECONDS = 1_800; // 30 minutes
 export const ADMIN_IDLE_WRITE_THROTTLE_SECONDS = 60;
 export const ADMIN_RECENT_AUTH_SECONDS = 900; // 15 minutes
+export const ADMIN_TOTP_PENDING_TTL_SECONDS = 900; // 15 minutes
 export const ADMIN_CHALLENGE_TTL_SECONDS = 300; // 5 minutes
 
 const LOGIN_IP_LIMIT = 15;
@@ -129,17 +131,21 @@ export class AdminAuthService {
 
   private async tx<T>(
     work: (client: PoolClient) => Promise<T>,
-    rollbackConfirmed = false,
+    allowRollbackConfirmed = false,
   ): Promise<T> {
     try {
       return await this.repo.transaction(work);
     } catch (error) {
       if (error instanceof ApiError) throw error;
+      const confirmed =
+        allowRollbackConfirmed &&
+        error instanceof AdminTransactionError &&
+        error.rollbackConfirmed === true;
       throw new ApiError(
         503,
         'SERVICE_UNAVAILABLE',
         'El servicio no está disponible. Inténtalo más tarde.',
-        rollbackConfirmed ? [{ rollbackConfirmed: true }] : [],
+        confirmed ? [{ rollbackConfirmed: true }] : [],
       );
     }
   }
@@ -278,6 +284,10 @@ export class AdminAuthService {
     const challengeToken = randomBytes(32).toString('base64url');
 
     const outcome = await this.tx(async (client) => {
+      // Canonical lock order: acquire admin_accounts FOR NO KEY UPDATE before secondary tables.
+      const owner = snapshot
+        ? await this.repo.lockedOwner(client, snapshot.id)
+        : undefined;
       const key = abuseDigest(
         this.config.abuseSecret,
         'admin_login_identity',
@@ -292,10 +302,10 @@ export class AdminAuthService {
       if (bucket.locked_until && bucket.locked_until > bucket.now) {
         await this.audit.record(client, {
           actorType: 'system',
-          actorAdminId: snapshot?.id ?? null,
+          actorAdminId: owner?.id ?? snapshot?.id ?? null,
           action: 'admin_login_locked',
           resourceType: 'admin_account',
-          resourceId: snapshot?.id ?? null,
+          resourceId: owner?.id ?? snapshot?.id ?? null,
           outcome: 'denied',
           correlationId,
           metadata: { step: 'password' },
@@ -309,9 +319,6 @@ export class AdminAuthService {
           ? 0
           : bucket.attempts;
 
-      const owner = snapshot
-        ? await this.repo.lockedOwner(client, snapshot.id)
-        : undefined;
       const activeFactor = owner
         ? await this.repo.activeTotp(client, owner.id, false)
         : undefined;
@@ -360,7 +367,7 @@ export class AdminAuthService {
         purpose: 'login_mfa',
         tokenHash: tokenDigest(challengeToken),
         origin: context.origin,
-        csrfBinding: context.csrfFamily || '-',
+        csrfBinding: context.csrfNonce || context.csrfFamily || '-',
         device,
         ttlSeconds: ADMIN_CHALLENGE_TTL_SECONDS,
       });
@@ -417,15 +424,21 @@ export class AdminAuthService {
 
     const refreshToken = randomBytes(32).toString('base64url');
     const result = await this.tx(async (client) => {
+      // Canonical lock order: lock singleton admin_accounts BEFORE admin_auth_challenges
+      // to prevent AB-BA deadlocks with loginStep1/changePassword/logoutAll/exceptionalRecoverOwner.
+      const owner = await this.repo.findSingletonOwner(client, true);
       const challenge = await this.repo.findChallengeByHash(
         client,
         tokenDigest(rawChallenge),
         true,
       );
+      const expectedCsrfBinding =
+        context.csrfNonce || context.csrfFamily || '-';
       if (
         !challenge ||
         challenge.purpose !== 'login_mfa' ||
         challenge.client_origin !== context.origin ||
+        challenge.csrf_binding !== expectedCsrfBinding ||
         challenge.consumed_at ||
         challenge.revoked_at ||
         challenge.expires_at <= challenge.now
@@ -433,8 +446,11 @@ export class AdminAuthService {
         return { kind: 'challenge_invalid' as const };
       }
 
-      const owner = await this.repo.lockedOwner(client, challenge.admin_id);
-      if (!owner || owner.status !== 'active') {
+      if (
+        !owner ||
+        owner.id !== challenge.admin_id ||
+        owner.status !== 'active'
+      ) {
         await this.repo.recordChallengeFailure(
           client,
           challenge.id,
@@ -674,15 +690,20 @@ export class AdminAuthService {
     const refreshToken = randomBytes(32).toString('base64url');
 
     const result = await this.tx(async (client) => {
+      // Canonical lock order: lock singleton admin_accounts BEFORE admin_auth_challenges.
+      const owner = await this.repo.findSingletonOwner(client, true);
       const challenge = await this.repo.findChallengeByHash(
         client,
         tokenDigest(rawChallenge),
         true,
       );
+      const expectedCsrfBinding =
+        context.csrfNonce || context.csrfFamily || '-';
       if (
         !challenge ||
         challenge.purpose !== 'login_mfa' ||
         challenge.client_origin !== context.origin ||
+        challenge.csrf_binding !== expectedCsrfBinding ||
         challenge.consumed_at ||
         challenge.revoked_at ||
         challenge.expires_at <= challenge.now
@@ -690,8 +711,11 @@ export class AdminAuthService {
         return { kind: 'challenge_invalid' as const };
       }
 
-      const owner = await this.repo.lockedOwner(client, challenge.admin_id);
-      if (!owner || owner.status !== 'active') {
+      if (
+        !owner ||
+        owner.id !== challenge.admin_id ||
+        owner.status !== 'active'
+      ) {
         await this.repo.recordChallengeFailure(
           client,
           challenge.id,
@@ -1322,6 +1346,7 @@ export class AdminAuthService {
         REAUTH_LOCK_SECONDS,
       );
       await this.repo.updateOwnerPassword(client, owner!.id, nextHash);
+      await this.repo.revokePendingTotp(client, owner!.id);
       await this.repo.revokeActiveChallenges(client, owner!.id);
       await this.repo.revokeAllFamilies(client, owner!.id, 'password_changed');
       await this.audit.record(client, {
@@ -1357,8 +1382,9 @@ export class AdminAuthService {
         'La nueva contraseña debe ser distinta a la actual.',
       );
     if (outcome.kind === 'invalid_current')
-      throw adminUnauthenticated(
-        'ADMIN_UNAUTHENTICATED',
+      throw new ApiError(
+        422,
+        'INVALID_CURRENT_PASSWORD',
         'La contraseña actual no es correcta.',
       );
   }
@@ -1416,17 +1442,30 @@ export class AdminAuthService {
     context: AdminBrowserContext,
   ) {
     const correlationId = randomUUID();
-    return this.authorized(
+    const outcome = await this.authorized(
       access,
       context,
       async (client, owner) => {
         const pending = await this.repo.pendingTotp(client, owner.id, true);
-        if (!pending)
-          throw new ApiError(
-            409,
-            'TOTP_SETUP_NOT_PENDING',
-            'No hay una rotación de autenticador pendiente para confirmar.',
-          );
+        if (!pending) return { kind: 'not_pending' as const };
+
+        if (
+          pending.created_at.getTime() +
+            ADMIN_TOTP_PENDING_TTL_SECONDS * 1000 <=
+          pending.now.getTime()
+        ) {
+          await this.repo.revokePendingTotp(client, owner.id);
+          await this.audit.record(client, {
+            actorType: 'owner',
+            actorAdminId: owner.id,
+            action: 'admin_totp_rotation_expired',
+            resourceType: 'admin_totp_factor',
+            resourceId: pending.id,
+            outcome: 'denied',
+            correlationId,
+          });
+          return { kind: 'expired' as const };
+        }
 
         const secretBytes = decryptTotpSecret(
           {
@@ -1450,11 +1489,7 @@ export class AdminAuthService {
             outcome: 'failure',
             correlationId,
           });
-          throw new ApiError(
-            422,
-            'INVALID_TOTP_CODE',
-            'El código del nuevo autenticador no es válido.',
-          );
+          return { kind: 'invalid_code' as const };
         }
 
         // Deferred constraint trigger verifies active TOTP at COMMIT time.
@@ -1488,12 +1523,60 @@ export class AdminAuthService {
         });
 
         return {
+          kind: 'ok' as const,
           totpConfigured: true as const,
           recoveryCodes,
           remainingRecoveryCodes: recoveryCodes.length,
         };
       },
       { readOnly: false, extendIdle: true, requireRecentAuth: true },
+    );
+
+    if (outcome.kind === 'not_pending')
+      throw new ApiError(
+        409,
+        'TOTP_SETUP_NOT_PENDING',
+        'No hay una rotación de autenticador pendiente para confirmar.',
+      );
+    if (outcome.kind === 'expired')
+      throw new ApiError(
+        409,
+        'TOTP_SETUP_NOT_PENDING',
+        'La rotación de autenticador expiró. Inicia una nueva rotación.',
+      );
+    if (outcome.kind === 'invalid_code')
+      throw new ApiError(
+        422,
+        'INVALID_TOTP_CODE',
+        'El código del nuevo autenticador no es válido.',
+      );
+
+    return {
+      totpConfigured: outcome.totpConfigured,
+      recoveryCodes: outcome.recoveryCodes,
+      remainingRecoveryCodes: outcome.remainingRecoveryCodes,
+    };
+  }
+
+  async cancelTotpRotation(access: string, context: AdminBrowserContext) {
+    const correlationId = randomUUID();
+    await this.authorized(
+      access,
+      context,
+      async (client, owner) => {
+        const revoked = await this.repo.revokePendingTotp(client, owner.id);
+        if (revoked) {
+          await this.audit.record(client, {
+            actorType: 'owner',
+            actorAdminId: owner.id,
+            action: 'admin_totp_rotation_canceled',
+            resourceType: 'admin_totp_factor',
+            outcome: 'success',
+            correlationId,
+          });
+        }
+      },
+      { readOnly: false, extendIdle: true, requireRecentAuth: false },
     );
   }
 
@@ -1546,6 +1629,7 @@ export class AdminAuthService {
       const root = await this.repo.session(client, row.family_id, true);
       if (!root) return;
       this.verifyCsrfMatch(root, context);
+      await this.repo.revokePendingTotp(client, row.admin_id);
       const revoked = await this.repo.revokeFamily(client, root.id, 'logout');
       if (revoked) {
         await this.audit.record(client, {
@@ -1568,8 +1652,9 @@ export class AdminAuthService {
       access,
       context,
       async (client, owner, root) => {
-        await this.repo.revokeActiveChallenges(client, owner.id);
+        await this.repo.revokePendingTotp(client, owner.id);
         await this.repo.revokeAllFamilies(client, owner.id, 'logout_all');
+        await this.repo.revokeActiveChallenges(client, owner.id);
         await this.audit.record(client, {
           actorType: 'owner',
           actorAdminId: owner.id,
@@ -1770,14 +1855,18 @@ export class AdminAuthService {
         );
       }
 
-      // Always invalidate all active sessions and challenges on exceptional recovery.
-      await this.repo.revokeActiveChallenges(client, owner.id);
+      // Always invalidate all active sessions, challenges and pending TOTP on exceptional recovery.
       await this.repo.revokeAllFamilies(
         client,
         owner.id,
         'exceptional_recovery',
       );
+      await this.repo.revokeActiveChallenges(client, owner.id);
       await this.repo.revokePendingTotp(client, owner.id);
+
+      const willBeActive = input.enableAccount
+        ? true
+        : owner.status === 'active';
 
       if (nextTotp) {
         await this.repo.revokeActiveTotp(client, owner.id);
@@ -1811,7 +1900,7 @@ export class AdminAuthService {
             ),
           ),
         );
-      } else {
+      } else if (willBeActive) {
         // Never leave an active account without a verified MFA factor.
         const currentFactor = await this.repo.activeTotp(
           client,
@@ -1830,8 +1919,13 @@ export class AdminAuthService {
       if (nextPasswordHash) {
         await this.repo.updateOwnerPassword(client, owner.id, nextPasswordHash);
       }
-      if (input.enableAccount || owner.status !== 'active') {
+
+      let resultingStatus: AdminAccountRow['status'] = owner.status;
+      let accountEnabled = false;
+      if (input.enableAccount && owner.status !== 'active') {
         await this.repo.setOwnerStatus(client, owner.id, 'active');
+        resultingStatus = 'active';
+        accountEnabled = true;
       }
 
       await this.audit.record(client, {
@@ -1846,13 +1940,14 @@ export class AdminAuthService {
         metadata: {
           passwordReset: Boolean(nextPasswordHash),
           totpReset: Boolean(nextTotp),
-          accountEnabled: Boolean(input.enableAccount),
+          accountEnabled,
+          resultingStatus,
         },
       });
 
       return {
         adminId: owner.id,
-        status: 'active' as const,
+        status: resultingStatus,
         recoveryCodes: nextTotp?.recoveryCodes,
       };
     });

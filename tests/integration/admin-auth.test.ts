@@ -18,7 +18,10 @@ import { SessionsService } from '../../src/modules/users/service/sessions.js';
 import { AccessTokens } from '../../src/modules/users/service/access-token.js';
 import { AdminAuditRepository } from '../../src/modules/admin/repository/admin-audit.js';
 import { AdminAuditService } from '../../src/modules/admin/service/admin-audit.js';
-import { AdminAuthRepository } from '../../src/modules/admin/repository/admin-auth.js';
+import {
+  AdminAuthRepository,
+  AdminTransactionError,
+} from '../../src/modules/admin/repository/admin-auth.js';
 import { AdminAuthService } from '../../src/modules/admin/service/admin-auth.js';
 import { AdminAccessTokens } from '../../src/modules/admin/service/admin-access-token.js';
 import { generateTotpCodeForTimestamp } from '../../src/modules/admin/service/totp-crypto.js';
@@ -162,7 +165,12 @@ function buildApp(adminConfig: AdminAuthConfig, nowRef: { ms: number }) {
   const app = createApp(
     {
       ...base,
-      CORS_ORIGINS: [WEB_ORIGIN, MOBILE_ORIGIN, ADMIN_ORIGIN],
+      CORS_ORIGINS: [
+        WEB_ORIGIN,
+        MOBILE_ORIGIN,
+        ADMIN_ORIGIN,
+        adminConfig.adminOrigin,
+      ],
     },
     pool,
     {
@@ -446,13 +454,14 @@ test('Etapa 1 refresh: no extiende inactividad, revoca por replay y distingue ro
   assert.equal(afterReplay.status, 401);
   assert.equal(afterReplay.body.error.code, 'ADMIN_SESSION_REVOKED');
 
-  // Verify rollbackConfirmed on 503 during refresh without consuming token.
-  const brokenRepo = new AdminAuthRepository(pool);
-  brokenRepo.transaction = async () => {
-    throw new Error('simulated_pg_down');
+  // Verify rollbackConfirmed on 503 ONLY when rollback is confirmed (pre-COMMIT),
+  // and OMITTED when COMMIT itself fails (ambiguous outcome, SEC-03).
+  const confirmedRollbackRepo = new AdminAuthRepository(pool);
+  confirmedRollbackRepo.transaction = async () => {
+    throw new AdminTransactionError(new Error('simulated_pg_down'), true);
   };
-  const brokenService = new AdminAuthService(
-    brokenRepo,
+  const confirmedRollbackService = new AdminAuthService(
+    confirmedRollbackRepo,
     new AdminAuditService(new AdminAuditRepository(pool)),
     passwords,
     new AdminAccessTokens(adminConfig.jwtSecret, API_ORIGIN, () => nowRef.ms),
@@ -461,7 +470,7 @@ test('Etapa 1 refresh: no extiende inactividad, revoca por replay y distingue ro
   );
   await assert.rejects(
     () =>
-      brokenService.refresh('a'.repeat(43), {
+      confirmedRollbackService.refresh('a'.repeat(43), {
         origin: ADMIN_ORIGIN,
         client: 'admin_web',
         csrfFamily: randomUUID(),
@@ -476,6 +485,61 @@ test('Etapa 1 refresh: no extiende inactividad, revoca por replay y distingue ro
         apiErr.status === 503 &&
         apiErr.code === 'SERVICE_UNAVAILABLE' &&
         apiErr.details[0]?.rollbackConfirmed === true
+      );
+    },
+  );
+
+  // Real transaction wrapper where COMMIT throws -> MUST NOT emit rollbackConfirmed=true!
+  const ambiguousPool = {
+    connect: async () => {
+      const realClient = await pool.connect();
+      const origQuery = realClient.query.bind(realClient);
+      const wrapped = Object.create(realClient) as pg.PoolClient;
+      wrapped.query = ((...args: unknown[]) => {
+        if (typeof args[0] === 'string' && args[0].trim() === 'COMMIT') {
+          return Promise.reject(new Error('simulated_commit_socket_drop'));
+        }
+        return (origQuery as (...a: unknown[]) => unknown)(...args);
+      }) as pg.PoolClient['query'];
+      wrapped.release = (err?: Error | boolean) => realClient.release(err);
+      return wrapped;
+    },
+  } as unknown as pg.Pool;
+  const ambiguousRepo = new AdminAuthRepository(ambiguousPool);
+  await assert.rejects(
+    () =>
+      ambiguousRepo.transaction(async (client) => {
+        await client.query('SELECT 1');
+        return true;
+      }),
+    (err: unknown) =>
+      err instanceof AdminTransactionError && err.rollbackConfirmed === false,
+  );
+  const ambiguousService = new AdminAuthService(
+    ambiguousRepo,
+    new AdminAuditService(new AdminAuditRepository(pool)),
+    passwords,
+    new AdminAccessTokens(adminConfig.jwtSecret, API_ORIGIN, () => nowRef.ms),
+    adminConfig,
+    () => nowRef.ms,
+  );
+  await assert.rejects(
+    () =>
+      ambiguousService.refresh('b'.repeat(43), {
+        origin: ADMIN_ORIGIN,
+        client: 'admin_web',
+        csrfFamily: randomUUID(),
+      }),
+    (err: unknown) => {
+      const apiErr = err as {
+        status: number;
+        code: string;
+        details: { rollbackConfirmed?: boolean }[];
+      };
+      return (
+        apiErr.status === 503 &&
+        apiErr.code === 'SERVICE_UNAVAILABLE' &&
+        apiErr.details.length === 0
       );
     },
   );
@@ -636,4 +700,222 @@ test('Etapa 1 fuerza bruta: 5 fallos de login bloquean identidad y 3 fallos reco
     false,
   );
   assert.equal(afterRevoked.status, 401);
+});
+
+test('Regresión SEC-04, SEC-05, SEC-06, SEC-08, SEC-09 y SEC-10 en Backend aislado', async () => {
+  const nowRef = { ms: Date.now() };
+  const adminConfig = makeAdminConfig();
+  const { app, adminService } = buildApp(adminConfig, nowRef);
+  const owner = await ensureProvisionedOwner(adminService, nowRef);
+  nowRef.ms += 31_000;
+
+  // SEC-06: Challenge bound to pre-session CSRF nonce rejects foreign CSRF context.
+  const b1 = new AdminBrowser(app);
+  const b2 = new AdminBrowser(app);
+  await b1.csrf();
+  await b2.csrf();
+  assert.equal(
+    (await b1.post('login', { email: owner.email, password: owner.password }))
+      .status,
+    200,
+  );
+  const stolenChallengeCookie = b1.cookies.get('fcmatch_admin_challenge')!;
+  const forged = await request(app)
+    .post('/api/v1/admin/auth/verify-totp')
+    .set('Origin', ADMIN_ORIGIN)
+    .set(
+      'Cookie',
+      `fcmatch_admin_csrf=${b2.cookies.get('fcmatch_admin_csrf')}; fcmatch_admin_challenge=${stolenChallengeCookie}`,
+    )
+    .set('X-CSRF-Token', b2.proof)
+    .send({ code: totpFromBase32(owner.manualSecret, nowRef.ms) });
+  assert.equal(forged.status, 401);
+
+  // Legitimate browser with original CSRF nonce completes MFA.
+  assert.equal(
+    (
+      await b1.post('verify-totp', {
+        code: totpFromBase32(owner.manualSecret, nowRef.ms),
+      })
+    ).status,
+    200,
+  );
+
+  // SEC-09: Wrong current password returns 422 INVALID_CURRENT_PASSWORD without revoking session!
+  const badPwd = await b1.post(
+    'change-password',
+    {
+      currentPassword: 'WrongCurrentPassword#2026!',
+      newPassword: 'AnotherValidPassword#2026!',
+    },
+    false,
+  );
+  assert.equal(badPwd.status, 422);
+  assert.equal(badPwd.body.error.code, 'INVALID_CURRENT_PASSWORD');
+  assert.equal((await b1.get('session')).status, 200);
+
+  // SEC-08: Cancel pending TOTP rotation revokes factor in DB; expired pending TOTP (>15m) is rejected.
+  const started = await b1.post('totp/setup/start', {});
+  assert.equal(started.status, 200);
+  const canceled = await b1.post('totp/setup/cancel', {});
+  assert.equal(canceled.status, 204);
+  const confirmAfterCancel = await b1.post(
+    'totp/setup/confirm',
+    { code: totpFromBase32(started.body.manualSecret as string, nowRef.ms) },
+    false,
+  );
+  assert.equal(confirmAfterCancel.status, 409);
+  assert.equal(confirmAfterCancel.body.error.code, 'TOTP_SETUP_NOT_PENDING');
+
+  // Test 15-minute pending TOTP TTL (SEC-08) by inserting a pending factor created 16 min ago.
+  const expiredFactorId = randomUUID();
+  const dummyCipher = randomBytes(20);
+  await pool.query(
+    `WITH ts AS (SELECT clock_timestamp() - interval '16 minutes' AS t)
+     INSERT INTO fcmatch.admin_totp_factors (
+       id, admin_id, status, secret_ciphertext, secret_iv, secret_tag,
+       key_version, created_at, updated_at
+     )
+     SELECT $1, $2, 'pending', $3, $4, $5, 1, ts.t, ts.t FROM ts`,
+    [
+      expiredFactorId,
+      owner.adminId,
+      dummyCipher,
+      randomBytes(12),
+      randomBytes(16),
+    ],
+  );
+  const confirmExpired = await b1.post(
+    'totp/setup/confirm',
+    { code: '123456' },
+    false,
+  );
+  assert.equal(confirmExpired.status, 409);
+  assert.equal(confirmExpired.body.error.code, 'TOTP_SETUP_NOT_PENDING');
+
+  // Test cleanupExpiredArtifacts revokes abandoned pending TOTP older than 15 minutes.
+  await pool.query(
+    `WITH ts AS (SELECT clock_timestamp() - interval '16 minutes' AS t)
+     INSERT INTO fcmatch.admin_totp_factors (
+       id, admin_id, status, secret_ciphertext, secret_iv, secret_tag,
+       key_version, created_at, updated_at
+     )
+     SELECT $1, $2, 'pending', $3, $4, $5, 1, ts.t, ts.t FROM ts`,
+    [
+      randomUUID(),
+      owner.adminId,
+      dummyCipher,
+      randomBytes(12),
+      randomBytes(16),
+    ],
+  );
+  const cleaned = await adminService.cleanupExpiredArtifacts();
+  assert.ok(cleaned >= 1);
+
+  // Pending TOTP is also revoked automatically on logout.
+  const started2 = await b1.post('totp/setup/start', {});
+  assert.equal(started2.status, 200);
+  await b1.post('logout', {});
+  const pendingAfterLogout = await pool.query<{ count: string }>(
+    "SELECT count(*)::text AS count FROM fcmatch.admin_totp_factors WHERE admin_id = $1 AND status = 'pending'",
+    [owner.adminId],
+  );
+  assert.equal(Number(pendingAfterLogout.rows[0]?.count ?? '1'), 0);
+
+  // SEC-05: Concurrent verify-totp and loginStep1 do NOT deadlock (canonical lock order).
+  nowRef.ms += 31_000;
+  const bc1 = new AdminBrowser(app);
+  const bc2 = new AdminBrowser(app);
+  await bc1.csrf();
+  await bc2.csrf();
+  assert.equal(
+    (await bc1.post('login', { email: owner.email, password: owner.password }))
+      .status,
+    200,
+  );
+  const [resVerify, resLogin] = await Promise.all([
+    bc1.post('verify-totp', {
+      code: totpFromBase32(owner.manualSecret, nowRef.ms),
+    }),
+    bc2.post('login', { email: owner.email, password: owner.password }),
+  ]);
+  assert.notEqual(resVerify.status, 503);
+  assert.notEqual(resLogin.status, 503);
+
+  // SEC-10: Same-origin GET /admin/auth/session with Sec-Fetch-Site: same-origin and no Origin succeeds.
+  const sameOriginConfig: AdminAuthConfig = {
+    ...adminConfig,
+    adminOrigin: API_ORIGIN,
+    apiOrigin: API_ORIGIN,
+  };
+  const sameOriginApp = buildApp(sameOriginConfig, nowRef).app;
+  nowRef.ms += 31_000;
+  const bSame = new AdminBrowser(sameOriginApp, API_ORIGIN);
+  assert.equal((await bSame.csrf()).status, 200);
+  assert.equal(
+    (
+      await bSame.post('login', {
+        email: owner.email,
+        password: owner.password,
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await bSame.post('verify-totp', {
+        code: totpFromBase32(owner.manualSecret, nowRef.ms),
+      })
+    ).status,
+    200,
+  );
+  const sameOriginGet = await request(sameOriginApp)
+    .get('/api/v1/admin/auth/session')
+    .set('Sec-Fetch-Site', 'same-origin')
+    .set('Authorization', `Bearer ${bSame.access}`);
+  assert.equal(sameOriginGet.status, 200);
+  // Cross-site without Origin is STILL rejected!
+  const crossSiteGet = await request(sameOriginApp)
+    .get('/api/v1/admin/auth/session')
+    .set('Sec-Fetch-Site', 'cross-site')
+    .set('Authorization', `Bearer ${bSame.access}`);
+  assert.equal(crossSiteGet.status, 403);
+
+  // SEC-04: CLI recovery on disabled account WITHOUT --enable preserves disabled status & accurate audit.
+  await pool.query(
+    "UPDATE fcmatch.admin_accounts SET status = 'disabled' WHERE id = $1",
+    [owner.adminId],
+  );
+  const recWithoutEnable = await adminService.exceptionalRecoverOwner({
+    reason: 'Rotar contraseña manteniendo cuenta deshabilitada explícitamente',
+    newPassword: 'DisabledRotated#2026!',
+  });
+  assert.equal(recWithoutEnable.status, 'disabled');
+  const statusRow = await pool.query<{ status: string }>(
+    'SELECT status FROM fcmatch.admin_accounts WHERE id = $1',
+    [owner.adminId],
+  );
+  assert.equal(statusRow.rows[0]?.status, 'disabled');
+  const auditMeta = await pool.query<{
+    metadata: { accountEnabled?: boolean; resultingStatus?: string };
+  }>(
+    "SELECT metadata FROM fcmatch.admin_audit_events WHERE action = 'admin_exceptional_recovery' ORDER BY occurred_at DESC LIMIT 1",
+  );
+  assert.equal(auditMeta.rows[0]?.metadata.accountEnabled, false);
+  assert.equal(auditMeta.rows[0]?.metadata.resultingStatus, 'disabled');
+
+  // With --enable explicitly passed, account transitions to active and audit records accountEnabled=true.
+  const recWithEnable = await adminService.exceptionalRecoverOwner({
+    reason:
+      'Rehabilitar explícitamente cuenta administrativa con MFA verificado',
+    enableAccount: true,
+  });
+  assert.equal(recWithEnable.status, 'active');
+  const auditMeta2 = await pool.query<{
+    metadata: { accountEnabled?: boolean; resultingStatus?: string };
+  }>(
+    "SELECT metadata FROM fcmatch.admin_audit_events WHERE action = 'admin_exceptional_recovery' ORDER BY occurred_at DESC LIMIT 1",
+  );
+  assert.equal(auditMeta2.rows[0]?.metadata.accountEnabled, true);
+  assert.equal(auditMeta2.rows[0]?.metadata.resultingStatus, 'active');
 });

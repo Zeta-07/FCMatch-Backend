@@ -73,6 +73,12 @@ async function main() {
     return;
   }
 
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    throw new Error(
+      'La CLI administrativa exige terminal interactiva (stdin y stdout TTY) para proteger contraseñas, semillas TOTP y códigos de recuperación.',
+    );
+  }
+
   const config = loadConfig();
   const identity = loadIdentityConfig(config);
   const userJwt = loadSessionSecret(identity);
@@ -172,7 +178,7 @@ async function main() {
     });
 
     console.info(
-      `\nRecuperación excepcional completada y auditada. Todas las sesiones anteriores fueron revocadas (${recovered.adminId}).`,
+      `\nRecuperación excepcional completada y auditada. Todas las sesiones anteriores fueron revocadas (${recovered.adminId}, estado: ${recovered.status}).`,
     );
     if (recovered.recoveryCodes) {
       console.info(

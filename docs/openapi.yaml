@@ -3352,8 +3352,10 @@ paths:
       description: |
         Rotación atómica sin gracia. Reutilizar un refresh consumido revoca toda
         la familia y devuelve 401 ADMIN_SESSION_REVOKED. No extiende idle_expires_at
-        ni expires_at. Un 503 incluye rollbackConfirmed=true cuando no hubo commit;
-        los cortes ambiguos de red no deben reintentarse automáticamente.
+        ni expires_at. Un 503 incluye rollbackConfirmed=true únicamente cuando hay
+        certeza de que no hubo COMMIT (fallo antes de COMMIT con ROLLBACK confirmado
+        o sin conexión a BD); un fallo durante COMMIT o corte ambiguo omite
+        rollbackConfirmed y no debe reintentarse automáticamente.
       security:
         - AdminRefreshCookie: []
           AdminCsrf: []
@@ -3383,7 +3385,7 @@ paths:
       security:
         - AdminAccessToken: []
       parameters:
-        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminCsrfBootstrapOrigin'
       responses:
         '200':
           $ref: '#/components/responses/AdminSessionView'
@@ -3436,8 +3438,9 @@ paths:
       summary: Cambiar contraseña del propietario y revocar todas las sesiones
       description: |
         Exige reautenticación reciente (403 ADMIN_REAUTH_REQUIRED si venció, sin
-        revocar sesión) y contraseña actual. Al aplicarse revoca la familia activa,
-        limpia cookies y audita el evento.
+        revocar sesión) y contraseña actual (422 INVALID_CURRENT_PASSWORD si no
+        coincide, sin revocar sesión). Al aplicarse revoca la familia activa,
+        desafíos y TOTP pendiente, limpia cookies y audita el evento.
       security:
         - AdminAccessToken: []
           AdminCsrf: []
@@ -3495,9 +3498,10 @@ paths:
       x-implementation-status: implemented
       summary: Confirmar rotación voluntaria de TOTP con código del nuevo autenticador
       description: |
-        Exige reautenticación reciente. Verifica el código del factor pendiente,
-        activa el nuevo factor, revoca el anterior, regenera el lote de 10 códigos
-        de recuperación y devuelve los nuevos códigos una sola vez.
+        Exige reautenticación reciente. Verifica el código del factor pendiente
+        (vigente hasta 15 min desde su creación), activa el nuevo factor, revoca
+        el anterior, regenera el lote de 10 códigos de recuperación y devuelve
+        los nuevos códigos una sola vez.
       security:
         - AdminAccessToken: []
           AdminCsrf: []
@@ -3520,6 +3524,35 @@ paths:
           $ref: '#/components/responses/Conflict'
         '422':
           $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/auth/totp/setup/cancel:
+    post:
+      operationId: cancelAdminTotpSetup
+      tags: [Administración — Autenticación]
+      x-implementation-status: implemented
+      summary: Cancelar rotación pendiente de autenticador TOTP
+      description: |
+        Idempotente bajo sesión administrativa activa y CSRF válido. Revoca
+        cualquier factor TOTP pendiente en PostgreSQL sin alterar el factor
+        activo vigente ni exigir reautenticación reciente.
+      security:
+        - AdminAccessToken: []
+          AdminCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+      responses:
+        '204':
+          description: Rotación pendiente cancelada o inexistente.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '503':

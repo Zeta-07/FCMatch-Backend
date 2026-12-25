@@ -237,6 +237,7 @@ test('contrato API: conserva identidad/notificaciones/torneos y declara Fase 3 p
       'changeAdminPassword',
       'startAdminTotpSetup',
       'confirmAdminTotpSetup',
+      'cancelAdminTotpSetup',
       'regenerateAdminRecoveryCodes',
       'logoutAdminSession',
       'logoutAllAdminSessions',

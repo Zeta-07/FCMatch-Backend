@@ -147,6 +147,12 @@ export function adminAuthRoutes(
     controller.confirmTotpSetup,
   );
   router.post(
+    '/totp/setup/cancel',
+    limit(15, 900_000),
+    ...emptyMutation,
+    controller.cancelTotpSetup,
+  );
+  router.post(
     '/recovery-codes/regenerate',
     limit(10, 900_000),
     ...emptyMutation,

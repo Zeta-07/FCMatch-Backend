@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import process from 'node:process';
 import { test } from 'node:test';
 import {
   buildTotpProvisioning,
@@ -14,7 +17,10 @@ import {
 } from '../src/modules/admin/service/totp-crypto.js';
 import { AdminAccessTokens } from '../src/modules/admin/service/admin-access-token.js';
 import { AccessTokens } from '../src/modules/users/service/access-token.js';
-import { loadAdminAuthConfig } from '../src/shared/config/admin-auth.js';
+import {
+  loadAdminAuthConfig,
+  sameSiteCompatible,
+} from '../src/shared/config/admin-auth.js';
 import { sanitizeAuditMetadata } from '../src/modules/admin/service/admin-audit.js';
 import type { Config } from '../src/shared/config/env.js';
 import type { IdentityConfig } from '../src/shared/config/identity.js';
@@ -289,4 +295,68 @@ test('sanitizeAuditMetadata: elimina claves secretas y caracteres de control', (
     remainingCodes: 9,
     note: 'valorlimpio',
   });
+});
+
+test('SEC-10 sameSiteCompatible: respeta sufijos públicos multi-etiqueta y dominios PaaS compartidos', () => {
+  assert.equal(
+    sameSiteCompatible('admin.fcmatch.example', 'api.fcmatch.example'),
+    true,
+  );
+  assert.equal(
+    sameSiteCompatible('admin.fcmatch.com.co', 'api.fcmatch.com.co'),
+    true,
+  );
+  assert.equal(
+    sameSiteCompatible('admin.fcmatch.co.uk', 'api.fcmatch.co.uk'),
+    true,
+  );
+  assert.equal(
+    sameSiteCompatible(
+      'fcmatch-admin.onrender.com',
+      'fcmatch-admin.onrender.com',
+    ),
+    true,
+  );
+
+  // Cross-site under multi-label ccTLD or shared PaaS public suffix MUST be rejected.
+  assert.equal(
+    sameSiteCompatible('admin.other.com.co', 'api.fcmatch.com.co'),
+    false,
+  );
+  assert.equal(
+    sameSiteCompatible('admin.other.co.uk', 'api.fcmatch.co.uk'),
+    false,
+  );
+  assert.equal(
+    sameSiteCompatible(
+      'fcmatch-admin.onrender.com',
+      'fcmatch-api.onrender.com',
+    ),
+    false,
+  );
+  assert.equal(
+    sameSiteCompatible('fcmatch-admin.vercel.app', 'fcmatch-api.vercel.app'),
+    false,
+  );
+  assert.equal(
+    sameSiteCompatible('a.up.railway.app', 'b.up.railway.app'),
+    false,
+  );
+});
+
+test('SEC-07 CLI administrativa: rechaza ejecución no-TTY en provision y recover incluso sin --reset-password', () => {
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  for (const args of [
+    ['--import', 'tsx', 'scripts/admin-cli.ts', 'provision'],
+    ['--import', 'tsx', 'scripts/admin-cli.ts', 'recover', '--reset-totp'],
+    ['--import', 'tsx', 'scripts/admin-cli.ts', 'recover', '--enable'],
+  ]) {
+    const result = spawnSync(process.execPath, args, {
+      cwd: root,
+      input: 'motivo de prueba\n',
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 1, args.join(' '));
+    assert.match(result.stderr, /TTY/i);
+  }
 });

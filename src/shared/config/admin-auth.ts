@@ -51,15 +51,106 @@ function parseEncryptionKeys(raw: string): Map<number, Buffer> {
   return keys;
 }
 
-function sameSiteCompatible(adminHost: string, apiHost: string): boolean {
-  if (adminHost === apiHost) return true;
-  const adminParts = adminHost.toLowerCase().split('.');
-  const apiParts = apiHost.toLowerCase().split('.');
-  if (adminParts.length < 2 || apiParts.length < 2) return false;
-  return (
-    adminParts.slice(-2).join('.') === apiParts.slice(-2).join('.') &&
-    adminParts.at(-1)!.length >= 2
-  );
+// Multi-label public suffixes (ccTLD second-level zones & shared PaaS domains)
+// where browsers apply the Public Suffix List and treat sibling subdomains as cross-site.
+const MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
+  'co.uk',
+  'org.uk',
+  'gov.uk',
+  'ac.uk',
+  'com.au',
+  'net.au',
+  'org.au',
+  'com.br',
+  'com.mx',
+  'com.ar',
+  'com.co',
+  'com.pe',
+  'com.es',
+  'com.ec',
+  'com.ve',
+  'com.uy',
+  'com.py',
+  'com.bo',
+  'com.do',
+  'com.gt',
+  'com.sv',
+  'com.hn',
+  'com.ni',
+  'com.pa',
+  'com.cr',
+  'com.pr',
+  'co.jp',
+  'ne.jp',
+  'or.jp',
+  'co.nz',
+  'co.za',
+  'co.in',
+  'com.cn',
+  'com.tw',
+  'com.hk',
+  'com.sg',
+  'com.tr',
+  'com.pl',
+  'com.ua',
+  'onrender.com',
+  'vercel.app',
+  'pages.dev',
+  'workers.dev',
+  'netlify.app',
+  'herokuapp.com',
+  'fly.dev',
+  'railway.app',
+  'up.railway.app',
+  'github.io',
+  'gitlab.io',
+  'web.app',
+  'firebaseapp.com',
+  'azurewebsites.net',
+  'cloudfront.net',
+  'amazonaws.com',
+  'run.app',
+  'appspot.com',
+  'deno.dev',
+  'koyeb.app',
+  'replit.dev',
+  'ngrok-free.app',
+]);
+
+function registrableSite(host: string): string | null {
+  const normalized = host.toLowerCase();
+  if (
+    !normalized ||
+    normalized.endsWith('.') ||
+    /^[0-9.]+$/.test(normalized) ||
+    normalized.includes(':')
+  ) {
+    return null;
+  }
+  const parts = normalized.split('.');
+  if (parts.length < 2 || parts.some((part) => part.length === 0)) return null;
+  if (parts.at(-1)!.length < 2) return null;
+
+  for (const suffixLen of [3, 2] as const) {
+    if (parts.length >= suffixLen) {
+      const candidate = parts.slice(-suffixLen).join('.');
+      if (MULTI_LABEL_PUBLIC_SUFFIXES.has(candidate)) {
+        if (parts.length <= suffixLen) return null;
+        return parts.slice(-(suffixLen + 1)).join('.');
+      }
+    }
+  }
+  return parts.slice(-2).join('.');
+}
+
+export function sameSiteCompatible(
+  adminHost: string,
+  apiHost: string,
+): boolean {
+  if (adminHost.toLowerCase() === apiHost.toLowerCase()) return true;
+  const adminSite = registrableSite(adminHost);
+  const apiSite = registrableSite(apiHost);
+  return adminSite !== null && adminSite === apiSite;
 }
 
 export interface AdminAuthConfig {
