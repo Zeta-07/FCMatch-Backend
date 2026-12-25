@@ -227,6 +227,19 @@ test('contrato API: conserva identidad/notificaciones/torneos y declara Fase 3 p
       'listTournamentEligibleFriends',
       'revokeTournamentInvitation',
       'createSafetyReport',
+      'getAdminBrowserCsrf',
+      'loginAdmin',
+      'verifyAdminTotp',
+      'verifyAdminRecoveryCode',
+      'refreshAdminSession',
+      'getAdminSession',
+      'reauthenticateAdmin',
+      'changeAdminPassword',
+      'startAdminTotpSetup',
+      'confirmAdminTotpSetup',
+      'regenerateAdminRecoveryCodes',
+      'logoutAdminSession',
+      'logoutAllAdminSessions',
     ].sort(),
   );
   assert.equal(new Set(ids).size, ids.length);
@@ -267,7 +280,8 @@ test('contrato API: conserva identidad/notificaciones/torneos y declara Fase 3 p
         path.startsWith('/friends') ||
         path.startsWith('/blocks') ||
         path.startsWith('/invitations') ||
-        path === '/reports';
+        path === '/reports' ||
+        path.startsWith('/admin/auth/');
       assert.equal(
         item['x-implementation-status'],
         implemented ? 'implemented' : 'planned',
@@ -347,7 +361,8 @@ test('contrato Fase 7: grupos y siembra públicos no filtran identidad privada n
 });
 
 test('contrato identidad: CSRF en mutaciones y refresh solo mediante cookies separadas', () => {
-  for (const path of Object.values(contract.paths)) {
+  for (const [pathName, path] of Object.entries(contract.paths)) {
+    const isAdmin = pathName.startsWith('/admin/');
     for (const [method, item] of operationEntries(path)) {
       if (method === 'get') continue;
       assert.ok(
@@ -355,13 +370,37 @@ test('contrato identidad: CSRF en mutaciones y refresh solo mediante cookies sep
         `${item.operationId} sin seguridad explícita`,
       );
       for (const alternative of item.security!) {
-        assert.ok('BrowserCsrf' in alternative, `${item.operationId} sin CSRF`);
+        assert.ok(
+          (isAdmin ? 'AdminCsrf' : 'BrowserCsrf') in alternative,
+          `${item.operationId} sin CSRF del contexto correspondiente`,
+        );
+        assert.ok(
+          !((isAdmin ? 'BrowserCsrf' : 'AdminCsrf') in alternative),
+          `${item.operationId} mezcla contextos CSRF`,
+        );
       }
       assert.ok(
-        item.parameters?.some((p) => p.$ref?.endsWith('/BrowserOrigin')),
+        item.parameters?.some((p) =>
+          p.$ref?.endsWith(isAdmin ? '/AdminOrigin' : '/BrowserOrigin'),
+        ),
+        `${item.operationId} sin origen del contexto correspondiente`,
       );
     }
   }
+  const adminRefresh = operation('/admin/auth/refresh', 'post');
+  assert.equal(adminRefresh.requestBody, undefined);
+  assert.deepEqual(adminRefresh.security, [
+    { AdminRefreshCookie: [], AdminCsrf: [] },
+  ]);
+  const adminSchemes = contract.components.securitySchemes;
+  assert.equal(adminSchemes['AdminRefreshCookie']?.in, 'cookie');
+  assert.equal(adminSchemes['AdminChallengeCookie']?.in, 'cookie');
+  assert.notEqual(
+    adminSchemes['AdminRefreshCookie']?.name,
+    adminSchemes['WebRefreshCookie']?.name,
+  );
+  assert.equal(schema('AdminBrowserSession').additionalProperties, false);
+  assert.ok(!fields(schema('AdminBrowserSession')).includes('refreshToken'));
   const refresh = operation('/auth/refresh', 'post');
   assert.equal(refresh.requestBody, undefined);
   assert.deepEqual(refresh.security, [

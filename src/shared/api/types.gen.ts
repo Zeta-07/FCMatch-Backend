@@ -886,6 +886,107 @@ export type SafetyReportReceipt = {
     createdAt: string;
 };
 
+export type AdminTotpCodeRequest = {
+    /**
+     * Código TOTP de 6 dígitos (preservar ceros iniciales).
+     */
+    code: string;
+};
+
+export type AdminRecoveryCodeRequest = {
+    /**
+     * Código de recuperación de un solo uso (16 caracteres Base32).
+     */
+    code: string;
+};
+
+export type AdminReauthenticateRequest = {
+    [key: string]: never;
+};
+
+export type AdminChallengeResponse = {
+    mfaRequired: true;
+    challengeExpiresAt: string;
+    mfaMethods: Array<'totp' | 'recovery_code'>;
+};
+
+export type AdminBrowserSession = {
+    accessToken: string;
+    tokenType: 'Bearer';
+    expiresIn: number;
+    sessionExpiresAt: string;
+    idleExpiresAt: string;
+    recentAuthExpiresAt: string | null;
+    remainingRecoveryCodes?: number;
+    csrfToken: string;
+    csrfExpiresAt: string;
+};
+
+export type AdminSessionView = {
+    admin: {
+        id: string;
+        displayName: string;
+        role: 'platform_owner';
+    };
+    sessionExpiresAt: string;
+    idleExpiresAt: string;
+    recentAuthExpiresAt: string | null;
+    authMethod: 'totp' | 'recovery_code';
+    totpConfigured: boolean;
+    remainingRecoveryCodes: number;
+    capabilities: Array<string>;
+};
+
+export type AdminReauthResponse = {
+    accessToken: string;
+    tokenType: 'Bearer';
+    expiresIn: number;
+    sessionExpiresAt: string;
+    idleExpiresAt: string;
+    recentAuthExpiresAt: string | null;
+};
+
+export type AdminTotpSetupResponse = {
+    otpauthUri: string;
+    manualSecret: string;
+    digits: 6;
+    periodSeconds: 30;
+    algorithm: 'SHA1';
+};
+
+export type AdminTotpRotatedResponse = {
+    totpConfigured: true;
+    recoveryCodes: [
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string
+    ];
+    remainingRecoveryCodes: number;
+};
+
+export type AdminRecoveryCodesResponse = {
+    recoveryCodes: [
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string
+    ];
+    remainingRecoveryCodes: number;
+};
+
 export type TournamentMemberWritable = {
     id: string;
     publicId: string;
@@ -1010,6 +1111,11 @@ export type UsersPageWritable = {
     nextCursor: string | null;
 };
 
+export type AdminReauthenticateRequestWritable = {
+    password: CurrentPassword;
+    totpCode: string;
+};
+
 /**
  * UUID de grupo de fase regular; opcional y combinable con los filtros existentes.
  */
@@ -1062,6 +1168,16 @@ export type CsrfBootstrapOrigin = string;
  * Origen navegador de una lista exacta configurada; determina contexto web o móvil navegador, no permisos.
  */
 export type BrowserOrigin = string;
+
+/**
+ * Origen exclusivo ADMIN_ORIGIN configurado; ausente solo en navegación same-origin comprobada si API y AdminWeb comparten origen.
+ */
+export type AdminCsrfBootstrapOrigin = string;
+
+/**
+ * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+ */
+export type AdminOrigin = string;
 
 export type MatchScore = MatchScoreRequest;
 
@@ -5631,3 +5747,570 @@ export type CreateSafetyReportResponses = {
 };
 
 export type CreateSafetyReportResponse = CreateSafetyReportResponses[keyof CreateSafetyReportResponses];
+
+export type GetAdminBrowserCsrfData = {
+    body?: never;
+    headers?: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; ausente solo en navegación same-origin comprobada si API y AdminWeb comparten origen.
+         */
+        Origin?: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/admin/auth/csrf';
+};
+
+export type GetAdminBrowserCsrfErrors = {
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type GetAdminBrowserCsrfError = GetAdminBrowserCsrfErrors[keyof GetAdminBrowserCsrfErrors];
+
+export type GetAdminBrowserCsrfResponses = {
+    /**
+     * Contexto CSRF administrativo disponible.
+     */
+    200: CsrfContext;
+};
+
+export type GetAdminBrowserCsrfResponse = GetAdminBrowserCsrfResponses[keyof GetAdminBrowserCsrfResponses];
+
+export type LoginAdminData = {
+    body: LoginRequestWritable;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/admin/auth/login';
+};
+
+export type LoginAdminErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type LoginAdminError = LoginAdminErrors[keyof LoginAdminErrors];
+
+export type LoginAdminResponses = {
+    /**
+     * Paso 1 verificado; desafío MFA emitido exclusivamente en cookie HttpOnly.
+     */
+    200: AdminChallengeResponse;
+};
+
+export type LoginAdminResponse = LoginAdminResponses[keyof LoginAdminResponses];
+
+export type VerifyAdminTotpData = {
+    body: AdminTotpCodeRequest;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/admin/auth/verify-totp';
+};
+
+export type VerifyAdminTotpErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type VerifyAdminTotpError = VerifyAdminTotpErrors[keyof VerifyAdminTotpErrors];
+
+export type VerifyAdminTotpResponses = {
+    /**
+     * Sesión administrativa activa (access en memoria, refresh en cookie HttpOnly aislada).
+     */
+    200: AdminBrowserSession;
+};
+
+export type VerifyAdminTotpResponse = VerifyAdminTotpResponses[keyof VerifyAdminTotpResponses];
+
+export type VerifyAdminRecoveryCodeData = {
+    body: AdminRecoveryCodeRequest;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/admin/auth/recovery-code';
+};
+
+export type VerifyAdminRecoveryCodeErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type VerifyAdminRecoveryCodeError = VerifyAdminRecoveryCodeErrors[keyof VerifyAdminRecoveryCodeErrors];
+
+export type VerifyAdminRecoveryCodeResponses = {
+    /**
+     * Sesión administrativa activa (access en memoria, refresh en cookie HttpOnly aislada).
+     */
+    200: AdminBrowserSession;
+};
+
+export type VerifyAdminRecoveryCodeResponse = VerifyAdminRecoveryCodeResponses[keyof VerifyAdminRecoveryCodeResponses];
+
+export type RefreshAdminSessionData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/admin/auth/refresh';
+};
+
+export type RefreshAdminSessionErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type RefreshAdminSessionError = RefreshAdminSessionErrors[keyof RefreshAdminSessionErrors];
+
+export type RefreshAdminSessionResponses = {
+    /**
+     * Sesión administrativa activa (access en memoria, refresh en cookie HttpOnly aislada).
+     */
+    200: AdminBrowserSession;
+};
+
+export type RefreshAdminSessionResponse = RefreshAdminSessionResponses[keyof RefreshAdminSessionResponses];
+
+export type GetAdminSessionData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/admin/auth/session';
+};
+
+export type GetAdminSessionErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type GetAdminSessionError = GetAdminSessionErrors[keyof GetAdminSessionErrors];
+
+export type GetAdminSessionResponses = {
+    /**
+     * Estado pasivo de la sesión administrativa activa.
+     */
+    200: AdminSessionView;
+};
+
+export type GetAdminSessionResponse = GetAdminSessionResponses[keyof GetAdminSessionResponses];
+
+export type ReauthenticateAdminData = {
+    body: AdminReauthenticateRequestWritable;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/admin/auth/reauthenticate';
+};
+
+export type ReauthenticateAdminErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type ReauthenticateAdminError = ReauthenticateAdminErrors[keyof ReauthenticateAdminErrors];
+
+export type ReauthenticateAdminResponses = {
+    /**
+     * Reautenticación reciente completada y marca recent_auth_at actualizada.
+     */
+    200: AdminReauthResponse;
+};
+
+export type ReauthenticateAdminResponse = ReauthenticateAdminResponses[keyof ReauthenticateAdminResponses];
+
+export type ChangeAdminPasswordData = {
+    body: ChangePasswordRequestWritable;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/admin/auth/change-password';
+};
+
+export type ChangeAdminPasswordErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type ChangeAdminPasswordError = ChangeAdminPasswordErrors[keyof ChangeAdminPasswordErrors];
+
+export type ChangeAdminPasswordResponses = {
+    /**
+     * Operación administrativa completada; familia de sesión revocada y cookies administrativas eliminadas.
+     */
+    204: void;
+};
+
+export type ChangeAdminPasswordResponse = ChangeAdminPasswordResponses[keyof ChangeAdminPasswordResponses];
+
+export type StartAdminTotpSetupData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/admin/auth/totp/setup/start';
+};
+
+export type StartAdminTotpSetupErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type StartAdminTotpSetupError = StartAdminTotpSetupErrors[keyof StartAdminTotpSetupErrors];
+
+export type StartAdminTotpSetupResponses = {
+    /**
+     * Nuevo factor TOTP pendiente listo para escanear/verificar en el autenticador.
+     */
+    200: AdminTotpSetupResponse;
+};
+
+export type StartAdminTotpSetupResponse = StartAdminTotpSetupResponses[keyof StartAdminTotpSetupResponses];
+
+export type ConfirmAdminTotpSetupData = {
+    body: AdminTotpCodeRequest;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/admin/auth/totp/setup/confirm';
+};
+
+export type ConfirmAdminTotpSetupErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * USERNAME_UNAVAILABLE; no devuelve ni permite consultar conflictos por correo.
+     */
+    409: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type ConfirmAdminTotpSetupError = ConfirmAdminTotpSetupErrors[keyof ConfirmAdminTotpSetupErrors];
+
+export type ConfirmAdminTotpSetupResponses = {
+    /**
+     * Nuevo autenticador TOTP activado y lote de 10 códigos de recuperación regenerado una sola vez.
+     */
+    200: AdminTotpRotatedResponse;
+};
+
+export type ConfirmAdminTotpSetupResponse = ConfirmAdminTotpSetupResponses[keyof ConfirmAdminTotpSetupResponses];
+
+export type RegenerateAdminRecoveryCodesData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/admin/auth/recovery-codes/regenerate';
+};
+
+export type RegenerateAdminRecoveryCodesErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type RegenerateAdminRecoveryCodesError = RegenerateAdminRecoveryCodesErrors[keyof RegenerateAdminRecoveryCodesErrors];
+
+export type RegenerateAdminRecoveryCodesResponses = {
+    /**
+     * Nuevo lote de 10 códigos de recuperación emitido una sola vez; anteriores revocados.
+     */
+    200: AdminRecoveryCodesResponse;
+};
+
+export type RegenerateAdminRecoveryCodesResponse = RegenerateAdminRecoveryCodesResponses[keyof RegenerateAdminRecoveryCodesResponses];
+
+export type LogoutAdminSessionData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/admin/auth/logout';
+};
+
+export type LogoutAdminSessionErrors = {
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type LogoutAdminSessionError = LogoutAdminSessionErrors[keyof LogoutAdminSessionErrors];
+
+export type LogoutAdminSessionResponses = {
+    /**
+     * Operación administrativa completada; familia de sesión revocada y cookies administrativas eliminadas.
+     */
+    204: void;
+};
+
+export type LogoutAdminSessionResponse = LogoutAdminSessionResponses[keyof LogoutAdminSessionResponses];
+
+export type LogoutAllAdminSessionsData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/admin/auth/logout-all';
+};
+
+export type LogoutAllAdminSessionsErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type LogoutAllAdminSessionsError = LogoutAllAdminSessionsErrors[keyof LogoutAllAdminSessionsErrors];
+
+export type LogoutAllAdminSessionsResponses = {
+    /**
+     * Operación administrativa completada; familia de sesión revocada y cookies administrativas eliminadas.
+     */
+    204: void;
+};
+
+export type LogoutAllAdminSessionsResponse = LogoutAllAdminSessionsResponses[keyof LogoutAllAdminSessionsResponses];
