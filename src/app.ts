@@ -24,6 +24,9 @@ import type { FriendsService } from './modules/friends/service/friends.js';
 import { friendsRoutes } from './modules/friends/routes/friends.js';
 import type { SafetyService } from './modules/safety/service/safety.js';
 import { blocksRoutes, reportsRoutes } from './modules/safety/routes/safety.js';
+import type { AdminAuthConfig } from './shared/config/admin-auth.js';
+import type { AdminAuthService } from './modules/admin/service/admin-auth.js';
+import { adminAuthRoutes } from './modules/admin/routes/admin-auth.js';
 
 // Una única API; cada módulo se habilita mediante composición explícita.
 export function createApp(
@@ -40,6 +43,10 @@ export function createApp(
     matches?: MatchesService;
     friends?: FriendsService;
     safety?: SafetyService;
+    adminAuth?: {
+      service: AdminAuthService;
+      config: AdminAuthConfig;
+    };
   },
 ) {
   const app = express();
@@ -55,6 +62,7 @@ export function createApp(
       '/api/v1/blocks',
       '/api/v1/invitations',
       '/api/v1/reports',
+      '/api/v1/admin',
     ],
     (_req, res, next) => {
       res.set('Cache-Control', 'no-store');
@@ -148,6 +156,12 @@ export function createApp(
     app.use(
       '/api/v1/reports',
       reportsRoutes(identity.safety, identity.sessions, identity.config),
+    );
+  }
+  if (identity?.adminAuth) {
+    app.use(
+      '/api/v1/admin/auth',
+      adminAuthRoutes(identity.adminAuth.service, identity.adminAuth.config),
     );
   }
   app.use(express.json({ limit: '64kb' }));

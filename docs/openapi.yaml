@@ -39,6 +39,8 @@ tags:
     description: Invitaciones personales a torneos enviadas por el organizador actual y bandeja de recibidas (RF-09).
   - name: Seguridad social
     description: Bloqueos bilaterales (RF-08B) y recepción segura de denuncias (RF-08C); gestión administrativa en Fase 10.
+  - name: Administración — Autenticación
+    description: Autenticación aislada del propietario en AdminWeb (Etapa 1, Fase 10 adelantada), TOTP RFC 6238, códigos de recuperación, reautenticación reciente y gestión de sesión única.
 security:
   - AccessToken: []
 paths:
@@ -3211,6 +3213,414 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /admin/auth/csrf:
+    get:
+      operationId: getAdminBrowserCsrf
+      tags: [Administración — Autenticación]
+      x-implementation-status: implemented
+      summary: Inicializar protección CSRF aislada de AdminWeb
+      description: |
+        Requiere exactamente ADMIN_ORIGIN configurado. Emite cookie HttpOnly
+        host-only fcmatch_admin_csrf (Path=/api/v1/admin, SameSite=Strict) y
+        devuelve la prueba firmada en JSON. No extiende inactividad ni crea sesión.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/AdminCsrfBootstrapOrigin'
+      responses:
+        '200':
+          description: Contexto CSRF administrativo disponible.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Set-Cookie:
+              $ref: '#/components/headers/AdminBrowserCookies'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CsrfContext'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/auth/login:
+    post:
+      operationId: loginAdmin
+      tags: [Administración — Autenticación]
+      x-implementation-status: implemented
+      summary: Paso 1 del acceso del propietario (correo y contraseña)
+      description: |
+        Valida credenciales del propietario y emite un desafío temporal de un solo
+        uso en cookie HttpOnly (fcmatch_admin_challenge, 5 min). Nunca crea sesión
+        ni entrega tokens de acceso sin completar el segundo factor.
+      security:
+        - AdminCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/AdminChallengeIssued'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/auth/verify-totp:
+    post:
+      operationId: verifyAdminTotp
+      tags: [Administración — Autenticación]
+      x-implementation-status: implemented
+      summary: Paso 2 del acceso del propietario mediante código TOTP (RFC 6238)
+      description: |
+        Consume atómicamente el desafío y el paso TOTP (monotónico, sin reuso),
+        revoca cualquier familia de sesión administrativa previa (sesión única
+        compatible con varias pestañas) y establece recent_auth_at (15 min).
+      security:
+        - AdminChallengeCookie: []
+          AdminCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminTotpCodeRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/AdminBrowserSession'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/auth/recovery-code:
+    post:
+      operationId: verifyAdminRecoveryCode
+      tags: [Administración — Autenticación]
+      x-implementation-status: implemented
+      summary: Paso 2 alternativo mediante código de recuperación de un solo uso
+      description: |
+        Consume atómicamente el desafío y un código de recuperación no usado,
+        revoca la familia de sesión administrativa anterior y emite sesión sin
+        marca de reautenticación reciente (recentAuthExpiresAt=null).
+      security:
+        - AdminChallengeCookie: []
+          AdminCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminRecoveryCodeRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/AdminBrowserSession'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/auth/refresh:
+    post:
+      operationId: refreshAdminSession
+      tags: [Administración — Autenticación]
+      x-implementation-status: implemented
+      summary: Rotar credencial de refresco administrativa sin extender inactividad
+      description: |
+        Rotación atómica sin gracia. Reutilizar un refresh consumido revoca toda
+        la familia y devuelve 401 ADMIN_SESSION_REVOKED. No extiende idle_expires_at
+        ni expires_at. Un 503 incluye rollbackConfirmed=true únicamente cuando hay
+        certeza de que no hubo COMMIT (fallo antes de COMMIT con ROLLBACK confirmado
+        o sin conexión a BD); un fallo durante COMMIT o corte ambiguo omite
+        rollbackConfirmed y no debe reintentarse automáticamente.
+      security:
+        - AdminRefreshCookie: []
+          AdminCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+      responses:
+        '200':
+          $ref: '#/components/responses/AdminBrowserSession'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/auth/session:
+    get:
+      operationId: getAdminSession
+      tags: [Administración — Autenticación]
+      x-implementation-status: implemented
+      summary: Consultar estado de la sesión administrativa activa (lectura pasiva)
+      description: |
+        Lectura pasiva verificada en PostgreSQL que no extiende el tiempo de
+        inactividad. Expone metadatos de vigencia, capacidades y conteo de códigos
+        de recuperación restantes sin secretos ni correo innecesario.
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminCsrfBootstrapOrigin'
+      responses:
+        '200':
+          $ref: '#/components/responses/AdminSessionView'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/auth/reauthenticate:
+    post:
+      operationId: reauthenticateAdmin
+      tags: [Administración — Autenticación]
+      x-implementation-status: implemented
+      summary: Reautenticación reciente obligatoria (step-up) para operaciones sensibles
+      description: |
+        Valida contraseña y código TOTP vigente (paso monotónico) bajo la sesión
+        activa, actualiza recent_auth_at (15 min) y devuelve nuevo access token.
+      security:
+        - AdminAccessToken: []
+          AdminCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminReauthenticateRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/AdminReauthResult'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/auth/change-password:
+    post:
+      operationId: changeAdminPassword
+      tags: [Administración — Autenticación]
+      x-implementation-status: implemented
+      summary: Cambiar contraseña del propietario y revocar todas las sesiones
+      description: |
+        Exige reautenticación reciente (403 ADMIN_REAUTH_REQUIRED si venció, sin
+        revocar sesión) y contraseña actual (422 INVALID_CURRENT_PASSWORD si no
+        coincide, sin revocar sesión). Al aplicarse revoca la familia activa,
+        desafíos y TOTP pendiente, limpia cookies y audita el evento.
+      security:
+        - AdminAccessToken: []
+          AdminCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+      responses:
+        '204':
+          $ref: '#/components/responses/AdminSessionsRevoked'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/auth/totp/setup/start:
+    post:
+      operationId: startAdminTotpSetup
+      tags: [Administración — Autenticación]
+      x-implementation-status: implemented
+      summary: Iniciar rotación voluntaria del autenticador TOTP
+      description: |
+        Exige reautenticación reciente. Crea un factor TOTP pendiente cifrado con
+        AES-256-GCM y devuelve URI otpauth y secreto manual una sola vez sin
+        desactivar el factor activo actual hasta confirmar el nuevo código.
+      security:
+        - AdminAccessToken: []
+          AdminCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+      responses:
+        '200':
+          $ref: '#/components/responses/AdminTotpSetup'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/auth/totp/setup/confirm:
+    post:
+      operationId: confirmAdminTotpSetup
+      tags: [Administración — Autenticación]
+      x-implementation-status: implemented
+      summary: Confirmar rotación voluntaria de TOTP con código del nuevo autenticador
+      description: |
+        Exige reautenticación reciente. Verifica el código del factor pendiente
+        (vigente hasta 15 min desde su creación), activa el nuevo factor, revoca
+        el anterior, regenera el lote de 10 códigos de recuperación y devuelve
+        los nuevos códigos una sola vez.
+      security:
+        - AdminAccessToken: []
+          AdminCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminTotpCodeRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/AdminTotpRotated'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/auth/totp/setup/cancel:
+    post:
+      operationId: cancelAdminTotpSetup
+      tags: [Administración — Autenticación]
+      x-implementation-status: implemented
+      summary: Cancelar rotación pendiente de autenticador TOTP
+      description: |
+        Idempotente bajo sesión administrativa activa y CSRF válido. Revoca
+        cualquier factor TOTP pendiente en PostgreSQL sin alterar el factor
+        activo vigente ni exigir reautenticación reciente.
+      security:
+        - AdminAccessToken: []
+          AdminCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+      responses:
+        '204':
+          description: Rotación pendiente cancelada o inexistente.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/auth/recovery-codes/regenerate:
+    post:
+      operationId: regenerateAdminRecoveryCodes
+      tags: [Administración — Autenticación]
+      x-implementation-status: implemented
+      summary: Regenerar lote de 10 códigos de recuperación de un solo uso
+      description: |
+        Exige reautenticación reciente. Revoca todos los códigos anteriores no
+        usados y emite 10 códigos nuevos mostrados una única vez.
+      security:
+        - AdminAccessToken: []
+          AdminCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+      responses:
+        '200':
+          $ref: '#/components/responses/AdminRecoveryCodesRegenerated'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /admin/auth/logout:
+    post:
+      operationId: logoutAdminSession
+      tags: [Administración — Autenticación]
+      x-implementation-status: implemented
+      summary: Cerrar sesión administrativa actual y limpiar cookies
+      description: Idempotente con contexto CSRF administrativo válido; no requiere reautenticación reciente.
+      security:
+        - AdminCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+      responses:
+        '204':
+          $ref: '#/components/responses/AdminSessionsRevoked'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/auth/logout-all:
+    post:
+      operationId: logoutAllAdminSessions
+      tags: [Administración — Autenticación]
+      x-implementation-status: implemented
+      summary: Revocar todas las sesiones y desafíos administrativos del propietario
+      description: No exige reautenticación reciente para permitir cortar incidentes inmediatamente.
+      security:
+        - AdminAccessToken: []
+          AdminCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+      responses:
+        '204':
+          $ref: '#/components/responses/AdminSessionsRevoked'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
 components:
   securitySchemes:
     AccessToken:
@@ -3233,6 +3643,26 @@ components:
       in: cookie
       name: fcmatch_refresh_mobile
       description: Misma protección, contexto independiente; no representa almacenamiento nativo.
+    AdminAccessToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access administrativo en memoria (10 min); firma ADMIN_JWT_SECRET, aud=fcmatch:admin_web, rol platform_owner y estado verificado en PostgreSQL.
+    AdminCsrf:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+      description: Prueba CSRF administrativa vinculada a fcmatch_admin_csrf y ADMIN_ORIGIN.
+    AdminRefreshCookie:
+      type: apiKey
+      in: cookie
+      name: fcmatch_admin_refresh
+      description: HttpOnly, host-only, SameSite=Strict, Path=/api/v1/admin/auth; Secure obligatorio fuera de loopback local.
+    AdminChallengeCookie:
+      type: apiKey
+      in: cookie
+      name: fcmatch_admin_challenge
+      description: Desafío MFA temporal de un solo uso (5 min), HttpOnly, host-only, SameSite=Strict, Path=/api/v1/admin/auth.
   parameters:
     MatchGroup:
       name: group
@@ -3323,6 +3753,22 @@ components:
       schema:
         type: string
         format: uri
+    AdminCsrfBootstrapOrigin:
+      name: Origin
+      in: header
+      required: false
+      description: Origen exclusivo ADMIN_ORIGIN configurado; ausente solo en navegación same-origin comprobada si API y AdminWeb comparten origen.
+      schema:
+        type: string
+        format: uri
+    AdminOrigin:
+      name: Origin
+      in: header
+      required: true
+      description: Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+      schema:
+        type: string
+        format: uri
   headers:
     NoStore:
       description: No conservar datos de identidad o URLs firmadas en cachés.
@@ -3335,6 +3781,12 @@ components:
         y contexto CSRF HttpOnly, host-only, SameSite=Strict y Secure en despliegue.
         Nombres separados por cliente; eliminar con los mismos atributos y Max-Age=0.
         Excepción Secure solo para desarrollo explícito en loopback HTTP.
+      schema:
+        type: string
+    AdminBrowserCookies:
+      description: |
+        Cookies exclusivas de AdminWeb (fcmatch_admin_csrf, fcmatch_admin_refresh,
+        fcmatch_admin_challenge), HttpOnly, host-only, SameSite=Strict y Secure en HTTPS.
       schema:
         type: string
     RetryAfter:
@@ -3612,6 +4064,80 @@ components:
           $ref: '#/components/headers/NoStore'
         Set-Cookie:
           $ref: '#/components/headers/BrowserCookies'
+    AdminSessionsRevoked:
+      description: Operación administrativa completada; familia de sesión revocada y cookies administrativas eliminadas.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        Set-Cookie:
+          $ref: '#/components/headers/AdminBrowserCookies'
+    AdminChallengeIssued:
+      description: Paso 1 verificado; desafío MFA emitido exclusivamente en cookie HttpOnly.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        Set-Cookie:
+          $ref: '#/components/headers/AdminBrowserCookies'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AdminChallengeResponse'
+    AdminBrowserSession:
+      description: Sesión administrativa activa (access en memoria, refresh en cookie HttpOnly aislada).
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        Set-Cookie:
+          $ref: '#/components/headers/AdminBrowserCookies'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AdminBrowserSession'
+    AdminSessionView:
+      description: Estado pasivo de la sesión administrativa activa.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AdminSessionView'
+    AdminReauthResult:
+      description: Reautenticación reciente completada y marca recent_auth_at actualizada.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AdminReauthResponse'
+    AdminTotpSetup:
+      description: Nuevo factor TOTP pendiente listo para escanear/verificar en el autenticador.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AdminTotpSetupResponse'
+    AdminTotpRotated:
+      description: Nuevo autenticador TOTP activado y lote de 10 códigos de recuperación regenerado una sola vez.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AdminTotpRotatedResponse'
+    AdminRecoveryCodesRegenerated:
+      description: Nuevo lote de 10 códigos de recuperación emitido una sola vez; anteriores revocados.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AdminRecoveryCodesResponse'
     BrowserSession:
       description: Access temporal en JSON; refresh únicamente en cookie HttpOnly.
       headers:
@@ -5523,3 +6049,239 @@ components:
         createdAt:
           type: string
           format: date-time
+    AdminTotpCodeRequest:
+      type: object
+      additionalProperties: false
+      required: [code]
+      properties:
+        code:
+          type: string
+          pattern: '^[0-9]{6}$'
+          writeOnly: true
+          description: Código TOTP de 6 dígitos (preservar ceros iniciales).
+    AdminRecoveryCodeRequest:
+      type: object
+      additionalProperties: false
+      required: [code]
+      properties:
+        code:
+          type: string
+          minLength: 16
+          maxLength: 32
+          pattern: '^[0-9A-Za-z\s-]+$'
+          writeOnly: true
+          description: Código de recuperación de un solo uso (16 caracteres Base32).
+    AdminReauthenticateRequest:
+      type: object
+      additionalProperties: false
+      required: [password, totpCode]
+      properties:
+        password:
+          $ref: '#/components/schemas/CurrentPassword'
+        totpCode:
+          type: string
+          pattern: '^[0-9]{6}$'
+          writeOnly: true
+    AdminChallengeResponse:
+      type: object
+      additionalProperties: false
+      required: [mfaRequired, challengeExpiresAt, mfaMethods]
+      properties:
+        mfaRequired:
+          type: boolean
+          const: true
+        challengeExpiresAt:
+          type: string
+          format: date-time
+        mfaMethods:
+          type: array
+          minItems: 1
+          maxItems: 2
+          items:
+            type: string
+            enum: [totp, recovery_code]
+    AdminBrowserSession:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          accessToken,
+          tokenType,
+          expiresIn,
+          sessionExpiresAt,
+          idleExpiresAt,
+          recentAuthExpiresAt,
+          csrfToken,
+          csrfExpiresAt,
+        ]
+      properties:
+        accessToken:
+          type: string
+          minLength: 20
+        tokenType:
+          type: string
+          const: Bearer
+        expiresIn:
+          type: integer
+          minimum: 1
+          maximum: 600
+        sessionExpiresAt:
+          type: string
+          format: date-time
+        idleExpiresAt:
+          type: string
+          format: date-time
+        recentAuthExpiresAt:
+          type: [string, 'null']
+          format: date-time
+        remainingRecoveryCodes:
+          type: integer
+          minimum: 0
+          maximum: 10
+        csrfToken:
+          type: string
+          minLength: 43
+        csrfExpiresAt:
+          type: string
+          format: date-time
+    AdminSessionView:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          admin,
+          sessionExpiresAt,
+          idleExpiresAt,
+          recentAuthExpiresAt,
+          authMethod,
+          totpConfigured,
+          remainingRecoveryCodes,
+          capabilities,
+        ]
+      properties:
+        admin:
+          type: object
+          additionalProperties: false
+          required: [id, displayName, role]
+          properties:
+            id:
+              type: string
+              format: uuid
+            displayName:
+              type: string
+              minLength: 2
+              maxLength: 100
+            role:
+              type: string
+              const: platform_owner
+        sessionExpiresAt:
+          type: string
+          format: date-time
+        idleExpiresAt:
+          type: string
+          format: date-time
+        recentAuthExpiresAt:
+          type: [string, 'null']
+          format: date-time
+        authMethod:
+          type: string
+          enum: [totp, recovery_code]
+        totpConfigured:
+          type: boolean
+        remainingRecoveryCodes:
+          type: integer
+          minimum: 0
+          maximum: 10
+        capabilities:
+          type: array
+          items:
+            type: string
+    AdminReauthResponse:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          accessToken,
+          tokenType,
+          expiresIn,
+          sessionExpiresAt,
+          idleExpiresAt,
+          recentAuthExpiresAt,
+        ]
+      properties:
+        accessToken:
+          type: string
+          minLength: 20
+        tokenType:
+          type: string
+          const: Bearer
+        expiresIn:
+          type: integer
+          minimum: 1
+          maximum: 600
+        sessionExpiresAt:
+          type: string
+          format: date-time
+        idleExpiresAt:
+          type: string
+          format: date-time
+        recentAuthExpiresAt:
+          type: [string, 'null']
+          format: date-time
+    AdminTotpSetupResponse:
+      type: object
+      additionalProperties: false
+      required: [otpauthUri, manualSecret, digits, periodSeconds, algorithm]
+      properties:
+        otpauthUri:
+          type: string
+          minLength: 20
+        manualSecret:
+          type: string
+          minLength: 16
+        digits:
+          type: integer
+          const: 6
+        periodSeconds:
+          type: integer
+          const: 30
+        algorithm:
+          type: string
+          const: SHA1
+    AdminTotpRotatedResponse:
+      type: object
+      additionalProperties: false
+      required: [totpConfigured, recoveryCodes, remainingRecoveryCodes]
+      properties:
+        totpConfigured:
+          type: boolean
+          const: true
+        recoveryCodes:
+          type: array
+          minItems: 10
+          maxItems: 10
+          items:
+            type: string
+            minLength: 16
+            maxLength: 24
+        remainingRecoveryCodes:
+          type: integer
+          minimum: 0
+          maximum: 10
+    AdminRecoveryCodesResponse:
+      type: object
+      additionalProperties: false
+      required: [recoveryCodes, remainingRecoveryCodes]
+      properties:
+        recoveryCodes:
+          type: array
+          minItems: 10
+          maxItems: 10
+          items:
+            type: string
+            minLength: 16
+            maxLength: 24
+        remainingRecoveryCodes:
+          type: integer
+          minimum: 0
+          maximum: 10
