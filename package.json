@@ -22,6 +22,8 @@
     "test:integration": "node --env-file=.env --import tsx --test --test-concurrency=1 tests/integration/*.test.ts",
     "test:notifications-fixture": "node --env-file=.env --import tsx --test tests/acceptance/notifications-browser-fixture.test.ts",
     "db:migrate": "node --env-file=.env --import tsx scripts/migrate.ts",
+    "admin:provision": "node --env-file=.env --import tsx scripts/admin-cli.ts provision",
+    "admin:recover": "node --env-file=.env --import tsx scripts/admin-cli.ts recover",
     "infra:mail": "node --import tsx scripts/mail-local.ts",
     "infra:check": "node --env-file=.env --import tsx scripts/check-connections.ts",
     "api:lint": "redocly lint docs/openapi.yaml",
