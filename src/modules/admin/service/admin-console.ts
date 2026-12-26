@@ -680,6 +680,9 @@ export class AdminConsoleService {
       tournamentName: row.tournamentName,
       status: row.status,
       leg: row.leg,
+      phase: row.phase,
+      roundNumber: row.roundNumber,
+      groupNumber: row.groupNumber,
       homeUser,
       awayUser,
       confirmedHomeScore: row.confirmedHomeScore,
@@ -716,6 +719,8 @@ export class AdminConsoleService {
           adminId: owner.id,
           tournamentId,
           status: query.status,
+          phase: query.phase,
+          round: query.round ?? null,
           sortDir: 'desc',
         };
         const afterCursor = query.cursor
@@ -731,6 +736,8 @@ export class AdminConsoleService {
         const { rows, total } = await this.repo.listMatches(client, {
           tournamentId,
           status: query.status,
+          phase: query.phase,
+          ...(query.round !== undefined ? { round: query.round } : {}),
           sortDir: 'desc',
           limit,
           ...(page !== null ? { page } : {}),

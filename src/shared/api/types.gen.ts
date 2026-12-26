@@ -1293,6 +1293,9 @@ export type AdminMatchItem = {
     tournamentName: string | null;
     status: 'blocked' | 'pending' | 'reported' | 'confirmed' | 'disputed' | 'cancelled' | 'wo';
     leg: number;
+    phase?: 'regular' | 'knockout' | null;
+    roundNumber?: number | null;
+    groupNumber?: number | null;
     homeUser: AdminUserSummaryRef | null;
     awayUser: AdminUserSummaryRef | null;
     confirmedHomeScore: number | null;
@@ -1323,6 +1326,9 @@ export type AdminMatchDetail = {
     tournamentStatus: 'draft' | 'open' | 'in_progress' | 'finished' | 'cancelled';
     status: 'blocked' | 'pending' | 'reported' | 'confirmed' | 'disputed' | 'cancelled' | 'wo';
     leg: number;
+    phase?: 'regular' | 'knockout' | null;
+    roundNumber?: number | null;
+    groupNumber?: number | null;
     homeUser: AdminUserSummaryRef | null;
     awayUser: AdminUserSummaryRef | null;
     confirmedHomeScore: number | null;
@@ -7658,6 +7664,11 @@ export type ListAdminTournamentMatchesData = {
          */
         cursor?: string;
         status?: 'all' | 'blocked' | 'pending' | 'reported' | 'confirmed' | 'disputed' | 'cancelled' | 'wo';
+        phase?: 'all' | 'regular' | 'knockout';
+        /**
+         * Número de jornada regular o ronda eliminatoria (1 a 20).
+         */
+        round?: number;
     };
     url: '/admin/tournaments/{id}/matches';
 };

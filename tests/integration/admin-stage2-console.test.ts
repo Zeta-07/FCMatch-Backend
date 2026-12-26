@@ -739,6 +739,20 @@ test('Etapa 2: paginación por página y continuación por cursor HMAC (D6), pri
   assert.equal(disputed.body.total, 1);
   assert.equal(disputed.body.items[0].tournamentId, liveTid);
   assert.equal(disputed.body.items[0].hasActiveDispute, true);
+  assert.equal(disputed.body.items[0].phase, 'knockout');
+  assert.equal(disputed.body.items[0].roundNumber, 1);
+
+  // Filtro de partidos del torneo por estado, fase y ronda en Backend
+  const tMatchesHit = await client.get(
+    `/tournaments/${liveTid}/matches?status=disputed&phase=knockout&round=1`,
+  );
+  assert.equal(tMatchesHit.status, 200);
+  assert.equal(tMatchesHit.body.total, 1);
+  const tMatchesMiss = await client.get(
+    `/tournaments/${liveTid}/matches?status=disputed&phase=regular`,
+  );
+  assert.equal(tMatchesMiss.status, 200);
+  assert.equal(tMatchesMiss.body.total, 0);
 
   // Sistema muestra señales honestas y jobs de competition_job_runs
   const sys = await client.get('/system');

@@ -122,6 +122,9 @@ export interface AdminMatchRow {
     | 'cancelled'
     | 'wo';
   readonly leg: number;
+  readonly phase: 'regular' | 'knockout';
+  readonly roundNumber: number | null;
+  readonly groupNumber: number | null;
   readonly homeUserId: string | null;
   readonly homePublicId: string | null;
   readonly homePublicNumber: string | null;
@@ -777,6 +780,8 @@ export class AdminReadRepository {
         | 'disputed'
         | 'cancelled'
         | 'wo';
+      phase?: 'all' | 'regular' | 'knockout';
+      round?: number;
       q?: string;
       sortDir: 'asc' | 'desc';
       limit: number;
@@ -794,6 +799,17 @@ export class AdminReadRepository {
     if (filter.status !== 'all') {
       baseValues.push(filter.status);
       basePredicates.push(`m.status = $${baseValues.length}`);
+    }
+    if (filter.phase === 'regular') {
+      basePredicates.push(`m.regular_round_id IS NOT NULL`);
+    } else if (filter.phase === 'knockout') {
+      basePredicates.push(`m.tie_id IS NOT NULL`);
+    }
+    if (filter.round !== undefined) {
+      baseValues.push(filter.round);
+      basePredicates.push(
+        `COALESCE(rr.number, kr.number) = $${baseValues.length}`,
+      );
     }
     if (filter.q) {
       baseValues.push(`%${escapeLikePrefix(filter.q.toLowerCase())}%`);
@@ -814,6 +830,9 @@ export class AdminReadRepository {
         `SELECT count(*)::text AS count
          FROM fcmatch.matches m
          JOIN fcmatch.tournaments t ON t.id = m.tournament_id
+         LEFT JOIN fcmatch.rounds rr ON rr.id = m.regular_round_id
+         LEFT JOIN fcmatch.ties ti ON ti.id = m.tie_id
+         LEFT JOIN fcmatch.rounds kr ON kr.id = ti.round_id
          LEFT JOIN fcmatch.users uh ON uh.id = m.home_id
          LEFT JOIN fcmatch.users ua ON ua.id = m.away_id
          ${baseWhere}`,
@@ -856,6 +875,9 @@ export class AdminReadRepository {
          t.name AS "tournamentName",
          m.status,
          m.leg,
+         CASE WHEN m.regular_round_id IS NOT NULL THEN 'regular' ELSE 'knockout' END AS "phase",
+         COALESCE(rr.number, kr.number) AS "roundNumber",
+         g.number AS "groupNumber",
          uh.id AS "homeUserId",
          uh.public_id AS "homePublicId",
          uh.public_number::text AS "homePublicNumber",
@@ -876,6 +898,10 @@ export class AdminReadRepository {
          to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"
        FROM fcmatch.matches m
        JOIN fcmatch.tournaments t ON t.id = m.tournament_id
+       LEFT JOIN fcmatch.rounds rr ON rr.id = m.regular_round_id
+       LEFT JOIN fcmatch.groups g ON g.id = m.group_id
+       LEFT JOIN fcmatch.ties ti ON ti.id = m.tie_id
+       LEFT JOIN fcmatch.rounds kr ON kr.id = ti.round_id
        LEFT JOIN fcmatch.users uh ON uh.id = m.home_id
        LEFT JOIN fcmatch.users ua ON ua.id = m.away_id
        LEFT JOIN LATERAL (
@@ -907,6 +933,9 @@ export class AdminReadRepository {
          t.status AS "tournamentStatus",
          m.status,
          m.leg,
+         CASE WHEN m.regular_round_id IS NOT NULL THEN 'regular' ELSE 'knockout' END AS "phase",
+         COALESCE(rr.number, kr.number) AS "roundNumber",
+         g.number AS "groupNumber",
          uh.id AS "homeUserId",
          uh.public_id AS "homePublicId",
          uh.public_number::text AS "homePublicNumber",
@@ -935,6 +964,10 @@ export class AdminReadRepository {
          to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"
        FROM fcmatch.matches m
        JOIN fcmatch.tournaments t ON t.id = m.tournament_id
+       LEFT JOIN fcmatch.rounds rr ON rr.id = m.regular_round_id
+       LEFT JOIN fcmatch.groups g ON g.id = m.group_id
+       LEFT JOIN fcmatch.ties ti ON ti.id = m.tie_id
+       LEFT JOIN fcmatch.rounds kr ON kr.id = ti.round_id
        LEFT JOIN fcmatch.users uh ON uh.id = m.home_id
        LEFT JOIN fcmatch.users ua ON ua.id = m.away_id
        LEFT JOIN LATERAL (

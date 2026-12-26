@@ -4265,6 +4265,19 @@ paths:
                 wo,
               ]
             default: all
+        - name: phase
+          in: query
+          schema:
+            type: string
+            enum: [all, regular, knockout]
+            default: all
+        - name: round
+          in: query
+          description: Número de jornada regular o ronda eliminatoria (1 a 20).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
       responses:
         '200':
           description: Partidos del torneo en solo lectura distinguiendo marcador reportado y confirmado.
@@ -8275,6 +8288,17 @@ components:
         leg:
           type: integer
           minimum: 1
+        phase:
+          type: [string, 'null']
+          enum: [regular, knockout, null]
+        roundNumber:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 20
+        groupNumber:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 8
         homeUser:
           oneOf:
             - $ref: '#/components/schemas/AdminUserSummaryRef'
@@ -8376,6 +8400,17 @@ components:
         leg:
           type: integer
           minimum: 1
+        phase:
+          type: [string, 'null']
+          enum: [regular, knockout, null]
+        roundNumber:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 20
+        groupNumber:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 8
         homeUser:
           oneOf:
             - $ref: '#/components/schemas/AdminUserSummaryRef'

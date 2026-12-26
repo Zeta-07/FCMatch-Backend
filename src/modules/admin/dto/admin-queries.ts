@@ -251,6 +251,8 @@ export const listAdminTournamentMatchesQuery = z
         'wo',
       ])
       .default('all'),
+    phase: z.enum(['all', 'regular', 'knockout']).default('all'),
+    round: intParam(1, 20, 'La jornada o ronda').optional(),
   })
   .superRefine(refinePaginationAndDates);
 

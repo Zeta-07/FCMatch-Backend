@@ -7,6 +7,8 @@ import {
   formatCaseRef,
   listAdminAuditQuery,
   listAdminCasesQuery,
+  listAdminNotificationsQuery,
+  listAdminTournamentMatchesQuery,
   listAdminUsersQuery,
   opaqueReporterRef,
   parseCaseNumberQuery,
@@ -129,5 +131,37 @@ test('admin-queries: cursor HMAC ligado a dominio y filtros rechaza alteración 
         keySchema,
       ),
     ApiError,
+  );
+});
+
+test('admin-queries: filtros de partidos por fase/jornada, auditoría por acción/recurso y avisos por tipo', () => {
+  const mOk = listAdminTournamentMatchesQuery.safeParse({
+    status: 'disputed',
+    phase: 'knockout',
+    round: '2',
+  });
+  assert.equal(mOk.success, true);
+  assert.equal(
+    listAdminTournamentMatchesQuery.safeParse({ phase: 'invalid' }).success,
+    false,
+  );
+  assert.equal(
+    listAdminTournamentMatchesQuery.safeParse({ round: '21' }).success,
+    false,
+  );
+
+  assert.equal(
+    listAdminAuditQuery.safeParse({
+      action: 'safety_case_closed',
+      resourceType: 'safety_case',
+    }).success,
+    true,
+  );
+  assert.equal(
+    listAdminNotificationsQuery.safeParse({
+      filter: 'unread',
+      type: 'safety_report_received',
+    }).success,
+    true,
   );
 });
