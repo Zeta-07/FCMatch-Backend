@@ -27,6 +27,10 @@ import { blocksRoutes, reportsRoutes } from './modules/safety/routes/safety.js';
 import type { AdminAuthConfig } from './shared/config/admin-auth.js';
 import type { AdminAuthService } from './modules/admin/service/admin-auth.js';
 import { adminAuthRoutes } from './modules/admin/routes/admin-auth.js';
+import type { AdminCasesService } from './modules/admin/service/admin-cases.js';
+import type { AdminConsoleService } from './modules/admin/service/admin-console.js';
+import type { AdminNotificationsService } from './modules/admin/service/admin-notifications.js';
+import { adminConsoleRoutes } from './modules/admin/routes/admin-console.js';
 
 // Una única API; cada módulo se habilita mediante composición explícita.
 export function createApp(
@@ -46,6 +50,9 @@ export function createApp(
     adminAuth?: {
       service: AdminAuthService;
       config: AdminAuthConfig;
+      console?: AdminConsoleService;
+      cases?: AdminCasesService;
+      notifications?: AdminNotificationsService;
     };
   },
 ) {
@@ -163,6 +170,22 @@ export function createApp(
       '/api/v1/admin/auth',
       adminAuthRoutes(identity.adminAuth.service, identity.adminAuth.config),
     );
+    if (
+      identity.adminAuth.console &&
+      identity.adminAuth.cases &&
+      identity.adminAuth.notifications
+    ) {
+      app.use(
+        '/api/v1/admin',
+        adminConsoleRoutes(
+          identity.adminAuth.service,
+          identity.adminAuth.console,
+          identity.adminAuth.cases,
+          identity.adminAuth.notifications,
+          identity.adminAuth.config,
+        ),
+      );
+    }
   }
   app.use(express.json({ limit: '64kb' }));
   app.get('/api/v1/health', async (_req, res) => {

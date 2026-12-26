@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { PoolClient } from 'pg';
 import { ApiError } from '../../../shared/errors/api-error.js';
 import type { SocialLimitsConfig } from '../../../shared/config/social.js';
 import type { BrowserContext } from '../../../shared/types/browser-context.js';
@@ -25,6 +26,21 @@ export type SafetyReportReceipt = {
   createdAt: string;
 };
 
+export interface SafetyReportProjectionPort {
+  projectFromSafetyReportInTx(
+    client: PoolClient,
+    report: {
+      readonly id: string;
+      readonly targetType: CreateSafetyReportInput['targetType'];
+      readonly category: CreateSafetyReportInput['category'];
+      readonly reportedUserId: string | null;
+      readonly tournamentId: string | null;
+      readonly matchId: string | null;
+      readonly createdAt: string;
+    },
+  ): Promise<void>;
+}
+
 function contentVersionHash(payload: Record<string, unknown>): string {
   return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }
@@ -41,6 +57,7 @@ export class SafetyService {
     private readonly limits: SocialLimitsConfig,
     private readonly tournaments?: TournamentsService,
     private readonly matches?: MatchesService,
+    private readonly adminProjector?: SafetyReportProjectionPort,
   ) {}
 
   async listBlocks(
@@ -298,6 +315,17 @@ export class SafetyService {
           detail: input.detail ?? null,
           contextSnapshot,
         });
+        if (this.adminProjector) {
+          await this.adminProjector.projectFromSafetyReportInTx(client, {
+            id: created.id,
+            targetType: input.targetType,
+            category: input.category,
+            reportedUserId,
+            tournamentId,
+            matchId,
+            createdAt: created.created_at.toISOString(),
+          });
+        }
         return {
           id: created.id,
           status: created.status,
