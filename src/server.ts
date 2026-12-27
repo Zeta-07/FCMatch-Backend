@@ -35,6 +35,12 @@ import { AdminAuditService } from './modules/admin/service/admin-audit.js';
 import { AdminAuthRepository } from './modules/admin/repository/admin-auth.js';
 import { AdminAuthService } from './modules/admin/service/admin-auth.js';
 import { AdminAccessTokens } from './modules/admin/service/admin-access-token.js';
+import { AdminNotificationsRepository } from './modules/admin/repository/admin-notifications.js';
+import { AdminNotificationsService } from './modules/admin/service/admin-notifications.js';
+import { AdminCasesRepository } from './modules/admin/repository/admin-cases.js';
+import { AdminCasesService } from './modules/admin/service/admin-cases.js';
+import { AdminReadRepository } from './modules/admin/repository/admin-read.js';
+import { AdminConsoleService } from './modules/admin/service/admin-console.js';
 import { scheduleAdminAuthCleanup } from './jobs/admin-auth.js';
 
 const config = loadConfig();
@@ -115,6 +121,54 @@ const invitations = new TournamentInvitationsService(
   storage,
   socialLimits,
 );
+const adminAuditService = new AdminAuditService(
+  new AdminAuditRepository(database),
+);
+const adminNotificationsRepo = new AdminNotificationsRepository();
+const adminCasesRepo = new AdminCasesRepository(
+  database,
+  adminNotificationsRepo,
+);
+const adminAuth = adminAuthConfig
+  ? (() => {
+      const authService = new AdminAuthService(
+        new AdminAuthRepository(database),
+        adminAuditService,
+        passwords,
+        new AdminAccessTokens(
+          adminAuthConfig.jwtSecret,
+          adminAuthConfig.apiOrigin,
+        ),
+        adminAuthConfig,
+      );
+      const cases = new AdminCasesService(
+        adminCasesRepo,
+        authService,
+        adminAuditService,
+        adminAuthConfig,
+        storage,
+      );
+      const notifications = new AdminNotificationsService(
+        adminNotificationsRepo,
+        authService,
+        adminAuthConfig,
+      );
+      const consoleService = new AdminConsoleService(
+        new AdminReadRepository(),
+        authService,
+        adminAuthConfig,
+        config,
+        storage,
+      );
+      return {
+        config: adminAuthConfig,
+        service: authService,
+        cases,
+        notifications,
+        console: consoleService,
+      };
+    })()
+  : undefined;
 const safety = new SafetyService(
   new SafetyRepository(),
   sessions,
@@ -123,25 +177,11 @@ const safety = new SafetyService(
   socialLimits,
   tournaments,
   matches,
+  adminAuth?.cases,
 );
 const stopCompetitionJobs = scheduleCompetitionJobs(matches);
-const adminAuth = adminAuthConfig
-  ? {
-      config: adminAuthConfig,
-      service: new AdminAuthService(
-        new AdminAuthRepository(database),
-        new AdminAuditService(new AdminAuditRepository(database)),
-        passwords,
-        new AdminAccessTokens(
-          adminAuthConfig.jwtSecret,
-          adminAuthConfig.apiOrigin,
-        ),
-        adminAuthConfig,
-      ),
-    }
-  : undefined;
 const stopAdminAuthCleanup = adminAuth
-  ? scheduleAdminAuthCleanup(adminAuth.service)
+  ? scheduleAdminAuthCleanup(adminAuth.service, 300_000, adminAuth.cases)
   : undefined;
 const server = createApp(config, database, {
   service,

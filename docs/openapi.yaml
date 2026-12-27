@@ -41,6 +41,14 @@ tags:
     description: Bloqueos bilaterales (RF-08B) y recepción segura de denuncias (RF-08C); gestión administrativa en Fase 10.
   - name: Administración — Autenticación
     description: Autenticación aislada del propietario en AdminWeb (Etapa 1, Fase 10 adelantada), TOTP RFC 6238, códigos de recuperación, reautenticación reciente y gestión de sesión única.
+  - name: Administración — Tablero y Sistema
+    description: Indicadores operativos autorizados y diagnóstico verídico de servicios de plataforma en solo lectura.
+  - name: Administración — Expedientes
+    description: Proyección y gestión de denuncias de seguridad (Recibida, En revisión, Cerrada y reapertura motivada) con historial inmutable.
+  - name: Administración — Consultas
+    description: Supervisión en solo lectura de usuarios, torneos y partidos sin permisos deportivos ni exposición de correos.
+  - name: Administración — Auditoría y Avisos
+    description: Historial administrativo por cursor HMAC y bandeja privada de avisos del propietario con secuencia serializada.
 security:
   - AccessToken: []
 paths:
@@ -3621,6 +3629,1070 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+  /admin/dashboard:
+    get:
+      operationId: getAdminDashboard
+      tags: [Administración — Tablero y Sistema]
+      x-implementation-status: implemented
+      summary: Obtener indicadores operativos autorizados del tablero administrativo
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+      responses:
+        '200':
+          description: Recuentos reales calculados en Backend y alineados a los filtros de consulta.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminDashboardResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/system:
+    get:
+      operationId: getAdminSystemStatus
+      tags: [Administración — Tablero y Sistema]
+      x-implementation-status: implemented
+      summary: Consultar estado verídico de servicios y últimas ejecuciones de tareas programadas
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+      responses:
+        '200':
+          description: Estado verídico por servicio sin credenciales, endpoints ni trazas.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSystemStatusResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/reports:
+    get:
+      operationId: listAdminSafetyCases
+      tags: [Administración — Expedientes]
+      x-implementation-status: implemented
+      summary: Listar expedientes de denuncias con paginación por página o cursor desde Backend
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminPage'
+        - $ref: '#/components/parameters/AdminLimit'
+        - $ref: '#/components/parameters/AdminCursor'
+        - name: q
+          in: query
+          description: Referencia del expediente (p. ej. D-1001 o 1001).
+          schema:
+            type: string
+            maxLength: 80
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [all, open, received, in_review, closed]
+            default: all
+        - name: category
+          in: query
+          schema:
+            $ref: '#/components/schemas/SafetyReportCategory'
+        - name: targetType
+          in: query
+          schema:
+            $ref: '#/components/schemas/SafetyReportTargetType'
+        - name: from
+          in: query
+          description: Inicio inclusivo del rango en ISO 8601 UTC.
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          description: Fin exclusivo del rango en ISO 8601 UTC (ventana máxima 366 días).
+          schema:
+            type: string
+            format: date-time
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [createdAt, lastTransitionAt]
+            default: createdAt
+        - name: sortDir
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+      responses:
+        '200':
+          description: Ventana paginada de expedientes sin identidad de denunciante ni correos.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSafetyCasePage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/reports/{id}:
+    get:
+      operationId: getAdminSafetyCase
+      tags: [Administración — Expedientes]
+      x-implementation-status: implemented
+      summary: Consultar detalle del expediente con snapshot inmutable y referencia opaca del denunciante
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminResourceId'
+      responses:
+        '200':
+          description: Ficha completa del expediente sin correos, claves de almacenamiento ni identidad directa del denunciante.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSafetyCaseDetail'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/reports/{id}/history:
+    get:
+      operationId: listAdminSafetyCaseHistory
+      tags: [Administración — Expedientes]
+      x-implementation-status: implemented
+      summary: Listar historial inmutable de transiciones de un expediente mediante cursor HMAC
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminResourceId'
+        - $ref: '#/components/parameters/AdminLimit'
+        - $ref: '#/components/parameters/AdminCursor'
+      responses:
+        '200':
+          description: Historial acumulativo ordenado cronológicamente descendente.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSafetyCaseHistoryPage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/reports/{id}/start-review:
+    post:
+      operationId: startAdminSafetyCaseReview
+      tags: [Administración — Expedientes]
+      x-implementation-status: implemented
+      summary: Pasar un expediente de Recibida a En revisión con control optimista de versión
+      security:
+        - AdminAccessToken: []
+          AdminCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminResourceId'
+        - $ref: '#/components/parameters/AdminIfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminCaseStartReviewRequest'
+      responses:
+        '200':
+          description: Expediente actualizado a En revisión y auditado atómicamente.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSafetyCaseDetail'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/AdminUnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/reports/{id}/close:
+    post:
+      operationId: closeAdminSafetyCase
+      tags: [Administración — Expedientes]
+      x-implementation-status: implemented
+      summary: Cerrar un expediente en revisión registrando resultado y motivo obligatorio
+      security:
+        - AdminAccessToken: []
+          AdminCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminResourceId'
+        - $ref: '#/components/parameters/AdminIfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminCaseCloseRequest'
+      responses:
+        '200':
+          description: Expediente cerrado y auditado atómicamente.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSafetyCaseDetail'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/AdminUnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/reports/{id}/reopen:
+    post:
+      operationId: reopenAdminSafetyCase
+      tags: [Administración — Expedientes]
+      x-implementation-status: implemented
+      summary: Reabrir un expediente cerrado registrando motivo obligatorio
+      security:
+        - AdminAccessToken: []
+          AdminCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminResourceId'
+        - $ref: '#/components/parameters/AdminIfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminCaseReopenRequest'
+      responses:
+        '200':
+          description: Expediente reabierto a En revisión y auditado atómicamente.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSafetyCaseDetail'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/AdminUnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/users:
+    get:
+      operationId: listAdminUsers
+      tags: [Administración — Consultas]
+      x-implementation-status: implemented
+      summary: Listar usuarios en solo lectura con búsqueda, filtro, orden y paginación desde Backend
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminPage'
+        - $ref: '#/components/parameters/AdminLimit'
+        - $ref: '#/components/parameters/AdminCursor'
+        - name: q
+          in: query
+          description: Prefijo de username (mínimo 2 caracteres) o ID público de 8 dígitos.
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 80
+        - name: accountStatus
+          in: query
+          schema:
+            type: string
+            enum: [all, active, email_unverified]
+            default: all
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [createdAt, username]
+            default: createdAt
+        - name: sortDir
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+      responses:
+        '200':
+          description: Ventana paginada de usuarios sin exposición de correo electrónico.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserPage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/users/{id}:
+    get:
+      operationId: getAdminUser
+      tags: [Administración — Consultas]
+      x-implementation-status: implemented
+      summary: Consultar ficha administrativa de usuario en solo lectura sin correo electrónico
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminResourceId'
+      responses:
+        '200':
+          description: Ficha de usuario en solo lectura.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserDetail'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/users/{id}/reports:
+    get:
+      operationId: listAdminUserReports
+      tags: [Administración — Consultas]
+      x-implementation-status: implemented
+      summary: Listar expedientes relacionados a un usuario mediante página o cursor
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminResourceId'
+        - $ref: '#/components/parameters/AdminPage'
+        - $ref: '#/components/parameters/AdminSublistLimit'
+        - $ref: '#/components/parameters/AdminCursor'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [all, open, received, in_review, closed]
+            default: all
+      responses:
+        '200':
+          description: Expedientes asociados al usuario denunciado.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSafetyCasePage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/users/{id}/tournaments:
+    get:
+      operationId: listAdminUserTournaments
+      tags: [Administración — Consultas]
+      x-implementation-status: implemented
+      summary: Listar torneos asociados a un usuario en solo lectura mediante página o cursor
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminResourceId'
+        - $ref: '#/components/parameters/AdminPage'
+        - $ref: '#/components/parameters/AdminSublistLimit'
+        - $ref: '#/components/parameters/AdminCursor'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [all, draft, open, in_progress, finished, cancelled]
+            default: all
+      responses:
+        '200':
+          description: Torneos en los que el usuario es miembro u organizador.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserTournamentPage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/tournaments:
+    get:
+      operationId: listAdminTournaments
+      tags: [Administración — Consultas]
+      x-implementation-status: implemented
+      summary: Listar torneos en solo lectura con filtros de formato y estado desde Backend
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminPage'
+        - $ref: '#/components/parameters/AdminLimit'
+        - $ref: '#/components/parameters/AdminCursor'
+        - name: q
+          in: query
+          schema:
+            type: string
+            maxLength: 80
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [all, draft, open, in_progress, finished, cancelled]
+            default: all
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [all, league, knockout, groups, unassigned]
+            default: all
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [updatedAt, createdAt, name]
+            default: updatedAt
+        - name: sortDir
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+      responses:
+        '200':
+          description: Ventana paginada de torneos en solo lectura.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTournamentPage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/tournaments/{id}:
+    get:
+      operationId: getAdminTournament
+      tags: [Administración — Consultas]
+      x-implementation-status: implemented
+      summary: Consultar detalle administrativo de un torneo en solo lectura
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminResourceId'
+      responses:
+        '200':
+          description: Ficha del torneo con responsables y recuentos en solo lectura.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTournamentDetail'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/tournaments/{id}/members:
+    get:
+      operationId: listAdminTournamentMembers
+      tags: [Administración — Consultas]
+      x-implementation-status: implemented
+      summary: Listar miembros y roles de un torneo en solo lectura
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminResourceId'
+        - $ref: '#/components/parameters/AdminPage'
+        - $ref: '#/components/parameters/AdminSublistLimit'
+        - $ref: '#/components/parameters/AdminCursor'
+        - name: participationStatus
+          in: query
+          schema:
+            type: string
+            enum:
+              [all, active, withdrawn, expelled, disqualified, none, unknown]
+            default: all
+      responses:
+        '200':
+          description: Lista paginada de miembros del torneo.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminTournamentMemberPage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/tournaments/{id}/matches:
+    get:
+      operationId: listAdminTournamentMatches
+      tags: [Administración — Consultas]
+      x-implementation-status: implemented
+      summary: Listar partidos de un torneo en solo lectura
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminResourceId'
+        - $ref: '#/components/parameters/AdminPage'
+        - $ref: '#/components/parameters/AdminSublistLimit'
+        - $ref: '#/components/parameters/AdminCursor'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum:
+              [
+                all,
+                blocked,
+                pending,
+                reported,
+                confirmed,
+                disputed,
+                cancelled,
+                wo,
+              ]
+            default: all
+        - name: phase
+          in: query
+          schema:
+            type: string
+            enum: [all, regular, knockout]
+            default: all
+        - name: round
+          in: query
+          description: Número de jornada regular o ronda eliminatoria según el formato del torneo (requiere fase explícita en Liga y Grupos; Liga regular 1–19, eliminatorias 1–3; Grupos regular 1–3, eliminatorias 1–4; Eliminación directa 1–6).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 19
+      responses:
+        '200':
+          description: Partidos del torneo en solo lectura distinguiendo marcador reportado y confirmado.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminMatchPage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/tournaments/{id}/reports:
+    get:
+      operationId: listAdminTournamentReports
+      tags: [Administración — Consultas]
+      x-implementation-status: implemented
+      summary: Listar expedientes asociados a un torneo
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminResourceId'
+        - $ref: '#/components/parameters/AdminPage'
+        - $ref: '#/components/parameters/AdminSublistLimit'
+        - $ref: '#/components/parameters/AdminCursor'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [all, open, received, in_review, closed]
+            default: all
+      responses:
+        '200':
+          description: Expedientes asociados al torneo.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSafetyCasePage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/matches:
+    get:
+      operationId: listAdminMatches
+      tags: [Administración — Consultas]
+      x-implementation-status: implemented
+      summary: Consultar partidos globales (p. ej. en disputa) en solo lectura con enlace al torneo
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminPage'
+        - $ref: '#/components/parameters/AdminLimit'
+        - $ref: '#/components/parameters/AdminCursor'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum:
+              [
+                all,
+                blocked,
+                pending,
+                reported,
+                confirmed,
+                disputed,
+                cancelled,
+                wo,
+              ]
+            default: disputed
+        - name: tournamentId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: q
+          in: query
+          schema:
+            type: string
+            maxLength: 80
+        - name: sortDir
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+      responses:
+        '200':
+          description: Lista paginada de partidos en solo lectura.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminMatchPage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/matches/{id}:
+    get:
+      operationId: getAdminMatch
+      tags: [Administración — Consultas]
+      x-implementation-status: implemented
+      summary: Consultar ficha administrativa de un partido en solo lectura
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminResourceId'
+      responses:
+        '200':
+          description: Detalle de partido en solo lectura sin URLs de evidencia privada ni mutaciones.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminMatchDetail'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/audit:
+    get:
+      operationId: listAdminAuditEvents
+      tags: [Administración — Auditoría y Avisos]
+      x-implementation-status: implemented
+      summary: Listar auditoría administrativa inmutable mediante cursor HMAC
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminLimit'
+        - $ref: '#/components/parameters/AdminCursor'
+        - name: q
+          in: query
+          description: Referencia de expediente (D-XXXX), ID de recurso o ID de correlación.
+          schema:
+            type: string
+            maxLength: 80
+        - name: action
+          in: query
+          schema:
+            type: string
+            minLength: 3
+            maxLength: 80
+            pattern: '^[a-z0-9_]{3,80}$'
+        - name: outcome
+          in: query
+          schema:
+            type: string
+            enum: [all, success, failure, denied]
+            default: all
+        - name: resourceType
+          in: query
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 60
+            pattern: '^[a-z0-9_]{2,60}$'
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Ventana de eventos de auditoría sin secretos ni URLs firmadas.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAuditPage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/audit/{id}:
+    get:
+      operationId: getAdminAuditEvent
+      tags: [Administración — Auditoría y Avisos]
+      x-implementation-status: implemented
+      summary: Consultar detalle en solo lectura de un evento de auditoría administrativa
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminResourceId'
+      responses:
+        '200':
+          description: Evento de auditoría administrativo saneado.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAuditEventItem'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/notifications:
+    get:
+      operationId: listAdminNotifications
+      tags: [Administración — Auditoría y Avisos]
+      x-implementation-status: implemented
+      summary: Listar bandeja privada de avisos administrativos mediante cursor por secuencia
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminLimit'
+        - $ref: '#/components/parameters/AdminCursor'
+        - name: filter
+          in: query
+          schema:
+            type: string
+            enum: [all, unread, read]
+            default: all
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum:
+              [
+                all,
+                safety_report_received,
+                admin_security_event,
+                system_job_failed,
+              ]
+            default: all
+      responses:
+        '200':
+          description: Bandeja administrativa con contador global y secuencia máxima confirmada.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminNotificationsPage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/notifications/unread-count:
+    get:
+      operationId: getAdminNotificationsUnreadCount
+      tags: [Administración — Auditoría y Avisos]
+      x-implementation-status: implemented
+      summary: Consultar contador pasivo de avisos no leídos sin extender el tiempo de inactividad
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+      responses:
+        '200':
+          description: Recuento global de no leídos y secuencia máxima visible para la campana.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminNotificationUnreadCountResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/notifications/{id}/read:
+    patch:
+      operationId: markAdminNotificationRead
+      tags: [Administración — Auditoría y Avisos]
+      x-implementation-status: implemented
+      summary: Marcar un aviso administrativo como leído
+      security:
+        - AdminAccessToken: []
+          AdminCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminResourceId'
+      responses:
+        '200':
+          description: Aviso actualizado y nuevo contador global.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminNotificationReadResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedNotificationMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/notifications/read-all:
+    post:
+      operationId: markAllAdminNotificationsRead
+      tags: [Administración — Auditoría y Avisos]
+      x-implementation-status: implemented
+      summary: Marcar como leídos los avisos hasta una secuencia confirmada sin afectar avisos posteriores
+      security:
+        - AdminAccessToken: []
+          AdminCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminMarkAllReadRequest'
+      responses:
+        '200':
+          description: Resultado atómico y nuevo contador global de no leídos.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminMarkAllReadResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '415':
+          $ref: '#/components/responses/AdminUnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
 components:
   securitySchemes:
     AccessToken:
@@ -3769,6 +4841,55 @@ components:
       schema:
         type: string
         format: uri
+    AdminResourceId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    AdminPage:
+      name: page
+      in: query
+      description: Página 1-indexada acotada (1..500). No combinable con cursor.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+    AdminLimit:
+      name: limit
+      in: query
+      description: Tamaño de página entre 1 y 50.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 20
+    AdminSublistLimit:
+      name: limit
+      in: query
+      description: Tamaño de página para sublistas de detalle entre 1 y 50.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 10
+    AdminCursor:
+      name: cursor
+      in: query
+      description: Cursor opaco firmado HMAC-SHA256 ligado a filtros y orden. No combinable con page.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 2048
+    AdminIfMatch:
+      name: If-Match
+      in: header
+      required: false
+      description: Versión esperada opcional del expediente (p. ej. "1" o W/"1").
+      schema:
+        type: string
+        maxLength: 64
   headers:
     NoStore:
       description: No conservar datos de identidad o URLs firmadas en cachés.
@@ -4018,6 +5139,15 @@ components:
             $ref: '#/components/schemas/ApiError'
     UnsupportedNotificationMedia:
       description: UNSUPPORTED_MEDIA_TYPE; un cuerpo opcional debe enviarse como application/json.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    AdminUnsupportedMedia:
+      description: UNSUPPORTED_MEDIA_TYPE; las mutaciones administrativas requieren application/json.
       headers:
         Cache-Control:
           $ref: '#/components/headers/NoStore'
@@ -6285,3 +7415,1280 @@ components:
           type: integer
           minimum: 0
           maximum: 10
+    AdminDashboardResponse:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          openReportsCount,
+          receivedReportsCount,
+          inReviewReportsCount,
+          inProgressTournamentsCount,
+          disputedMatchesCount,
+          totalUsersCount,
+          unreadNotificationsCount,
+          observedAt,
+        ]
+      properties:
+        openReportsCount:
+          type: integer
+          minimum: 0
+        receivedReportsCount:
+          type: integer
+          minimum: 0
+        inReviewReportsCount:
+          type: integer
+          minimum: 0
+        inProgressTournamentsCount:
+          type: integer
+          minimum: 0
+        disputedMatchesCount:
+          type: integer
+          minimum: 0
+        totalUsersCount:
+          type: integer
+          minimum: 0
+        unreadNotificationsCount:
+          type: integer
+          minimum: 0
+        observedAt:
+          type: string
+          format: date-time
+    AdminSystemServiceState:
+      type: object
+      additionalProperties: false
+      required: [status, source, detail, observedAt]
+      properties:
+        status:
+          type: string
+          enum:
+            [operational, not_configured, configured_unverified, unavailable]
+        source:
+          type: string
+          enum: [live_check, configuration, database_records]
+        detail:
+          type: string
+        observedAt:
+          type: string
+          format: date-time
+    AdminSystemJobRun:
+      type: object
+      additionalProperties: false
+      required: [job, status, lastRunAt, succeeded, processed]
+      properties:
+        job:
+          type: string
+          enum: [groups_advancement, auto_confirm, evidence_cleanup]
+        status:
+          type: string
+          enum: [ok, failed, no_runs_recorded]
+        lastRunAt:
+          type: [string, 'null']
+          format: date-time
+        succeeded:
+          type: [boolean, 'null']
+        processed:
+          type: [integer, 'null']
+          minimum: 0
+    AdminSystemStatusResponse:
+      type: object
+      additionalProperties: false
+      required: [observedAt, services, jobs, reconciliation]
+      properties:
+        observedAt:
+          type: string
+          format: date-time
+        services:
+          type: object
+          additionalProperties: false
+          required: [api, database, storage, mail]
+          properties:
+            api:
+              $ref: '#/components/schemas/AdminSystemServiceState'
+            database:
+              $ref: '#/components/schemas/AdminSystemServiceState'
+            storage:
+              $ref: '#/components/schemas/AdminSystemServiceState'
+            mail:
+              $ref: '#/components/schemas/AdminSystemServiceState'
+        jobs:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminSystemJobRun'
+        reconciliation:
+          type: object
+          additionalProperties: false
+          required:
+            [pendingReportsCount, legacyBackfilledCount, lastReconciledAt]
+          properties:
+            pendingReportsCount:
+              type: integer
+              minimum: 0
+            legacyBackfilledCount:
+              type: integer
+              minimum: 0
+            lastReconciledAt:
+              type: [string, 'null']
+              format: date-time
+    AdminSafetyCaseStatus:
+      type: string
+      enum: [received, in_review, closed]
+    AdminSafetyCaseOutcome:
+      type: string
+      enum: [no_action, insufficient_evidence, measure_applied]
+    AdminSafetyCaseProjectionSource:
+      type: string
+      enum: [live, reconciled, legacy_backfill]
+    AdminUserSummaryRef:
+      type: object
+      additionalProperties: false
+      required: [id, publicId, publicNumber, username, avatarUrl]
+      properties:
+        id:
+          type: string
+          format: uuid
+        publicId:
+          type: string
+          format: uuid
+        publicNumber:
+          type: string
+        username:
+          type: string
+        avatarUrl:
+          type: [string, 'null']
+    AdminSafetyCaseSummary:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          caseRef,
+          status,
+          version,
+          projectionSource,
+          targetType,
+          category,
+          reportedUser,
+          tournamentId,
+          tournamentName,
+          matchId,
+          resolutionOutcome,
+          reopenedCount,
+          reportCreatedAt,
+          lastTransitionAt,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        caseRef:
+          type: string
+        status:
+          $ref: '#/components/schemas/AdminSafetyCaseStatus'
+        version:
+          type: integer
+          minimum: 1
+        projectionSource:
+          $ref: '#/components/schemas/AdminSafetyCaseProjectionSource'
+        targetType:
+          $ref: '#/components/schemas/SafetyReportTargetType'
+        category:
+          $ref: '#/components/schemas/SafetyReportCategory'
+        reportedUser:
+          oneOf:
+            - $ref: '#/components/schemas/AdminUserSummaryRef'
+            - type: 'null'
+        tournamentId:
+          type: [string, 'null']
+          format: uuid
+        tournamentName:
+          type: [string, 'null']
+        matchId:
+          type: [string, 'null']
+          format: uuid
+        resolutionOutcome:
+          oneOf:
+            - $ref: '#/components/schemas/AdminSafetyCaseOutcome'
+            - type: 'null'
+        reopenedCount:
+          type: integer
+          minimum: 0
+        reportCreatedAt:
+          type: string
+          format: date-time
+        lastTransitionAt:
+          type: string
+          format: date-time
+    AdminSafetyCasePage:
+      type: object
+      additionalProperties: false
+      required:
+        [mode, limit, total, page, totalPages, nextCursor, hasNext, items]
+      properties:
+        mode:
+          type: string
+          enum: [page, cursor]
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+        total:
+          type: [integer, 'null']
+          minimum: 0
+        page:
+          type: [integer, 'null']
+          minimum: 1
+        totalPages:
+          type: [integer, 'null']
+          minimum: 0
+        nextCursor:
+          type: [string, 'null']
+        hasNext:
+          type: boolean
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminSafetyCaseSummary'
+    AdminSafetyCaseReportedSnapshot:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          targetType,
+          contentVersion,
+          username,
+          publicNumber,
+          leagueName,
+          hasAvatarSnapshot,
+          tournamentName,
+          tournamentDescription,
+          tournamentStatus,
+          evidenceId,
+          evidenceContentType,
+          evidenceSize,
+          evidenceUploadedAt,
+        ]
+      properties:
+        targetType:
+          $ref: '#/components/schemas/SafetyReportTargetType'
+        contentVersion:
+          type: string
+        username:
+          type: [string, 'null']
+        publicNumber:
+          type: [string, 'null']
+        leagueName:
+          type: [string, 'null']
+        hasAvatarSnapshot:
+          type: boolean
+        tournamentName:
+          type: [string, 'null']
+        tournamentDescription:
+          type: [string, 'null']
+        tournamentStatus:
+          type: [string, 'null']
+        evidenceId:
+          type: [string, 'null']
+          format: uuid
+        evidenceContentType:
+          type: [string, 'null']
+        evidenceSize:
+          type: [integer, 'null']
+        evidenceUploadedAt:
+          type: [string, 'null']
+          format: date-time
+    AdminSafetyCaseCurrentResource:
+      type: object
+      additionalProperties: false
+      required: [exists, contentChanged, currentSummary, evidenceAvailability]
+      properties:
+        exists:
+          type: boolean
+        contentChanged:
+          type: [boolean, 'null']
+        currentSummary:
+          type: [string, 'null']
+        evidenceAvailability:
+          type: [string, 'null']
+          enum: [available_in_match, deleted_by_lifecycle, not_applicable, null]
+    AdminSafetyCaseDetail:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          caseRef,
+          status,
+          version,
+          projectionSource,
+          targetType,
+          targetId,
+          category,
+          detail,
+          reporterRef,
+          reportedUser,
+          tournamentId,
+          tournamentName,
+          matchId,
+          reportedSnapshot,
+          currentResource,
+          resolutionOutcome,
+          resolutionReason,
+          closedAt,
+          reopenedCount,
+          reportCreatedAt,
+          lastTransitionAt,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        caseRef:
+          type: string
+        status:
+          $ref: '#/components/schemas/AdminSafetyCaseStatus'
+        version:
+          type: integer
+          minimum: 1
+        projectionSource:
+          $ref: '#/components/schemas/AdminSafetyCaseProjectionSource'
+        targetType:
+          $ref: '#/components/schemas/SafetyReportTargetType'
+        targetId:
+          type: string
+          format: uuid
+        category:
+          $ref: '#/components/schemas/SafetyReportCategory'
+        detail:
+          type: [string, 'null']
+        reporterRef:
+          type: string
+          description: Identificador opaco determinista para detectar abuso reiterado sin revelar la identidad del denunciante.
+        reportedUser:
+          oneOf:
+            - $ref: '#/components/schemas/AdminUserSummaryRef'
+            - type: 'null'
+        tournamentId:
+          type: [string, 'null']
+          format: uuid
+        tournamentName:
+          type: [string, 'null']
+        matchId:
+          type: [string, 'null']
+          format: uuid
+        reportedSnapshot:
+          $ref: '#/components/schemas/AdminSafetyCaseReportedSnapshot'
+        currentResource:
+          $ref: '#/components/schemas/AdminSafetyCaseCurrentResource'
+        resolutionOutcome:
+          oneOf:
+            - $ref: '#/components/schemas/AdminSafetyCaseOutcome'
+            - type: 'null'
+        resolutionReason:
+          type: [string, 'null']
+        closedAt:
+          type: [string, 'null']
+          format: date-time
+        reopenedCount:
+          type: integer
+          minimum: 0
+        reportCreatedAt:
+          type: string
+          format: date-time
+        lastTransitionAt:
+          type: string
+          format: date-time
+    AdminSafetyCaseHistoryItem:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          eventType,
+          fromStatus,
+          toStatus,
+          versionAfter,
+          resolutionOutcome,
+          reason,
+          actorType,
+          createdAt,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        eventType:
+          type: string
+          enum: [created, review_started, closed, reopened]
+        fromStatus:
+          oneOf:
+            - $ref: '#/components/schemas/AdminSafetyCaseStatus'
+            - type: 'null'
+        toStatus:
+          $ref: '#/components/schemas/AdminSafetyCaseStatus'
+        versionAfter:
+          type: integer
+          minimum: 1
+        resolutionOutcome:
+          oneOf:
+            - $ref: '#/components/schemas/AdminSafetyCaseOutcome'
+            - type: 'null'
+        reason:
+          type: [string, 'null']
+        actorType:
+          type: string
+          enum: [owner, system]
+        createdAt:
+          type: string
+          format: date-time
+    AdminSafetyCaseHistoryPage:
+      type: object
+      additionalProperties: false
+      required: [limit, nextCursor, hasNext, items]
+      properties:
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+        nextCursor:
+          type: [string, 'null']
+        hasNext:
+          type: boolean
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminSafetyCaseHistoryItem'
+    AdminCaseStartReviewRequest:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion]
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+    AdminCaseCloseRequest:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion, outcome, reason]
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+        outcome:
+          $ref: '#/components/schemas/AdminSafetyCaseOutcome'
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 500
+    AdminCaseReopenRequest:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion, reason]
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 500
+    AdminUserListItem:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          publicId,
+          publicNumber,
+          username,
+          leagueName,
+          avatarUrl,
+          accountStatus,
+          emailVerified,
+          openReportsCount,
+          tournamentsCount,
+          createdAt,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        publicId:
+          type: string
+          format: uuid
+        publicNumber:
+          type: string
+        username:
+          type: string
+        leagueName:
+          type: [string, 'null']
+        avatarUrl:
+          type: [string, 'null']
+        accountStatus:
+          type: string
+          enum: [active, email_unverified]
+        emailVerified:
+          type: boolean
+        openReportsCount:
+          type: integer
+          minimum: 0
+        tournamentsCount:
+          type: integer
+          minimum: 0
+        createdAt:
+          type: string
+          format: date-time
+    AdminUserPage:
+      type: object
+      additionalProperties: false
+      required:
+        [mode, limit, total, page, totalPages, nextCursor, hasNext, items]
+      properties:
+        mode:
+          type: string
+          enum: [page, cursor]
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+        total:
+          type: [integer, 'null']
+          minimum: 0
+        page:
+          type: [integer, 'null']
+          minimum: 1
+        totalPages:
+          type: [integer, 'null']
+          minimum: 0
+        nextCursor:
+          type: [string, 'null']
+        hasNext:
+          type: boolean
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminUserListItem'
+    AdminUserDetail:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          publicId,
+          publicNumber,
+          username,
+          leagueName,
+          avatarUrl,
+          accountStatus,
+          emailVerified,
+          openReportsCount,
+          totalReportsCount,
+          tournamentsCount,
+          organizedTournamentsCount,
+          createdAt,
+          updatedAt,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        publicId:
+          type: string
+          format: uuid
+        publicNumber:
+          type: string
+        username:
+          type: string
+        leagueName:
+          type: [string, 'null']
+        avatarUrl:
+          type: [string, 'null']
+        accountStatus:
+          type: string
+          enum: [active, email_unverified]
+        emailVerified:
+          type: boolean
+        openReportsCount:
+          type: integer
+          minimum: 0
+        totalReportsCount:
+          type: integer
+          minimum: 0
+        tournamentsCount:
+          type: integer
+          minimum: 0
+        organizedTournamentsCount:
+          type: integer
+          minimum: 0
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    AdminUserTournamentItem:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          tournamentId,
+          name,
+          format,
+          status,
+          isOrganizer,
+          isCollaborator,
+          participationStatus,
+          updatedAt,
+        ]
+      properties:
+        tournamentId:
+          type: string
+          format: uuid
+        name:
+          type: [string, 'null']
+        format:
+          type: [string, 'null']
+          enum: [league, knockout, groups, null]
+        status:
+          type: string
+          enum: [draft, open, in_progress, finished, cancelled]
+        isOrganizer:
+          type: boolean
+        isCollaborator:
+          type: boolean
+        participationStatus:
+          type: string
+          enum: [none, unknown, active, withdrawn, expelled, disqualified]
+        updatedAt:
+          type: string
+          format: date-time
+    AdminUserTournamentPage:
+      type: object
+      additionalProperties: false
+      required:
+        [mode, limit, total, page, totalPages, nextCursor, hasNext, items]
+      properties:
+        mode:
+          type: string
+          enum: [page, cursor]
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+        total:
+          type: [integer, 'null']
+          minimum: 0
+        page:
+          type: [integer, 'null']
+          minimum: 1
+        totalPages:
+          type: [integer, 'null']
+          minimum: 0
+        nextCursor:
+          type: [string, 'null']
+        hasNext:
+          type: boolean
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminUserTournamentItem'
+    AdminTournamentListItem:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          name,
+          format,
+          status,
+          maxParticipants,
+          activeParticipantsCount,
+          disputedMatchesCount,
+          openReportsCount,
+          organizer,
+          createdAt,
+          updatedAt,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: [string, 'null']
+        format:
+          type: [string, 'null']
+          enum: [league, knockout, groups, null]
+        status:
+          type: string
+          enum: [draft, open, in_progress, finished, cancelled]
+        maxParticipants:
+          type: [integer, 'null']
+        activeParticipantsCount:
+          type: integer
+          minimum: 0
+        disputedMatchesCount:
+          type: integer
+          minimum: 0
+        openReportsCount:
+          type: integer
+          minimum: 0
+        organizer:
+          $ref: '#/components/schemas/AdminUserSummaryRef'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    AdminTournamentPage:
+      type: object
+      additionalProperties: false
+      required:
+        [mode, limit, total, page, totalPages, nextCursor, hasNext, items]
+      properties:
+        mode:
+          type: string
+          enum: [page, cursor]
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+        total:
+          type: [integer, 'null']
+          minimum: 0
+        page:
+          type: [integer, 'null']
+          minimum: 1
+        totalPages:
+          type: [integer, 'null']
+          minimum: 0
+        nextCursor:
+          type: [string, 'null']
+        hasNext:
+          type: boolean
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminTournamentListItem'
+    AdminTournamentDetail:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          name,
+          description,
+          badge,
+          format,
+          advanceMode,
+          status,
+          maxParticipants,
+          activeParticipantsCount,
+          collaboratorsCount,
+          matchesCount,
+          disputedMatchesCount,
+          openReportsCount,
+          organizer,
+          collaborators,
+          createdAt,
+          updatedAt,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: [string, 'null']
+        description:
+          type: [string, 'null']
+        badge:
+          type: string
+          enum: [generic, shield, trophy]
+        format:
+          type: [string, 'null']
+          enum: [league, knockout, groups, null]
+        advanceMode:
+          type: [string, 'null']
+          enum: [free, rounds, null]
+        status:
+          type: string
+          enum: [draft, open, in_progress, finished, cancelled]
+        maxParticipants:
+          type: [integer, 'null']
+        activeParticipantsCount:
+          type: integer
+          minimum: 0
+        collaboratorsCount:
+          type: integer
+          minimum: 0
+        matchesCount:
+          type: integer
+          minimum: 0
+        disputedMatchesCount:
+          type: integer
+          minimum: 0
+        openReportsCount:
+          type: integer
+          minimum: 0
+        organizer:
+          $ref: '#/components/schemas/AdminUserSummaryRef'
+        collaborators:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminUserSummaryRef'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    AdminTournamentMemberItem:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          memberId,
+          user,
+          isOrganizer,
+          isCollaborator,
+          isParticipant,
+          participationStatus,
+          createdAt,
+        ]
+      properties:
+        memberId:
+          type: string
+          format: uuid
+        user:
+          $ref: '#/components/schemas/AdminUserSummaryRef'
+        isOrganizer:
+          type: boolean
+        isCollaborator:
+          type: boolean
+        isParticipant:
+          type: boolean
+        participationStatus:
+          type: string
+          enum: [none, unknown, active, withdrawn, expelled, disqualified]
+        createdAt:
+          type: string
+          format: date-time
+    AdminTournamentMemberPage:
+      type: object
+      additionalProperties: false
+      required:
+        [mode, limit, total, page, totalPages, nextCursor, hasNext, items]
+      properties:
+        mode:
+          type: string
+          enum: [page, cursor]
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+        total:
+          type: [integer, 'null']
+          minimum: 0
+        page:
+          type: [integer, 'null']
+          minimum: 1
+        totalPages:
+          type: [integer, 'null']
+          minimum: 0
+        nextCursor:
+          type: [string, 'null']
+        hasNext:
+          type: boolean
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminTournamentMemberItem'
+    AdminMatchItem:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          tournamentId,
+          tournamentName,
+          status,
+          leg,
+          homeUser,
+          awayUser,
+          confirmedHomeScore,
+          confirmedAwayScore,
+          reportedHomeScore,
+          reportedAwayScore,
+          hasActiveDispute,
+          disputeReason,
+          confirmedAt,
+          createdAt,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tournamentId:
+          type: string
+          format: uuid
+        tournamentName:
+          type: [string, 'null']
+        status:
+          type: string
+          enum: [blocked, pending, reported, confirmed, disputed, cancelled, wo]
+        leg:
+          type: integer
+          minimum: 1
+        phase:
+          type: [string, 'null']
+          enum: [regular, knockout, null]
+        roundNumber:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 20
+        groupNumber:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 8
+        homeUser:
+          oneOf:
+            - $ref: '#/components/schemas/AdminUserSummaryRef'
+            - type: 'null'
+        awayUser:
+          oneOf:
+            - $ref: '#/components/schemas/AdminUserSummaryRef'
+            - type: 'null'
+        confirmedHomeScore:
+          type: [integer, 'null']
+        confirmedAwayScore:
+          type: [integer, 'null']
+        reportedHomeScore:
+          type: [integer, 'null']
+        reportedAwayScore:
+          type: [integer, 'null']
+        hasActiveDispute:
+          type: boolean
+        disputeReason:
+          type: [string, 'null']
+        confirmedAt:
+          type: [string, 'null']
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+    AdminMatchPage:
+      type: object
+      additionalProperties: false
+      required:
+        [mode, limit, total, page, totalPages, nextCursor, hasNext, items]
+      properties:
+        mode:
+          type: string
+          enum: [page, cursor]
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+        total:
+          type: [integer, 'null']
+          minimum: 0
+        page:
+          type: [integer, 'null']
+          minimum: 1
+        totalPages:
+          type: [integer, 'null']
+          minimum: 0
+        nextCursor:
+          type: [string, 'null']
+        hasNext:
+          type: boolean
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminMatchItem'
+    AdminMatchDetail:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          tournamentId,
+          tournamentName,
+          tournamentStatus,
+          status,
+          leg,
+          homeUser,
+          awayUser,
+          confirmedHomeScore,
+          confirmedAwayScore,
+          reportedHomeScore,
+          reportedAwayScore,
+          reportedAt,
+          hasActiveDispute,
+          disputeReason,
+          disputeOpenedAt,
+          disputeResolvedAt,
+          evidenceCount,
+          relatedReportsCount,
+          confirmedAt,
+          createdAt,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tournamentId:
+          type: string
+          format: uuid
+        tournamentName:
+          type: [string, 'null']
+        tournamentFormat:
+          type: [string, 'null']
+          enum: [league, knockout, groups, null]
+        tournamentStatus:
+          type: string
+          enum: [draft, open, in_progress, finished, cancelled]
+        status:
+          type: string
+          enum: [blocked, pending, reported, confirmed, disputed, cancelled, wo]
+        leg:
+          type: integer
+          minimum: 1
+        phase:
+          type: [string, 'null']
+          enum: [regular, knockout, null]
+        roundNumber:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 20
+        groupNumber:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 8
+        homeUser:
+          oneOf:
+            - $ref: '#/components/schemas/AdminUserSummaryRef'
+            - type: 'null'
+        awayUser:
+          oneOf:
+            - $ref: '#/components/schemas/AdminUserSummaryRef'
+            - type: 'null'
+        confirmedHomeScore:
+          type: [integer, 'null']
+        confirmedAwayScore:
+          type: [integer, 'null']
+        reportedHomeScore:
+          type: [integer, 'null']
+        reportedAwayScore:
+          type: [integer, 'null']
+        reportedAt:
+          type: [string, 'null']
+          format: date-time
+        hasActiveDispute:
+          type: boolean
+        disputeReason:
+          type: [string, 'null']
+        disputeOpenedAt:
+          type: [string, 'null']
+          format: date-time
+        disputeResolvedAt:
+          type: [string, 'null']
+          format: date-time
+        evidenceCount:
+          type: integer
+          minimum: 0
+        relatedReportsCount:
+          type: integer
+          minimum: 0
+        confirmedAt:
+          type: [string, 'null']
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+    AdminAuditEventItem:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          occurredAt,
+          actorType,
+          action,
+          resourceType,
+          resourceId,
+          caseId,
+          caseRef,
+          outcome,
+          reason,
+          correlationId,
+          metadata,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        occurredAt:
+          type: string
+          format: date-time
+        actorType:
+          type: string
+          enum: [owner, operator_cli, system]
+        action:
+          type: string
+        resourceType:
+          type: string
+        resourceId:
+          type: [string, 'null']
+        caseId:
+          type: [string, 'null']
+          format: uuid
+        caseRef:
+          type: [string, 'null']
+        outcome:
+          type: string
+          enum: [success, failure, denied]
+        reason:
+          type: [string, 'null']
+        correlationId:
+          type: string
+          format: uuid
+        metadata:
+          type: object
+          additionalProperties:
+            type: [string, number, boolean, 'null']
+    AdminAuditPage:
+      type: object
+      additionalProperties: false
+      required: [limit, nextCursor, hasNext, items]
+      properties:
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+        nextCursor:
+          type: [string, 'null']
+        hasNext:
+          type: boolean
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminAuditEventItem'
+    AdminNotificationTarget:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [kind, id]
+          properties:
+            kind:
+              type: string
+              const: safety_case
+            id:
+              type: string
+              format: uuid
+        - type: object
+          additionalProperties: false
+          required: [kind]
+          properties:
+            kind:
+              type: string
+              const: security
+        - type: object
+          additionalProperties: false
+          required: [kind]
+          properties:
+            kind:
+              type: string
+              const: system
+    AdminNotificationItem:
+      type: object
+      additionalProperties: false
+      required: [id, seq, type, target, readAt, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        seq:
+          type: integer
+          minimum: 1
+        type:
+          type: string
+          enum:
+            [safety_report_received, admin_security_event, system_job_failed]
+        target:
+          $ref: '#/components/schemas/AdminNotificationTarget'
+        readAt:
+          type: [string, 'null']
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+    AdminNotificationsPage:
+      type: object
+      additionalProperties: false
+      required: [limit, unreadCount, latestSeq, nextCursor, hasNext, items]
+      properties:
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+        unreadCount:
+          type: integer
+          minimum: 0
+        latestSeq:
+          type: integer
+          minimum: 0
+        nextCursor:
+          type: [string, 'null']
+        hasNext:
+          type: boolean
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminNotificationItem'
+    AdminNotificationUnreadCountResponse:
+      type: object
+      additionalProperties: false
+      required: [unreadCount, latestSeq]
+      properties:
+        unreadCount:
+          type: integer
+          minimum: 0
+        latestSeq:
+          type: integer
+          minimum: 0
+    AdminNotificationReadResponse:
+      type: object
+      additionalProperties: false
+      required: [item, unreadCount, latestSeq]
+      properties:
+        item:
+          $ref: '#/components/schemas/AdminNotificationItem'
+        unreadCount:
+          type: integer
+          minimum: 0
+        latestSeq:
+          type: integer
+          minimum: 0
+    AdminMarkAllReadRequest:
+      type: object
+      additionalProperties: false
+      required: [upToSeq]
+      properties:
+        upToSeq:
+          type: integer
+          minimum: 0
+    AdminMarkAllReadResponse:
+      type: object
+      additionalProperties: false
+      required: [updatedCount, unreadCount, latestSeq]
+      properties:
+        updatedCount:
+          type: integer
+          minimum: 0
+        unreadCount:
+          type: integer
+          minimum: 0
+        latestSeq:
+          type: integer
+          minimum: 0

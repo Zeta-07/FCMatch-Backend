@@ -987,6 +987,438 @@ export type AdminRecoveryCodesResponse = {
     remainingRecoveryCodes: number;
 };
 
+export type AdminDashboardResponse = {
+    openReportsCount: number;
+    receivedReportsCount: number;
+    inReviewReportsCount: number;
+    inProgressTournamentsCount: number;
+    disputedMatchesCount: number;
+    totalUsersCount: number;
+    unreadNotificationsCount: number;
+    observedAt: string;
+};
+
+export type AdminSystemServiceState = {
+    status: 'operational' | 'not_configured' | 'configured_unverified' | 'unavailable';
+    source: 'live_check' | 'configuration' | 'database_records';
+    detail: string;
+    observedAt: string;
+};
+
+export type AdminSystemJobRun = {
+    job: 'groups_advancement' | 'auto_confirm' | 'evidence_cleanup';
+    status: 'ok' | 'failed' | 'no_runs_recorded';
+    lastRunAt: string | null;
+    succeeded: boolean | null;
+    processed: number | null;
+};
+
+export type AdminSystemStatusResponse = {
+    observedAt: string;
+    services: {
+        api: AdminSystemServiceState;
+        database: AdminSystemServiceState;
+        storage: AdminSystemServiceState;
+        mail: AdminSystemServiceState;
+    };
+    jobs: Array<AdminSystemJobRun>;
+    reconciliation: {
+        pendingReportsCount: number;
+        legacyBackfilledCount: number;
+        lastReconciledAt: string | null;
+    };
+};
+
+export type AdminSafetyCaseStatus = 'received' | 'in_review' | 'closed';
+
+export type AdminSafetyCaseOutcome = 'no_action' | 'insufficient_evidence' | 'measure_applied';
+
+export type AdminSafetyCaseProjectionSource = 'live' | 'reconciled' | 'legacy_backfill';
+
+export type AdminUserSummaryRef = {
+    id: string;
+    publicId: string;
+    publicNumber: string;
+    username: string;
+    avatarUrl: string | null;
+};
+
+export type AdminSafetyCaseSummary = {
+    id: string;
+    caseRef: string;
+    status: AdminSafetyCaseStatus;
+    version: number;
+    projectionSource: AdminSafetyCaseProjectionSource;
+    targetType: SafetyReportTargetType;
+    category: SafetyReportCategory;
+    reportedUser: AdminUserSummaryRef | null;
+    tournamentId: string | null;
+    tournamentName: string | null;
+    matchId: string | null;
+    resolutionOutcome: AdminSafetyCaseOutcome | null;
+    reopenedCount: number;
+    reportCreatedAt: string;
+    lastTransitionAt: string;
+};
+
+export type AdminSafetyCasePage = {
+    mode: 'page' | 'cursor';
+    limit: number;
+    total: number | null;
+    page: number | null;
+    totalPages: number | null;
+    nextCursor: string | null;
+    hasNext: boolean;
+    items: Array<AdminSafetyCaseSummary>;
+};
+
+export type AdminSafetyCaseReportedSnapshot = {
+    targetType: SafetyReportTargetType;
+    contentVersion: string;
+    username: string | null;
+    publicNumber: string | null;
+    leagueName: string | null;
+    hasAvatarSnapshot: boolean;
+    tournamentName: string | null;
+    tournamentDescription: string | null;
+    tournamentStatus: string | null;
+    evidenceId: string | null;
+    evidenceContentType: string | null;
+    evidenceSize: number | null;
+    evidenceUploadedAt: string | null;
+};
+
+export type AdminSafetyCaseCurrentResource = {
+    exists: boolean;
+    contentChanged: boolean | null;
+    currentSummary: string | null;
+    evidenceAvailability: 'available_in_match' | 'deleted_by_lifecycle' | 'not_applicable' | null;
+};
+
+export type AdminSafetyCaseDetail = {
+    id: string;
+    caseRef: string;
+    status: AdminSafetyCaseStatus;
+    version: number;
+    projectionSource: AdminSafetyCaseProjectionSource;
+    targetType: SafetyReportTargetType;
+    targetId: string;
+    category: SafetyReportCategory;
+    detail: string | null;
+    /**
+     * Identificador opaco determinista para detectar abuso reiterado sin revelar la identidad del denunciante.
+     */
+    reporterRef: string;
+    reportedUser: AdminUserSummaryRef | null;
+    tournamentId: string | null;
+    tournamentName: string | null;
+    matchId: string | null;
+    reportedSnapshot: AdminSafetyCaseReportedSnapshot;
+    currentResource: AdminSafetyCaseCurrentResource;
+    resolutionOutcome: AdminSafetyCaseOutcome | null;
+    resolutionReason: string | null;
+    closedAt: string | null;
+    reopenedCount: number;
+    reportCreatedAt: string;
+    lastTransitionAt: string;
+};
+
+export type AdminSafetyCaseHistoryItem = {
+    id: string;
+    eventType: 'created' | 'review_started' | 'closed' | 'reopened';
+    fromStatus: AdminSafetyCaseStatus | null;
+    toStatus: AdminSafetyCaseStatus;
+    versionAfter: number;
+    resolutionOutcome: AdminSafetyCaseOutcome | null;
+    reason: string | null;
+    actorType: 'owner' | 'system';
+    createdAt: string;
+};
+
+export type AdminSafetyCaseHistoryPage = {
+    limit: number;
+    nextCursor: string | null;
+    hasNext: boolean;
+    items: Array<AdminSafetyCaseHistoryItem>;
+};
+
+export type AdminCaseStartReviewRequest = {
+    expectedVersion: number;
+};
+
+export type AdminCaseCloseRequest = {
+    expectedVersion: number;
+    outcome: AdminSafetyCaseOutcome;
+    reason: string;
+};
+
+export type AdminCaseReopenRequest = {
+    expectedVersion: number;
+    reason: string;
+};
+
+export type AdminUserListItem = {
+    id: string;
+    publicId: string;
+    publicNumber: string;
+    username: string;
+    leagueName: string | null;
+    avatarUrl: string | null;
+    accountStatus: 'active' | 'email_unverified';
+    emailVerified: boolean;
+    openReportsCount: number;
+    tournamentsCount: number;
+    createdAt: string;
+};
+
+export type AdminUserPage = {
+    mode: 'page' | 'cursor';
+    limit: number;
+    total: number | null;
+    page: number | null;
+    totalPages: number | null;
+    nextCursor: string | null;
+    hasNext: boolean;
+    items: Array<AdminUserListItem>;
+};
+
+export type AdminUserDetail = {
+    id: string;
+    publicId: string;
+    publicNumber: string;
+    username: string;
+    leagueName: string | null;
+    avatarUrl: string | null;
+    accountStatus: 'active' | 'email_unverified';
+    emailVerified: boolean;
+    openReportsCount: number;
+    totalReportsCount: number;
+    tournamentsCount: number;
+    organizedTournamentsCount: number;
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type AdminUserTournamentItem = {
+    tournamentId: string;
+    name: string | null;
+    format: 'league' | 'knockout' | 'groups' | null;
+    status: 'draft' | 'open' | 'in_progress' | 'finished' | 'cancelled';
+    isOrganizer: boolean;
+    isCollaborator: boolean;
+    participationStatus: 'none' | 'unknown' | 'active' | 'withdrawn' | 'expelled' | 'disqualified';
+    updatedAt: string;
+};
+
+export type AdminUserTournamentPage = {
+    mode: 'page' | 'cursor';
+    limit: number;
+    total: number | null;
+    page: number | null;
+    totalPages: number | null;
+    nextCursor: string | null;
+    hasNext: boolean;
+    items: Array<AdminUserTournamentItem>;
+};
+
+export type AdminTournamentListItem = {
+    id: string;
+    name: string | null;
+    format: 'league' | 'knockout' | 'groups' | null;
+    status: 'draft' | 'open' | 'in_progress' | 'finished' | 'cancelled';
+    maxParticipants: number | null;
+    activeParticipantsCount: number;
+    disputedMatchesCount: number;
+    openReportsCount: number;
+    organizer: AdminUserSummaryRef;
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type AdminTournamentPage = {
+    mode: 'page' | 'cursor';
+    limit: number;
+    total: number | null;
+    page: number | null;
+    totalPages: number | null;
+    nextCursor: string | null;
+    hasNext: boolean;
+    items: Array<AdminTournamentListItem>;
+};
+
+export type AdminTournamentDetail = {
+    id: string;
+    name: string | null;
+    description: string | null;
+    badge: 'generic' | 'shield' | 'trophy';
+    format: 'league' | 'knockout' | 'groups' | null;
+    advanceMode: 'free' | 'rounds' | null;
+    status: 'draft' | 'open' | 'in_progress' | 'finished' | 'cancelled';
+    maxParticipants: number | null;
+    activeParticipantsCount: number;
+    collaboratorsCount: number;
+    matchesCount: number;
+    disputedMatchesCount: number;
+    openReportsCount: number;
+    organizer: AdminUserSummaryRef;
+    collaborators: Array<AdminUserSummaryRef>;
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type AdminTournamentMemberItem = {
+    memberId: string;
+    user: AdminUserSummaryRef;
+    isOrganizer: boolean;
+    isCollaborator: boolean;
+    isParticipant: boolean;
+    participationStatus: 'none' | 'unknown' | 'active' | 'withdrawn' | 'expelled' | 'disqualified';
+    createdAt: string;
+};
+
+export type AdminTournamentMemberPage = {
+    mode: 'page' | 'cursor';
+    limit: number;
+    total: number | null;
+    page: number | null;
+    totalPages: number | null;
+    nextCursor: string | null;
+    hasNext: boolean;
+    items: Array<AdminTournamentMemberItem>;
+};
+
+export type AdminMatchItem = {
+    id: string;
+    tournamentId: string;
+    tournamentName: string | null;
+    status: 'blocked' | 'pending' | 'reported' | 'confirmed' | 'disputed' | 'cancelled' | 'wo';
+    leg: number;
+    phase?: 'regular' | 'knockout' | null;
+    roundNumber?: number | null;
+    groupNumber?: number | null;
+    homeUser: AdminUserSummaryRef | null;
+    awayUser: AdminUserSummaryRef | null;
+    confirmedHomeScore: number | null;
+    confirmedAwayScore: number | null;
+    reportedHomeScore: number | null;
+    reportedAwayScore: number | null;
+    hasActiveDispute: boolean;
+    disputeReason: string | null;
+    confirmedAt: string | null;
+    createdAt: string;
+};
+
+export type AdminMatchPage = {
+    mode: 'page' | 'cursor';
+    limit: number;
+    total: number | null;
+    page: number | null;
+    totalPages: number | null;
+    nextCursor: string | null;
+    hasNext: boolean;
+    items: Array<AdminMatchItem>;
+};
+
+export type AdminMatchDetail = {
+    id: string;
+    tournamentId: string;
+    tournamentName: string | null;
+    tournamentFormat?: 'league' | 'knockout' | 'groups' | null;
+    tournamentStatus: 'draft' | 'open' | 'in_progress' | 'finished' | 'cancelled';
+    status: 'blocked' | 'pending' | 'reported' | 'confirmed' | 'disputed' | 'cancelled' | 'wo';
+    leg: number;
+    phase?: 'regular' | 'knockout' | null;
+    roundNumber?: number | null;
+    groupNumber?: number | null;
+    homeUser: AdminUserSummaryRef | null;
+    awayUser: AdminUserSummaryRef | null;
+    confirmedHomeScore: number | null;
+    confirmedAwayScore: number | null;
+    reportedHomeScore: number | null;
+    reportedAwayScore: number | null;
+    reportedAt: string | null;
+    hasActiveDispute: boolean;
+    disputeReason: string | null;
+    disputeOpenedAt: string | null;
+    disputeResolvedAt: string | null;
+    evidenceCount: number;
+    relatedReportsCount: number;
+    confirmedAt: string | null;
+    createdAt: string;
+};
+
+export type AdminAuditEventItem = {
+    id: string;
+    occurredAt: string;
+    actorType: 'owner' | 'operator_cli' | 'system';
+    action: string;
+    resourceType: string;
+    resourceId: string | null;
+    caseId: string | null;
+    caseRef: string | null;
+    outcome: 'success' | 'failure' | 'denied';
+    reason: string | null;
+    correlationId: string;
+    metadata: {
+        [key: string]: string | number | boolean | null;
+    };
+};
+
+export type AdminAuditPage = {
+    limit: number;
+    nextCursor: string | null;
+    hasNext: boolean;
+    items: Array<AdminAuditEventItem>;
+};
+
+export type AdminNotificationTarget = {
+    kind: 'safety_case';
+    id: string;
+} | {
+    kind: 'security';
+} | {
+    kind: 'system';
+};
+
+export type AdminNotificationItem = {
+    id: string;
+    seq: number;
+    type: 'safety_report_received' | 'admin_security_event' | 'system_job_failed';
+    target: AdminNotificationTarget;
+    readAt: string | null;
+    createdAt: string;
+};
+
+export type AdminNotificationsPage = {
+    limit: number;
+    unreadCount: number;
+    latestSeq: number;
+    nextCursor: string | null;
+    hasNext: boolean;
+    items: Array<AdminNotificationItem>;
+};
+
+export type AdminNotificationUnreadCountResponse = {
+    unreadCount: number;
+    latestSeq: number;
+};
+
+export type AdminNotificationReadResponse = {
+    item: AdminNotificationItem;
+    unreadCount: number;
+    latestSeq: number;
+};
+
+export type AdminMarkAllReadRequest = {
+    upToSeq: number;
+};
+
+export type AdminMarkAllReadResponse = {
+    updatedCount: number;
+    unreadCount: number;
+    latestSeq: number;
+};
+
 export type TournamentMemberWritable = {
     id: string;
     publicId: string;
@@ -1178,6 +1610,33 @@ export type AdminCsrfBootstrapOrigin = string;
  * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
  */
 export type AdminOrigin = string;
+
+export type AdminResourceId = string;
+
+/**
+ * Página 1-indexada acotada (1..500). No combinable con cursor.
+ */
+export type AdminPage = number;
+
+/**
+ * Tamaño de página entre 1 y 50.
+ */
+export type AdminLimit = number;
+
+/**
+ * Tamaño de página para sublistas de detalle entre 1 y 50.
+ */
+export type AdminSublistLimit = number;
+
+/**
+ * Cursor opaco firmado HMAC-SHA256 ligado a filtros y orden. No combinable con page.
+ */
+export type AdminCursor = string;
+
+/**
+ * Versión esperada opcional del expediente (p. ej. "1" o W/"1").
+ */
+export type AdminIfMatch = string;
 
 export type MatchScore = MatchScoreRequest;
 
@@ -6357,3 +6816,1410 @@ export type LogoutAllAdminSessionsResponses = {
 };
 
 export type LogoutAllAdminSessionsResponse = LogoutAllAdminSessionsResponses[keyof LogoutAllAdminSessionsResponses];
+
+export type GetAdminDashboardData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/admin/dashboard';
+};
+
+export type GetAdminDashboardErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type GetAdminDashboardError = GetAdminDashboardErrors[keyof GetAdminDashboardErrors];
+
+export type GetAdminDashboardResponses = {
+    /**
+     * Recuentos reales calculados en Backend y alineados a los filtros de consulta.
+     */
+    200: AdminDashboardResponse;
+};
+
+export type GetAdminDashboardResponse = GetAdminDashboardResponses[keyof GetAdminDashboardResponses];
+
+export type GetAdminSystemStatusData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/admin/system';
+};
+
+export type GetAdminSystemStatusErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type GetAdminSystemStatusError = GetAdminSystemStatusErrors[keyof GetAdminSystemStatusErrors];
+
+export type GetAdminSystemStatusResponses = {
+    /**
+     * Estado verídico por servicio sin credenciales, endpoints ni trazas.
+     */
+    200: AdminSystemStatusResponse;
+};
+
+export type GetAdminSystemStatusResponse = GetAdminSystemStatusResponses[keyof GetAdminSystemStatusResponses];
+
+export type ListAdminSafetyCasesData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: {
+        /**
+         * Página 1-indexada acotada (1..500). No combinable con cursor.
+         */
+        page?: number;
+        /**
+         * Tamaño de página entre 1 y 50.
+         */
+        limit?: number;
+        /**
+         * Cursor opaco firmado HMAC-SHA256 ligado a filtros y orden. No combinable con page.
+         */
+        cursor?: string;
+        /**
+         * Referencia del expediente (p. ej. D-1001 o 1001).
+         */
+        q?: string;
+        status?: 'all' | 'open' | 'received' | 'in_review' | 'closed';
+        category?: SafetyReportCategory;
+        targetType?: SafetyReportTargetType;
+        /**
+         * Inicio inclusivo del rango en ISO 8601 UTC.
+         */
+        from?: string;
+        /**
+         * Fin exclusivo del rango en ISO 8601 UTC (ventana máxima 366 días).
+         */
+        to?: string;
+        sortBy?: 'createdAt' | 'lastTransitionAt';
+        sortDir?: 'asc' | 'desc';
+    };
+    url: '/admin/reports';
+};
+
+export type ListAdminSafetyCasesErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type ListAdminSafetyCasesError = ListAdminSafetyCasesErrors[keyof ListAdminSafetyCasesErrors];
+
+export type ListAdminSafetyCasesResponses = {
+    /**
+     * Ventana paginada de expedientes sin identidad de denunciante ni correos.
+     */
+    200: AdminSafetyCasePage;
+};
+
+export type ListAdminSafetyCasesResponse = ListAdminSafetyCasesResponses[keyof ListAdminSafetyCasesResponses];
+
+export type GetAdminSafetyCaseData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/admin/reports/{id}';
+};
+
+export type GetAdminSafetyCaseErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type GetAdminSafetyCaseError = GetAdminSafetyCaseErrors[keyof GetAdminSafetyCaseErrors];
+
+export type GetAdminSafetyCaseResponses = {
+    /**
+     * Ficha completa del expediente sin correos, claves de almacenamiento ni identidad directa del denunciante.
+     */
+    200: AdminSafetyCaseDetail;
+};
+
+export type GetAdminSafetyCaseResponse = GetAdminSafetyCaseResponses[keyof GetAdminSafetyCaseResponses];
+
+export type ListAdminSafetyCaseHistoryData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: {
+        /**
+         * Tamaño de página entre 1 y 50.
+         */
+        limit?: number;
+        /**
+         * Cursor opaco firmado HMAC-SHA256 ligado a filtros y orden. No combinable con page.
+         */
+        cursor?: string;
+    };
+    url: '/admin/reports/{id}/history';
+};
+
+export type ListAdminSafetyCaseHistoryErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type ListAdminSafetyCaseHistoryError = ListAdminSafetyCaseHistoryErrors[keyof ListAdminSafetyCaseHistoryErrors];
+
+export type ListAdminSafetyCaseHistoryResponses = {
+    /**
+     * Historial acumulativo ordenado cronológicamente descendente.
+     */
+    200: AdminSafetyCaseHistoryPage;
+};
+
+export type ListAdminSafetyCaseHistoryResponse = ListAdminSafetyCaseHistoryResponses[keyof ListAdminSafetyCaseHistoryResponses];
+
+export type StartAdminSafetyCaseReviewData = {
+    body: AdminCaseStartReviewRequest;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+        /**
+         * Versión esperada opcional del expediente (p. ej. "1" o W/"1").
+         */
+        'If-Match'?: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/admin/reports/{id}/start-review';
+};
+
+export type StartAdminSafetyCaseReviewErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * USERNAME_UNAVAILABLE; no devuelve ni permite consultar conflictos por correo.
+     */
+    409: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; las mutaciones administrativas requieren application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type StartAdminSafetyCaseReviewError = StartAdminSafetyCaseReviewErrors[keyof StartAdminSafetyCaseReviewErrors];
+
+export type StartAdminSafetyCaseReviewResponses = {
+    /**
+     * Expediente actualizado a En revisión y auditado atómicamente.
+     */
+    200: AdminSafetyCaseDetail;
+};
+
+export type StartAdminSafetyCaseReviewResponse = StartAdminSafetyCaseReviewResponses[keyof StartAdminSafetyCaseReviewResponses];
+
+export type CloseAdminSafetyCaseData = {
+    body: AdminCaseCloseRequest;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+        /**
+         * Versión esperada opcional del expediente (p. ej. "1" o W/"1").
+         */
+        'If-Match'?: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/admin/reports/{id}/close';
+};
+
+export type CloseAdminSafetyCaseErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * USERNAME_UNAVAILABLE; no devuelve ni permite consultar conflictos por correo.
+     */
+    409: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; las mutaciones administrativas requieren application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type CloseAdminSafetyCaseError = CloseAdminSafetyCaseErrors[keyof CloseAdminSafetyCaseErrors];
+
+export type CloseAdminSafetyCaseResponses = {
+    /**
+     * Expediente cerrado y auditado atómicamente.
+     */
+    200: AdminSafetyCaseDetail;
+};
+
+export type CloseAdminSafetyCaseResponse = CloseAdminSafetyCaseResponses[keyof CloseAdminSafetyCaseResponses];
+
+export type ReopenAdminSafetyCaseData = {
+    body: AdminCaseReopenRequest;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+        /**
+         * Versión esperada opcional del expediente (p. ej. "1" o W/"1").
+         */
+        'If-Match'?: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/admin/reports/{id}/reopen';
+};
+
+export type ReopenAdminSafetyCaseErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * USERNAME_UNAVAILABLE; no devuelve ni permite consultar conflictos por correo.
+     */
+    409: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; las mutaciones administrativas requieren application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type ReopenAdminSafetyCaseError = ReopenAdminSafetyCaseErrors[keyof ReopenAdminSafetyCaseErrors];
+
+export type ReopenAdminSafetyCaseResponses = {
+    /**
+     * Expediente reabierto a En revisión y auditado atómicamente.
+     */
+    200: AdminSafetyCaseDetail;
+};
+
+export type ReopenAdminSafetyCaseResponse = ReopenAdminSafetyCaseResponses[keyof ReopenAdminSafetyCaseResponses];
+
+export type ListAdminUsersData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: {
+        /**
+         * Página 1-indexada acotada (1..500). No combinable con cursor.
+         */
+        page?: number;
+        /**
+         * Tamaño de página entre 1 y 50.
+         */
+        limit?: number;
+        /**
+         * Cursor opaco firmado HMAC-SHA256 ligado a filtros y orden. No combinable con page.
+         */
+        cursor?: string;
+        /**
+         * Prefijo de username (mínimo 2 caracteres) o ID público de 8 dígitos.
+         */
+        q?: string;
+        accountStatus?: 'all' | 'active' | 'email_unverified';
+        sortBy?: 'createdAt' | 'username';
+        sortDir?: 'asc' | 'desc';
+    };
+    url: '/admin/users';
+};
+
+export type ListAdminUsersErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type ListAdminUsersError = ListAdminUsersErrors[keyof ListAdminUsersErrors];
+
+export type ListAdminUsersResponses = {
+    /**
+     * Ventana paginada de usuarios sin exposición de correo electrónico.
+     */
+    200: AdminUserPage;
+};
+
+export type ListAdminUsersResponse = ListAdminUsersResponses[keyof ListAdminUsersResponses];
+
+export type GetAdminUserData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/admin/users/{id}';
+};
+
+export type GetAdminUserErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type GetAdminUserError = GetAdminUserErrors[keyof GetAdminUserErrors];
+
+export type GetAdminUserResponses = {
+    /**
+     * Ficha de usuario en solo lectura.
+     */
+    200: AdminUserDetail;
+};
+
+export type GetAdminUserResponse = GetAdminUserResponses[keyof GetAdminUserResponses];
+
+export type ListAdminUserReportsData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: {
+        /**
+         * Página 1-indexada acotada (1..500). No combinable con cursor.
+         */
+        page?: number;
+        /**
+         * Tamaño de página para sublistas de detalle entre 1 y 50.
+         */
+        limit?: number;
+        /**
+         * Cursor opaco firmado HMAC-SHA256 ligado a filtros y orden. No combinable con page.
+         */
+        cursor?: string;
+        status?: 'all' | 'open' | 'received' | 'in_review' | 'closed';
+    };
+    url: '/admin/users/{id}/reports';
+};
+
+export type ListAdminUserReportsErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type ListAdminUserReportsError = ListAdminUserReportsErrors[keyof ListAdminUserReportsErrors];
+
+export type ListAdminUserReportsResponses = {
+    /**
+     * Expedientes asociados al usuario denunciado.
+     */
+    200: AdminSafetyCasePage;
+};
+
+export type ListAdminUserReportsResponse = ListAdminUserReportsResponses[keyof ListAdminUserReportsResponses];
+
+export type ListAdminUserTournamentsData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: {
+        /**
+         * Página 1-indexada acotada (1..500). No combinable con cursor.
+         */
+        page?: number;
+        /**
+         * Tamaño de página para sublistas de detalle entre 1 y 50.
+         */
+        limit?: number;
+        /**
+         * Cursor opaco firmado HMAC-SHA256 ligado a filtros y orden. No combinable con page.
+         */
+        cursor?: string;
+        status?: 'all' | 'draft' | 'open' | 'in_progress' | 'finished' | 'cancelled';
+    };
+    url: '/admin/users/{id}/tournaments';
+};
+
+export type ListAdminUserTournamentsErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type ListAdminUserTournamentsError = ListAdminUserTournamentsErrors[keyof ListAdminUserTournamentsErrors];
+
+export type ListAdminUserTournamentsResponses = {
+    /**
+     * Torneos en los que el usuario es miembro u organizador.
+     */
+    200: AdminUserTournamentPage;
+};
+
+export type ListAdminUserTournamentsResponse = ListAdminUserTournamentsResponses[keyof ListAdminUserTournamentsResponses];
+
+export type ListAdminTournamentsData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: {
+        /**
+         * Página 1-indexada acotada (1..500). No combinable con cursor.
+         */
+        page?: number;
+        /**
+         * Tamaño de página entre 1 y 50.
+         */
+        limit?: number;
+        /**
+         * Cursor opaco firmado HMAC-SHA256 ligado a filtros y orden. No combinable con page.
+         */
+        cursor?: string;
+        q?: string;
+        status?: 'all' | 'draft' | 'open' | 'in_progress' | 'finished' | 'cancelled';
+        format?: 'all' | 'league' | 'knockout' | 'groups' | 'unassigned';
+        sortBy?: 'updatedAt' | 'createdAt' | 'name';
+        sortDir?: 'asc' | 'desc';
+    };
+    url: '/admin/tournaments';
+};
+
+export type ListAdminTournamentsErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type ListAdminTournamentsError = ListAdminTournamentsErrors[keyof ListAdminTournamentsErrors];
+
+export type ListAdminTournamentsResponses = {
+    /**
+     * Ventana paginada de torneos en solo lectura.
+     */
+    200: AdminTournamentPage;
+};
+
+export type ListAdminTournamentsResponse = ListAdminTournamentsResponses[keyof ListAdminTournamentsResponses];
+
+export type GetAdminTournamentData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/admin/tournaments/{id}';
+};
+
+export type GetAdminTournamentErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type GetAdminTournamentError = GetAdminTournamentErrors[keyof GetAdminTournamentErrors];
+
+export type GetAdminTournamentResponses = {
+    /**
+     * Ficha del torneo con responsables y recuentos en solo lectura.
+     */
+    200: AdminTournamentDetail;
+};
+
+export type GetAdminTournamentResponse = GetAdminTournamentResponses[keyof GetAdminTournamentResponses];
+
+export type ListAdminTournamentMembersData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: {
+        /**
+         * Página 1-indexada acotada (1..500). No combinable con cursor.
+         */
+        page?: number;
+        /**
+         * Tamaño de página para sublistas de detalle entre 1 y 50.
+         */
+        limit?: number;
+        /**
+         * Cursor opaco firmado HMAC-SHA256 ligado a filtros y orden. No combinable con page.
+         */
+        cursor?: string;
+        participationStatus?: 'all' | 'active' | 'withdrawn' | 'expelled' | 'disqualified' | 'none' | 'unknown';
+    };
+    url: '/admin/tournaments/{id}/members';
+};
+
+export type ListAdminTournamentMembersErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type ListAdminTournamentMembersError = ListAdminTournamentMembersErrors[keyof ListAdminTournamentMembersErrors];
+
+export type ListAdminTournamentMembersResponses = {
+    /**
+     * Lista paginada de miembros del torneo.
+     */
+    200: AdminTournamentMemberPage;
+};
+
+export type ListAdminTournamentMembersResponse = ListAdminTournamentMembersResponses[keyof ListAdminTournamentMembersResponses];
+
+export type ListAdminTournamentMatchesData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: {
+        /**
+         * Página 1-indexada acotada (1..500). No combinable con cursor.
+         */
+        page?: number;
+        /**
+         * Tamaño de página para sublistas de detalle entre 1 y 50.
+         */
+        limit?: number;
+        /**
+         * Cursor opaco firmado HMAC-SHA256 ligado a filtros y orden. No combinable con page.
+         */
+        cursor?: string;
+        status?: 'all' | 'blocked' | 'pending' | 'reported' | 'confirmed' | 'disputed' | 'cancelled' | 'wo';
+        phase?: 'all' | 'regular' | 'knockout';
+        /**
+         * Número de jornada regular o ronda eliminatoria según el formato del torneo (requiere fase explícita en Liga y Grupos; Liga regular 1–19, eliminatorias 1–3; Grupos regular 1–3, eliminatorias 1–4; Eliminación directa 1–6).
+         */
+        round?: number;
+    };
+    url: '/admin/tournaments/{id}/matches';
+};
+
+export type ListAdminTournamentMatchesErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type ListAdminTournamentMatchesError = ListAdminTournamentMatchesErrors[keyof ListAdminTournamentMatchesErrors];
+
+export type ListAdminTournamentMatchesResponses = {
+    /**
+     * Partidos del torneo en solo lectura distinguiendo marcador reportado y confirmado.
+     */
+    200: AdminMatchPage;
+};
+
+export type ListAdminTournamentMatchesResponse = ListAdminTournamentMatchesResponses[keyof ListAdminTournamentMatchesResponses];
+
+export type ListAdminTournamentReportsData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: {
+        /**
+         * Página 1-indexada acotada (1..500). No combinable con cursor.
+         */
+        page?: number;
+        /**
+         * Tamaño de página para sublistas de detalle entre 1 y 50.
+         */
+        limit?: number;
+        /**
+         * Cursor opaco firmado HMAC-SHA256 ligado a filtros y orden. No combinable con page.
+         */
+        cursor?: string;
+        status?: 'all' | 'open' | 'received' | 'in_review' | 'closed';
+    };
+    url: '/admin/tournaments/{id}/reports';
+};
+
+export type ListAdminTournamentReportsErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type ListAdminTournamentReportsError = ListAdminTournamentReportsErrors[keyof ListAdminTournamentReportsErrors];
+
+export type ListAdminTournamentReportsResponses = {
+    /**
+     * Expedientes asociados al torneo.
+     */
+    200: AdminSafetyCasePage;
+};
+
+export type ListAdminTournamentReportsResponse = ListAdminTournamentReportsResponses[keyof ListAdminTournamentReportsResponses];
+
+export type ListAdminMatchesData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: {
+        /**
+         * Página 1-indexada acotada (1..500). No combinable con cursor.
+         */
+        page?: number;
+        /**
+         * Tamaño de página entre 1 y 50.
+         */
+        limit?: number;
+        /**
+         * Cursor opaco firmado HMAC-SHA256 ligado a filtros y orden. No combinable con page.
+         */
+        cursor?: string;
+        status?: 'all' | 'blocked' | 'pending' | 'reported' | 'confirmed' | 'disputed' | 'cancelled' | 'wo';
+        tournamentId?: string;
+        q?: string;
+        sortDir?: 'asc' | 'desc';
+    };
+    url: '/admin/matches';
+};
+
+export type ListAdminMatchesErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type ListAdminMatchesError = ListAdminMatchesErrors[keyof ListAdminMatchesErrors];
+
+export type ListAdminMatchesResponses = {
+    /**
+     * Lista paginada de partidos en solo lectura.
+     */
+    200: AdminMatchPage;
+};
+
+export type ListAdminMatchesResponse = ListAdminMatchesResponses[keyof ListAdminMatchesResponses];
+
+export type GetAdminMatchData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/admin/matches/{id}';
+};
+
+export type GetAdminMatchErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type GetAdminMatchError = GetAdminMatchErrors[keyof GetAdminMatchErrors];
+
+export type GetAdminMatchResponses = {
+    /**
+     * Detalle de partido en solo lectura sin URLs de evidencia privada ni mutaciones.
+     */
+    200: AdminMatchDetail;
+};
+
+export type GetAdminMatchResponse = GetAdminMatchResponses[keyof GetAdminMatchResponses];
+
+export type ListAdminAuditEventsData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: {
+        /**
+         * Tamaño de página entre 1 y 50.
+         */
+        limit?: number;
+        /**
+         * Cursor opaco firmado HMAC-SHA256 ligado a filtros y orden. No combinable con page.
+         */
+        cursor?: string;
+        /**
+         * Referencia de expediente (D-XXXX), ID de recurso o ID de correlación.
+         */
+        q?: string;
+        action?: string;
+        outcome?: 'all' | 'success' | 'failure' | 'denied';
+        resourceType?: string;
+        from?: string;
+        to?: string;
+    };
+    url: '/admin/audit';
+};
+
+export type ListAdminAuditEventsErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type ListAdminAuditEventsError = ListAdminAuditEventsErrors[keyof ListAdminAuditEventsErrors];
+
+export type ListAdminAuditEventsResponses = {
+    /**
+     * Ventana de eventos de auditoría sin secretos ni URLs firmadas.
+     */
+    200: AdminAuditPage;
+};
+
+export type ListAdminAuditEventsResponse = ListAdminAuditEventsResponses[keyof ListAdminAuditEventsResponses];
+
+export type GetAdminAuditEventData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/admin/audit/{id}';
+};
+
+export type GetAdminAuditEventErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type GetAdminAuditEventError = GetAdminAuditEventErrors[keyof GetAdminAuditEventErrors];
+
+export type GetAdminAuditEventResponses = {
+    /**
+     * Evento de auditoría administrativo saneado.
+     */
+    200: AdminAuditEventItem;
+};
+
+export type GetAdminAuditEventResponse = GetAdminAuditEventResponses[keyof GetAdminAuditEventResponses];
+
+export type ListAdminNotificationsData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: {
+        /**
+         * Tamaño de página entre 1 y 50.
+         */
+        limit?: number;
+        /**
+         * Cursor opaco firmado HMAC-SHA256 ligado a filtros y orden. No combinable con page.
+         */
+        cursor?: string;
+        filter?: 'all' | 'unread' | 'read';
+        type?: 'all' | 'safety_report_received' | 'admin_security_event' | 'system_job_failed';
+    };
+    url: '/admin/notifications';
+};
+
+export type ListAdminNotificationsErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type ListAdminNotificationsError = ListAdminNotificationsErrors[keyof ListAdminNotificationsErrors];
+
+export type ListAdminNotificationsResponses = {
+    /**
+     * Bandeja administrativa con contador global y secuencia máxima confirmada.
+     */
+    200: AdminNotificationsPage;
+};
+
+export type ListAdminNotificationsResponse = ListAdminNotificationsResponses[keyof ListAdminNotificationsResponses];
+
+export type GetAdminNotificationsUnreadCountData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/admin/notifications/unread-count';
+};
+
+export type GetAdminNotificationsUnreadCountErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type GetAdminNotificationsUnreadCountError = GetAdminNotificationsUnreadCountErrors[keyof GetAdminNotificationsUnreadCountErrors];
+
+export type GetAdminNotificationsUnreadCountResponses = {
+    /**
+     * Recuento global de no leídos y secuencia máxima visible para la campana.
+     */
+    200: AdminNotificationUnreadCountResponse;
+};
+
+export type GetAdminNotificationsUnreadCountResponse = GetAdminNotificationsUnreadCountResponses[keyof GetAdminNotificationsUnreadCountResponses];
+
+export type MarkAdminNotificationReadData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/admin/notifications/{id}/read';
+};
+
+export type MarkAdminNotificationReadErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; un cuerpo opcional debe enviarse como application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type MarkAdminNotificationReadError = MarkAdminNotificationReadErrors[keyof MarkAdminNotificationReadErrors];
+
+export type MarkAdminNotificationReadResponses = {
+    /**
+     * Aviso actualizado y nuevo contador global.
+     */
+    200: AdminNotificationReadResponse;
+};
+
+export type MarkAdminNotificationReadResponse = MarkAdminNotificationReadResponses[keyof MarkAdminNotificationReadResponses];
+
+export type MarkAllAdminNotificationsReadData = {
+    body: AdminMarkAllReadRequest;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/admin/notifications/read-all';
+};
+
+export type MarkAllAdminNotificationsReadErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; las mutaciones administrativas requieren application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type MarkAllAdminNotificationsReadError = MarkAllAdminNotificationsReadErrors[keyof MarkAllAdminNotificationsReadErrors];
+
+export type MarkAllAdminNotificationsReadResponses = {
+    /**
+     * Resultado atómico y nuevo contador global de no leídos.
+     */
+    200: AdminMarkAllReadResponse;
+};
+
+export type MarkAllAdminNotificationsReadResponse = MarkAllAdminNotificationsReadResponses[keyof MarkAllAdminNotificationsReadResponses];

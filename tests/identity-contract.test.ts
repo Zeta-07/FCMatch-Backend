@@ -241,6 +241,31 @@ test('contrato API: conserva identidad/notificaciones/torneos y declara Fase 3 p
       'regenerateAdminRecoveryCodes',
       'logoutAdminSession',
       'logoutAllAdminSessions',
+      'getAdminDashboard',
+      'getAdminSystemStatus',
+      'listAdminSafetyCases',
+      'getAdminSafetyCase',
+      'listAdminSafetyCaseHistory',
+      'startAdminSafetyCaseReview',
+      'closeAdminSafetyCase',
+      'reopenAdminSafetyCase',
+      'listAdminUsers',
+      'getAdminUser',
+      'listAdminUserReports',
+      'listAdminUserTournaments',
+      'listAdminTournaments',
+      'getAdminTournament',
+      'listAdminTournamentMembers',
+      'listAdminTournamentMatches',
+      'listAdminTournamentReports',
+      'listAdminMatches',
+      'getAdminMatch',
+      'listAdminAuditEvents',
+      'getAdminAuditEvent',
+      'listAdminNotifications',
+      'getAdminNotificationsUnreadCount',
+      'markAdminNotificationRead',
+      'markAllAdminNotificationsRead',
     ].sort(),
   );
   assert.equal(new Set(ids).size, ids.length);
@@ -282,7 +307,7 @@ test('contrato API: conserva identidad/notificaciones/torneos y declara Fase 3 p
         path.startsWith('/blocks') ||
         path.startsWith('/invitations') ||
         path === '/reports' ||
-        path.startsWith('/admin/auth/');
+        path.startsWith('/admin/');
       assert.equal(
         item['x-implementation-status'],
         implemented ? 'implemented' : 'planned',
@@ -502,24 +527,52 @@ test('contrato Fase 3: categorías exactas de denuncia, privacidad de bloqueos y
   assert.ok(operation('/users/{publicId}', 'get').responses['403']);
 });
 
+test('contrato Etapa 2 AdminWeb: privacidad sin correos ni identidad del denunciante', () => {
+  const adminPrivacySchemas = [
+    'AdminUserListItem',
+    'AdminUserDetail',
+    'AdminSafetyCaseSummary',
+    'AdminSafetyCaseDetail',
+    'AdminAuditEventItem',
+  ];
+  for (const name of adminPrivacySchemas) {
+    const actual = fields(schema(name));
+    for (const forbidden of [
+      'email',
+      'password',
+      'passwordHash',
+      'reporterUserId',
+      'reporterUsername',
+      'reporterEmail',
+    ]) {
+      assert.ok(!actual.includes(forbidden), `${name} expone ${forbidden}`);
+    }
+  }
+  assert.ok(fields(schema('AdminSafetyCaseDetail')).includes('reporterRef'));
+});
+
 test('contrato identidad: declarar operaciones planned no las implementa ni modifica health', async () => {
   const database = {
     query: async () => ({ rows: [{ '?column?': 1 }] }),
   } as unknown as Pick<Pool, 'query'>;
-  const app = createApp(
-    loadConfig({
-      NODE_ENV: 'test',
-      CORS_ORIGINS: 'http://localhost:8100',
-      DATABASE_URL: 'postgresql://localhost:1/unused_contract_database',
-      SMTP_HOST: 'localhost',
-      SMTP_FROM: 'contrato@fcmatch.test',
-    }),
-    database,
-  );
+  const makeApp = () =>
+    createApp(
+      loadConfig({
+        NODE_ENV: 'test',
+        CORS_ORIGINS: 'http://localhost:8100',
+        DATABASE_URL: 'postgresql://localhost:1/unused_contract_database',
+        SMTP_HOST: 'localhost',
+        SMTP_FROM: 'contrato@fcmatch.test',
+      }),
+      database,
+    );
+  let app = makeApp();
   await request(app).get('/api/v1/health').expect(200);
+  let count = 0;
   for (const [path, methods] of Object.entries(contract.paths)) {
     for (const [method, item] of operationEntries(methods)) {
       if (path === '/health') continue;
+      if (++count % 80 === 0) app = makeApp();
       const url = `/api/v1${path.replace('{publicId}', '00000000-0000-4000-8000-000000000001')}`;
       const client = request(app);
       const response =

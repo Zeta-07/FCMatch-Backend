@@ -267,18 +267,58 @@ test('Etapa 1 BD: singleton, auditoría inmutable y guarda diferida de MFA activ
   const { adminService } = buildApp(adminConfig, nowRef);
   const owner = await ensureProvisionedOwner(adminService, nowRef);
 
-  // Singleton owner rejects a second account.
+  // Singleton owner rejects a second account (shared timestamp to avoid volatile default skew).
   await assert.rejects(
     () =>
       pool.query(
-        `INSERT INTO fcmatch.admin_accounts (email, display_name, password_hash, status)
-        VALUES ('other@fcmatch.test', 'Otro', $1, 'pending_setup')`,
+        `WITH ts AS (SELECT clock_timestamp() AS t)
+        INSERT INTO fcmatch.admin_accounts (
+          email, display_name, password_hash, status,
+          password_changed_at, created_at, updated_at
+        )
+        SELECT 'other@fcmatch.test', 'Otro', $1, 'pending_setup', ts.t, ts.t, ts.t
+        FROM ts`,
         [
           '$argon2id$v=19$m=65536,t=3,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
         ],
       ),
     /admin_accounts_singleton_uq/,
   );
+
+  // Regresión: los defaults de admin_accounts usan now() (estable por transacción) y
+  // nunca violan admin_accounts_timestamps_ck antes de las restricciones únicas.
+  const defaultCols = await pool.query<{
+    column_name: string;
+    column_default: string | null;
+  }>(
+    `SELECT column_name, column_default
+     FROM information_schema.columns
+     WHERE table_schema = 'fcmatch'
+       AND table_name = 'admin_accounts'
+       AND column_name IN ('password_changed_at', 'created_at', 'updated_at')
+     ORDER BY column_name`,
+  );
+  assert.deepEqual(
+    defaultCols.rows.map((r) => [r.column_name, r.column_default]),
+    [
+      ['created_at', 'now()'],
+      ['password_changed_at', 'now()'],
+      ['updated_at', 'now()'],
+    ],
+  );
+  for (let i = 0; i < 100; i += 1) {
+    await assert.rejects(
+      () =>
+        pool.query(
+          `INSERT INTO fcmatch.admin_accounts (email, display_name, password_hash, status)
+           VALUES ('default-check@fcmatch.test', 'Control', $1, 'pending_setup')`,
+          [
+            '$argon2id$v=19$m=65536,t=3,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+          ],
+        ),
+      /admin_accounts_singleton_uq/,
+    );
+  }
 
   // Audit table is strictly append-only (UPDATE and DELETE rejected).
   const auditRow = await pool.query<{ id: string }>(
