@@ -123,7 +123,8 @@ function makeAdminConfig(): AdminAuthConfig {
   };
 }
 
-async function setupStack() {
+async function setupStack(initialNowMs = Date.now()) {
+  const nowRef = { ms: initialNowMs - 30_000 };
   const appConfig = {
     ...base,
     CORS_ORIGINS: [WEB_ORIGIN, MOBILE_ORIGIN, ADMIN_ORIGIN],
@@ -176,8 +177,13 @@ async function setupStack() {
     new AdminAuthRepository(pool),
     audit,
     passwords,
-    new AdminAccessTokens(adminConfig.jwtSecret, adminConfig.apiOrigin),
+    new AdminAccessTokens(
+      adminConfig.jwtSecret,
+      adminConfig.apiOrigin,
+      () => nowRef.ms,
+    ),
     adminConfig,
+    () => nowRef.ms,
   );
   const notificationsRepo = new AdminNotificationsRepository();
   const notificationsService = new AdminNotificationsService(
@@ -237,13 +243,17 @@ async function setupStack() {
       const secret = OTPAuth.Secret.fromBase32(prov.manualSecret);
       return generateTotpCodeForTimestamp(
         Buffer.from(secret.buffer),
-        Date.now(),
+        nowRef.ms,
       );
     },
   });
   const totpSecret = Buffer.from(
     OTPAuth.Secret.fromBase32(manualSecret).buffer,
   );
+
+  // Avanzar exactamente 1 paso de 30 s en el reloj determinista (K - 1 -> K)
+  // para evitar reuso TOTP sin saltar nunca al paso K + 2 en límites de ventana.
+  nowRef.ms += 30_000;
 
   const client = new AdminClient(app);
   await client.csrf();
@@ -252,8 +262,7 @@ async function setupStack() {
     password: 'OwnerStrongPassword!2026',
   });
   assert.equal(step1.status, 200);
-  // Avanzar al siguiente paso de 30s para no reutilizar el mismo step TOTP de provision
-  const code = generateTotpCodeForTimestamp(totpSecret, Date.now() + 31_000);
+  const code = generateTotpCodeForTimestamp(totpSecret, nowRef.ms);
   const step2 = await client.post('/auth/verify-totp', { code });
   assert.equal(step2.status, 200);
 
@@ -300,7 +309,7 @@ before(async () => {
   passwords = await createPasswordCrypto();
 });
 
-beforeEach(async () => {
+async function resetDatabase() {
   await pool.query(`
     TRUNCATE TABLE
       fcmatch.admin_notifications,
@@ -330,7 +339,9 @@ beforeEach(async () => {
       fcmatch.users
     RESTART IDENTITY CASCADE
   `);
-});
+}
+
+beforeEach(resetDatabase);
 
 after(async () => {
   await pool.end();
@@ -1094,5 +1105,15 @@ test('AUD2-02, AUD2-03, AUD2-04, AUD2-09, AUD2-10, AUD2-11 y D6: regresiones de 
     await expireClient.query('COMMIT');
   } finally {
     expireClient.release();
+  }
+});
+
+test('setupStack TOTP: determinista en todos los límites de ventana de 30 s (0 ms, 1 ms, 29 500 ms, 29 999 ms)', async () => {
+  const windowStart = Math.floor(Date.now() / 30_000) * 30_000;
+  for (const offsetMs of [0, 1, 29_500, 29_999]) {
+    await resetDatabase();
+    const { client } = await setupStack(windowStart + offsetMs);
+    const dash = await client.get('/dashboard');
+    assert.equal(dash.status, 200);
   }
 });
