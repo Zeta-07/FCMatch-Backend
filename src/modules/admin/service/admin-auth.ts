@@ -1008,14 +1008,6 @@ export class AdminAuthService {
     const requireRecentAuth = options.requireRecentAuth ?? false;
     const requiredCapability = options.requiredCapability;
 
-    if (requiredCapability && !ADMIN_CAPABILITY_SET.has(requiredCapability)) {
-      throw new ApiError(
-        403,
-        'ADMIN_FORBIDDEN',
-        'No tienes permiso para realizar esta operación administrativa.',
-      );
-    }
-
     return this.tx(async (client) => {
       const owner = await this.repo.lockedOwner(client, claims.adminId);
       let root = assertActiveRoot(
@@ -1028,6 +1020,14 @@ export class AdminAuthService {
         if (root.client_origin !== context.origin) throw adminUnauthenticated();
       } else {
         this.verifyCsrfMatch(root, context);
+      }
+
+      if (requiredCapability && !ADMIN_CAPABILITY_SET.has(requiredCapability)) {
+        throw new ApiError(
+          403,
+          'ADMIN_FORBIDDEN',
+          'No tienes permiso para realizar esta operación administrativa.',
+        );
       }
 
       if (requireRecentAuth) {
@@ -1102,7 +1102,11 @@ export class AdminAuthService {
           capabilities: ADMIN_CAPABILITIES,
         };
       },
-      { readOnly: true, extendIdle: false },
+      {
+        readOnly: true,
+        extendIdle: false,
+        requiredCapability: 'admin.session.manage',
+      },
     );
   }
 
@@ -1454,7 +1458,12 @@ export class AdminAuthService {
           algorithm: 'SHA1' as const,
         };
       },
-      { readOnly: false, extendIdle: true, requireRecentAuth: true },
+      {
+        readOnly: false,
+        extendIdle: true,
+        requireRecentAuth: true,
+        requiredCapability: 'admin.security.manage',
+      },
     );
   }
 
@@ -1551,7 +1560,12 @@ export class AdminAuthService {
           remainingRecoveryCodes: recoveryCodes.length,
         };
       },
-      { readOnly: false, extendIdle: true, requireRecentAuth: true },
+      {
+        readOnly: false,
+        extendIdle: true,
+        requireRecentAuth: true,
+        requiredCapability: 'admin.security.manage',
+      },
     );
 
     if (outcome.kind === 'not_pending')
@@ -1598,7 +1612,12 @@ export class AdminAuthService {
           });
         }
       },
-      { readOnly: false, extendIdle: true, requireRecentAuth: false },
+      {
+        readOnly: false,
+        extendIdle: true,
+        requireRecentAuth: false,
+        requiredCapability: 'admin.security.manage',
+      },
     );
   }
 
@@ -1637,7 +1656,12 @@ export class AdminAuthService {
           remainingRecoveryCodes: recoveryCodes.length,
         };
       },
-      { readOnly: false, extendIdle: true, requireRecentAuth: true },
+      {
+        readOnly: false,
+        extendIdle: true,
+        requireRecentAuth: true,
+        requiredCapability: 'admin.security.manage',
+      },
     );
   }
 
@@ -1687,7 +1711,12 @@ export class AdminAuthService {
           correlationId,
         });
       },
-      { readOnly: false, extendIdle: false, requireRecentAuth: false },
+      {
+        readOnly: false,
+        extendIdle: false,
+        requireRecentAuth: false,
+        requiredCapability: 'admin.session.manage',
+      },
     );
   }
 

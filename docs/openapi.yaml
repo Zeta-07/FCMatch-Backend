@@ -3653,6 +3653,8 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /admin/system:
@@ -3679,6 +3681,8 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /admin/reports:
@@ -3783,6 +3787,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /admin/reports/{id}/history:
@@ -3855,6 +3861,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/AdminUnsupportedMedia'
         '422':
           $ref: '#/components/responses/InvalidInput'
         '429':
@@ -3896,6 +3904,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/AdminUnsupportedMedia'
         '422':
           $ref: '#/components/responses/InvalidInput'
         '429':
@@ -3937,6 +3947,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/AdminUnsupportedMedia'
         '422':
           $ref: '#/components/responses/InvalidInput'
         '429':
@@ -3959,6 +3971,7 @@ paths:
           description: Prefijo de username (mínimo 2 caracteres) o ID público de 8 dígitos.
           schema:
             type: string
+            minLength: 2
             maxLength: 80
         - name: accountStatus
           in: query
@@ -4023,6 +4036,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /admin/users/{id}/reports:
@@ -4037,7 +4052,7 @@ paths:
         - $ref: '#/components/parameters/AdminOrigin'
         - $ref: '#/components/parameters/AdminResourceId'
         - $ref: '#/components/parameters/AdminPage'
-        - $ref: '#/components/parameters/AdminLimit'
+        - $ref: '#/components/parameters/AdminSublistLimit'
         - $ref: '#/components/parameters/AdminCursor'
         - name: status
           in: query
@@ -4077,7 +4092,7 @@ paths:
         - $ref: '#/components/parameters/AdminOrigin'
         - $ref: '#/components/parameters/AdminResourceId'
         - $ref: '#/components/parameters/AdminPage'
-        - $ref: '#/components/parameters/AdminLimit'
+        - $ref: '#/components/parameters/AdminSublistLimit'
         - $ref: '#/components/parameters/AdminCursor'
         - name: status
           in: query
@@ -4192,6 +4207,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /admin/tournaments/{id}/members:
@@ -4206,7 +4223,7 @@ paths:
         - $ref: '#/components/parameters/AdminOrigin'
         - $ref: '#/components/parameters/AdminResourceId'
         - $ref: '#/components/parameters/AdminPage'
-        - $ref: '#/components/parameters/AdminLimit'
+        - $ref: '#/components/parameters/AdminSublistLimit'
         - $ref: '#/components/parameters/AdminCursor'
         - name: participationStatus
           in: query
@@ -4247,7 +4264,7 @@ paths:
         - $ref: '#/components/parameters/AdminOrigin'
         - $ref: '#/components/parameters/AdminResourceId'
         - $ref: '#/components/parameters/AdminPage'
-        - $ref: '#/components/parameters/AdminLimit'
+        - $ref: '#/components/parameters/AdminSublistLimit'
         - $ref: '#/components/parameters/AdminCursor'
         - name: status
           in: query
@@ -4273,11 +4290,11 @@ paths:
             default: all
         - name: round
           in: query
-          description: Número de jornada regular o ronda eliminatoria (1 a 20).
+          description: Número de jornada regular o ronda eliminatoria según el formato del torneo (requiere fase explícita en Liga y Grupos; Liga regular 1–19, eliminatorias 1–3; Grupos regular 1–3, eliminatorias 1–4; Eliminación directa 1–6).
           schema:
             type: integer
             minimum: 1
-            maximum: 20
+            maximum: 19
       responses:
         '200':
           description: Partidos del torneo en solo lectura distinguiendo marcador reportado y confirmado.
@@ -4310,7 +4327,7 @@ paths:
         - $ref: '#/components/parameters/AdminOrigin'
         - $ref: '#/components/parameters/AdminResourceId'
         - $ref: '#/components/parameters/AdminPage'
-        - $ref: '#/components/parameters/AdminLimit'
+        - $ref: '#/components/parameters/AdminSublistLimit'
         - $ref: '#/components/parameters/AdminCursor'
         - name: status
           in: query
@@ -4428,6 +4445,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /admin/audit:
@@ -4452,7 +4471,9 @@ paths:
           in: query
           schema:
             type: string
+            minLength: 3
             maxLength: 80
+            pattern: '^[a-z0-9_]{3,80}$'
         - name: outcome
           in: query
           schema:
@@ -4463,7 +4484,9 @@ paths:
           in: query
           schema:
             type: string
+            minLength: 2
             maxLength: 60
+            pattern: '^[a-z0-9_]{2,60}$'
         - name: from
           in: query
           schema:
@@ -4519,6 +4542,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /admin/notifications:
@@ -4593,6 +4618,8 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /admin/notifications/{id}/read:
@@ -4623,6 +4650,10 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedNotificationMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /admin/notifications/read-all:
@@ -4656,6 +4687,8 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '415':
+          $ref: '#/components/responses/AdminUnsupportedMedia'
         '422':
           $ref: '#/components/responses/InvalidInput'
         '429':
@@ -4832,6 +4865,15 @@ components:
         minimum: 1
         maximum: 50
         default: 20
+    AdminSublistLimit:
+      name: limit
+      in: query
+      description: Tamaño de página para sublistas de detalle entre 1 y 50.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 10
     AdminCursor:
       name: cursor
       in: query
@@ -5097,6 +5139,15 @@ components:
             $ref: '#/components/schemas/ApiError'
     UnsupportedNotificationMedia:
       description: UNSUPPORTED_MEDIA_TYPE; un cuerpo opcional debe enviarse como application/json.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    AdminUnsupportedMedia:
+      description: UNSUPPORTED_MEDIA_TYPE; las mutaciones administrativas requieren application/json.
       headers:
         Cache-Control:
           $ref: '#/components/headers/NoStore'
@@ -8391,6 +8442,9 @@ components:
           format: uuid
         tournamentName:
           type: [string, 'null']
+        tournamentFormat:
+          type: [string, 'null']
+          enum: [league, knockout, groups, null]
         tournamentStatus:
           type: string
           enum: [draft, open, in_progress, finished, cancelled]

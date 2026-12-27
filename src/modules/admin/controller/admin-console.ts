@@ -44,15 +44,17 @@ export function adminConsoleController(
 ) {
   return {
     dashboard: async (req: Request, res: Response) => {
-      rejectQuery(req);
       const context = csrf.readOnlyContext(req);
-      res.json(await consoleService.getDashboard(bearer(req), context));
+      const token = bearer(req);
+      rejectQuery(req);
+      res.json(await consoleService.getDashboard(token, context));
     },
 
     systemStatus: async (req: Request, res: Response) => {
-      rejectQuery(req);
       const context = csrf.readOnlyContext(req);
-      res.json(await consoleService.getSystemStatus(bearer(req), context));
+      const token = bearer(req);
+      rejectQuery(req);
+      res.json(await consoleService.getSystemStatus(token, context));
     },
 
     listCases: async (req: Request, res: Response) => {
@@ -61,26 +63,27 @@ export function adminConsoleController(
     },
 
     getCase: async (req: Request, res: Response) => {
+      const context = csrf.readOnlyContext(req);
+      const token = bearer(req);
       rejectQuery(req);
       const id = requireUuidParam(req);
-      const context = csrf.readOnlyContext(req);
-      res.json(await casesService.getDetail(bearer(req), context, id));
+      res.json(await casesService.getDetail(token, context, id));
     },
 
     listCaseHistory: async (req: Request, res: Response) => {
-      const id = requireUuidParam(req);
       const context = csrf.readOnlyContext(req);
-      res.json(
-        await casesService.listHistory(bearer(req), context, id, req.query),
-      );
+      const token = bearer(req);
+      const id = requireUuidParam(req);
+      res.json(await casesService.listHistory(token, context, id, req.query));
     },
 
     startCaseReview: async (req: Request, res: Response) => {
-      const id = requireUuidParam(req);
       const context = csrf.verify(req);
+      const token = bearer(req);
+      const id = requireUuidParam(req);
       res.json(
         await casesService.startReview(
-          bearer(req),
+          token,
           context,
           id,
           req.body,
@@ -90,11 +93,12 @@ export function adminConsoleController(
     },
 
     closeCase: async (req: Request, res: Response) => {
-      const id = requireUuidParam(req);
       const context = csrf.verify(req);
+      const token = bearer(req);
+      const id = requireUuidParam(req);
       res.json(
         await casesService.closeCase(
-          bearer(req),
+          token,
           context,
           id,
           req.body,
@@ -104,11 +108,12 @@ export function adminConsoleController(
     },
 
     reopenCase: async (req: Request, res: Response) => {
-      const id = requireUuidParam(req);
       const context = csrf.verify(req);
+      const token = bearer(req);
+      const id = requireUuidParam(req);
       res.json(
         await casesService.reopenCase(
-          bearer(req),
+          token,
           context,
           id,
           req.body,
@@ -123,18 +128,20 @@ export function adminConsoleController(
     },
 
     getUser: async (req: Request, res: Response) => {
+      const context = csrf.readOnlyContext(req);
+      const token = bearer(req);
       rejectQuery(req);
       const id = requireUuidParam(req);
-      const context = csrf.readOnlyContext(req);
-      res.json(await consoleService.getUserDetail(bearer(req), context, id));
+      res.json(await consoleService.getUserDetail(token, context, id));
     },
 
     listUserReports: async (req: Request, res: Response) => {
-      const id = requireUuidParam(req);
       const context = csrf.readOnlyContext(req);
+      const token = bearer(req);
+      const id = requireUuidParam(req);
       res.json(
         await casesService.listForUser(
-          bearer(req),
+          token,
           context,
           id,
           req.query,
@@ -144,15 +151,11 @@ export function adminConsoleController(
     },
 
     listUserTournaments: async (req: Request, res: Response) => {
-      const id = requireUuidParam(req);
       const context = csrf.readOnlyContext(req);
+      const token = bearer(req);
+      const id = requireUuidParam(req);
       res.json(
-        await consoleService.listUserTournaments(
-          bearer(req),
-          context,
-          id,
-          req.query,
-        ),
+        await consoleService.listUserTournaments(token, context, id, req.query),
       );
     },
 
@@ -164,20 +167,20 @@ export function adminConsoleController(
     },
 
     getTournament: async (req: Request, res: Response) => {
+      const context = csrf.readOnlyContext(req);
+      const token = bearer(req);
       rejectQuery(req);
       const id = requireUuidParam(req);
-      const context = csrf.readOnlyContext(req);
-      res.json(
-        await consoleService.getTournamentDetail(bearer(req), context, id),
-      );
+      res.json(await consoleService.getTournamentDetail(token, context, id));
     },
 
     listTournamentMembers: async (req: Request, res: Response) => {
-      const id = requireUuidParam(req);
       const context = csrf.readOnlyContext(req);
+      const token = bearer(req);
+      const id = requireUuidParam(req);
       res.json(
         await consoleService.listTournamentMembers(
-          bearer(req),
+          token,
           context,
           id,
           req.query,
@@ -186,11 +189,12 @@ export function adminConsoleController(
     },
 
     listTournamentMatches: async (req: Request, res: Response) => {
-      const id = requireUuidParam(req);
       const context = csrf.readOnlyContext(req);
+      const token = bearer(req);
+      const id = requireUuidParam(req);
       res.json(
         await consoleService.listTournamentMatches(
-          bearer(req),
+          token,
           context,
           id,
           req.query,
@@ -199,11 +203,12 @@ export function adminConsoleController(
     },
 
     listTournamentReports: async (req: Request, res: Response) => {
-      const id = requireUuidParam(req);
       const context = csrf.readOnlyContext(req);
+      const token = bearer(req);
+      const id = requireUuidParam(req);
       res.json(
         await casesService.listForTournament(
-          bearer(req),
+          token,
           context,
           id,
           req.query,
@@ -220,10 +225,11 @@ export function adminConsoleController(
     },
 
     getMatch: async (req: Request, res: Response) => {
+      const context = csrf.readOnlyContext(req);
+      const token = bearer(req);
       rejectQuery(req);
       const id = requireUuidParam(req);
-      const context = csrf.readOnlyContext(req);
-      res.json(await consoleService.getMatchDetail(bearer(req), context, id));
+      res.json(await consoleService.getMatchDetail(token, context, id));
     },
 
     listAudit: async (req: Request, res: Response) => {
@@ -234,10 +240,11 @@ export function adminConsoleController(
     },
 
     getAudit: async (req: Request, res: Response) => {
+      const context = csrf.readOnlyContext(req);
+      const token = bearer(req);
       rejectQuery(req);
       const id = requireUuidParam(req);
-      const context = csrf.readOnlyContext(req);
-      res.json(await consoleService.getAuditEvent(bearer(req), context, id));
+      res.json(await consoleService.getAuditEvent(token, context, id));
     },
 
     listNotifications: async (req: Request, res: Response) => {
@@ -248,15 +255,17 @@ export function adminConsoleController(
     },
 
     unreadCount: async (req: Request, res: Response) => {
-      rejectQuery(req);
       const context = csrf.readOnlyContext(req);
-      res.json(await notificationsService.unreadCount(bearer(req), context));
+      const token = bearer(req);
+      rejectQuery(req);
+      res.json(await notificationsService.unreadCount(token, context));
     },
 
     markNotificationRead: async (req: Request, res: Response) => {
-      const id = requireUuidParam(req);
       const context = csrf.verify(req);
-      res.json(await notificationsService.markRead(bearer(req), context, id));
+      const token = bearer(req);
+      const id = requireUuidParam(req);
+      res.json(await notificationsService.markRead(token, context, id));
     },
 
     markAllNotificationsRead: async (req: Request, res: Response) => {

@@ -13,6 +13,7 @@ import {
   opaqueReporterRef,
   parseCaseNumberQuery,
   parseIfMatchVersion,
+  validateTournamentMatchPhaseRound,
 } from '../src/modules/admin/dto/admin-queries.js';
 import { ApiError } from '../src/shared/errors/api-error.js';
 
@@ -146,8 +147,57 @@ test('admin-queries: filtros de partidos por fase/jornada, auditoría por acció
     false,
   );
   assert.equal(
-    listAdminTournamentMatchesQuery.safeParse({ round: '21' }).success,
+    listAdminTournamentMatchesQuery.safeParse({ round: '20' }).success,
     false,
+  );
+  assert.equal(
+    listAdminTournamentMatchesQuery.safeParse({ round: '19' }).success,
+    true,
+  );
+
+  // AUD2-04: validación deportiva estricta de fase y jornada/ronda
+  assert.throws(
+    () => validateTournamentMatchPhaseRound('league', 'all', 1),
+    ApiError,
+  );
+  assert.throws(
+    () => validateTournamentMatchPhaseRound('groups', 'all', 1),
+    ApiError,
+  );
+  assert.doesNotThrow(() =>
+    validateTournamentMatchPhaseRound('league', 'regular', 19),
+  );
+  assert.throws(
+    () => validateTournamentMatchPhaseRound('league', 'knockout', 4),
+    ApiError,
+  );
+  assert.doesNotThrow(() =>
+    validateTournamentMatchPhaseRound('league', 'knockout', 3),
+  );
+  assert.doesNotThrow(() =>
+    validateTournamentMatchPhaseRound('groups', 'regular', 3),
+  );
+  assert.throws(
+    () => validateTournamentMatchPhaseRound('groups', 'regular', 4),
+    ApiError,
+  );
+  assert.doesNotThrow(() =>
+    validateTournamentMatchPhaseRound('groups', 'knockout', 4),
+  );
+  assert.throws(
+    () => validateTournamentMatchPhaseRound('groups', 'knockout', 5),
+    ApiError,
+  );
+  assert.doesNotThrow(() =>
+    validateTournamentMatchPhaseRound('knockout', 'all', 6),
+  );
+  assert.throws(
+    () => validateTournamentMatchPhaseRound('knockout', 'all', 7),
+    ApiError,
+  );
+  assert.throws(
+    () => validateTournamentMatchPhaseRound('knockout', 'regular', 1),
+    ApiError,
   );
 
   assert.equal(

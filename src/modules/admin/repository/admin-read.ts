@@ -146,6 +146,7 @@ export interface AdminMatchRow {
 }
 
 export interface AdminMatchDetailRow extends AdminMatchRow {
+  readonly tournamentFormat: 'league' | 'knockout' | 'groups' | null;
   readonly tournamentStatus:
     'draft' | 'open' | 'in_progress' | 'finished' | 'cancelled';
   readonly reportedAt: string | null;
@@ -498,6 +499,18 @@ export class AdminReadRepository {
       [tournamentId],
     );
     return Boolean(res.rows[0]);
+  }
+
+  async findTournamentFormat(
+    client: PoolClient,
+    tournamentId: string,
+  ): Promise<{ format: 'league' | 'knockout' | 'groups' | null } | undefined> {
+    const res = await client.query<{
+      format: 'league' | 'knockout' | 'groups' | null;
+    }>(`SELECT format FROM fcmatch.tournaments WHERE id = $1::uuid`, [
+      tournamentId,
+    ]);
+    return res.rows[0];
   }
 
   async listTournaments(
@@ -930,6 +943,7 @@ export class AdminReadRepository {
          m.id,
          m.tournament_id AS "tournamentId",
          t.name AS "tournamentName",
+         t.format AS "tournamentFormat",
          t.status AS "tournamentStatus",
          m.status,
          m.leg,

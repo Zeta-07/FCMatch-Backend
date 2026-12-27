@@ -252,9 +252,74 @@ export const listAdminTournamentMatchesQuery = z
       ])
       .default('all'),
     phase: z.enum(['all', 'regular', 'knockout']).default('all'),
-    round: intParam(1, 20, 'La jornada o ronda').optional(),
+    round: intParam(1, 19, 'La jornada o ronda').optional(),
   })
   .superRefine(refinePaginationAndDates);
+
+export function validateTournamentMatchPhaseRound(
+  format: 'league' | 'knockout' | 'groups' | null,
+  phase: 'all' | 'regular' | 'knockout',
+  round: number | undefined,
+): void {
+  if (round === undefined) return;
+  if (format === 'league' || format === 'groups') {
+    if (phase === 'all') {
+      throw new ApiError(
+        422,
+        'VALIDATION_ERROR',
+        'Debes seleccionar la fase (regular o eliminatorias) antes de filtrar por jornada o ronda.',
+      );
+    }
+    if (format === 'league') {
+      if (phase === 'regular' && round > 19) {
+        throw new ApiError(
+          422,
+          'VALIDATION_ERROR',
+          'La fase regular de liga admite jornadas entre 1 y 19.',
+        );
+      }
+      if (phase === 'knockout' && round > 3) {
+        throw new ApiError(
+          422,
+          'VALIDATION_ERROR',
+          'Las eliminatorias de liga admiten rondas entre 1 y 3.',
+        );
+      }
+      return;
+    }
+    if (phase === 'regular' && round > 3) {
+      throw new ApiError(
+        422,
+        'VALIDATION_ERROR',
+        'La fase de grupos admite jornadas entre 1 y 3.',
+      );
+    }
+    if (phase === 'knockout' && round > 4) {
+      throw new ApiError(
+        422,
+        'VALIDATION_ERROR',
+        'Las eliminatorias de grupos admiten rondas entre 1 y 4.',
+      );
+    }
+    return;
+  }
+  if (format === 'knockout') {
+    if (phase === 'regular') {
+      throw new ApiError(
+        422,
+        'VALIDATION_ERROR',
+        'Un torneo de eliminación directa no tiene fase regular.',
+      );
+    }
+    if (round > 6) {
+      throw new ApiError(
+        422,
+        'VALIDATION_ERROR',
+        'La eliminación directa admite rondas entre 1 y 6.',
+      );
+    }
+  }
+}
 
 export const listAdminMatchesQuery = z
   .strictObject({

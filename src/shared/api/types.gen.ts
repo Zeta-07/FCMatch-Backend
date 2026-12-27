@@ -1323,6 +1323,7 @@ export type AdminMatchDetail = {
     id: string;
     tournamentId: string;
     tournamentName: string | null;
+    tournamentFormat?: 'league' | 'knockout' | 'groups' | null;
     tournamentStatus: 'draft' | 'open' | 'in_progress' | 'finished' | 'cancelled';
     status: 'blocked' | 'pending' | 'reported' | 'confirmed' | 'disputed' | 'cancelled' | 'wo';
     leg: number;
@@ -1621,6 +1622,11 @@ export type AdminPage = number;
  * Tamaño de página entre 1 y 50.
  */
 export type AdminLimit = number;
+
+/**
+ * Tamaño de página para sublistas de detalle entre 1 y 50.
+ */
+export type AdminSublistLimit = number;
 
 /**
  * Cursor opaco firmado HMAC-SHA256 ligado a filtros y orden. No combinable con page.
@@ -6834,6 +6840,10 @@ export type GetAdminDashboardErrors = {
      */
     403: ApiError;
     /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
      * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
      */
     429: ApiError;
@@ -6872,6 +6882,10 @@ export type GetAdminSystemStatusErrors = {
      * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
      */
     403: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
     /**
      * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
      */
@@ -6991,6 +7005,10 @@ export type GetAdminSafetyCaseErrors = {
      */
     404: ApiError;
     /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
      * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
      */
     429: ApiError;
@@ -7102,6 +7120,10 @@ export type StartAdminSafetyCaseReviewErrors = {
      */
     409: ApiError;
     /**
+     * UNSUPPORTED_MEDIA_TYPE; las mutaciones administrativas requieren application/json.
+     */
+    415: ApiError;
+    /**
      * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
      */
     422: ApiError;
@@ -7159,6 +7181,10 @@ export type CloseAdminSafetyCaseErrors = {
      */
     409: ApiError;
     /**
+     * UNSUPPORTED_MEDIA_TYPE; las mutaciones administrativas requieren application/json.
+     */
+    415: ApiError;
+    /**
      * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
      */
     422: ApiError;
@@ -7215,6 +7241,10 @@ export type ReopenAdminSafetyCaseErrors = {
      * USERNAME_UNAVAILABLE; no devuelve ni permite consultar conflictos por correo.
      */
     409: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; las mutaciones administrativas requieren application/json.
+     */
+    415: ApiError;
     /**
      * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
      */
@@ -7328,6 +7358,10 @@ export type GetAdminUserErrors = {
      */
     404: ApiError;
     /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
      * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
      */
     429: ApiError;
@@ -7361,7 +7395,7 @@ export type ListAdminUserReportsData = {
          */
         page?: number;
         /**
-         * Tamaño de página entre 1 y 50.
+         * Tamaño de página para sublistas de detalle entre 1 y 50.
          */
         limit?: number;
         /**
@@ -7424,7 +7458,7 @@ export type ListAdminUserTournamentsData = {
          */
         page?: number;
         /**
-         * Tamaño de página entre 1 y 50.
+         * Tamaño de página para sublistas de detalle entre 1 y 50.
          */
         limit?: number;
         /**
@@ -7560,6 +7594,10 @@ export type GetAdminTournamentErrors = {
      */
     404: ApiError;
     /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
      * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
      */
     429: ApiError;
@@ -7593,7 +7631,7 @@ export type ListAdminTournamentMembersData = {
          */
         page?: number;
         /**
-         * Tamaño de página entre 1 y 50.
+         * Tamaño de página para sublistas de detalle entre 1 y 50.
          */
         limit?: number;
         /**
@@ -7656,7 +7694,7 @@ export type ListAdminTournamentMatchesData = {
          */
         page?: number;
         /**
-         * Tamaño de página entre 1 y 50.
+         * Tamaño de página para sublistas de detalle entre 1 y 50.
          */
         limit?: number;
         /**
@@ -7666,7 +7704,7 @@ export type ListAdminTournamentMatchesData = {
         status?: 'all' | 'blocked' | 'pending' | 'reported' | 'confirmed' | 'disputed' | 'cancelled' | 'wo';
         phase?: 'all' | 'regular' | 'knockout';
         /**
-         * Número de jornada regular o ronda eliminatoria (1 a 20).
+         * Número de jornada regular o ronda eliminatoria según el formato del torneo (requiere fase explícita en Liga y Grupos; Liga regular 1–19, eliminatorias 1–3; Grupos regular 1–3, eliminatorias 1–4; Eliminación directa 1–6).
          */
         round?: number;
     };
@@ -7724,7 +7762,7 @@ export type ListAdminTournamentReportsData = {
          */
         page?: number;
         /**
-         * Tamaño de página entre 1 y 50.
+         * Tamaño de página para sublistas de detalle entre 1 y 50.
          */
         limit?: number;
         /**
@@ -7859,6 +7897,10 @@ export type GetAdminMatchErrors = {
      */
     404: ApiError;
     /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
      * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
      */
     429: ApiError;
@@ -7965,6 +8007,10 @@ export type GetAdminAuditEventErrors = {
      */
     404: ApiError;
     /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
      * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
      */
     429: ApiError;
@@ -8058,6 +8104,10 @@ export type GetAdminNotificationsUnreadCountErrors = {
      */
     403: ApiError;
     /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
      * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
      */
     429: ApiError;
@@ -8103,6 +8153,14 @@ export type MarkAdminNotificationReadErrors = {
      */
     404: ApiError;
     /**
+     * UNSUPPORTED_MEDIA_TYPE; un cuerpo opcional debe enviarse como application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
      * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
      */
     429: ApiError;
@@ -8141,6 +8199,10 @@ export type MarkAllAdminNotificationsReadErrors = {
      * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
      */
     403: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; las mutaciones administrativas requieren application/json.
+     */
+    415: ApiError;
     /**
      * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
      */

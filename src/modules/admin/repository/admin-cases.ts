@@ -122,7 +122,7 @@ export class AdminCasesRepository {
   async projectReportInTx(
     client: PoolClient,
     report: ProjectSafetyReportInput,
-    source: 'live' | 'reconciled',
+    source: 'live' | 'reconciled' | 'legacy_backfill',
   ): Promise<{ caseId: string | null; inserted: boolean }> {
     const insertedCase = await client.query<{ id: string }>(
       `INSERT INTO fcmatch.admin_safety_cases (
@@ -173,19 +173,23 @@ export class AdminCasesRepository {
       [caseId, randomUUID(), report.createdAt],
     );
 
-    const notif: EmitAdminNotificationInput = {
-      type: 'safety_report_received',
-      eventKey: `safety_report:${report.id.toLowerCase()}`,
-      target: { kind: 'safety_case', id: caseId },
-    };
-    await this.notifications.emitToActiveOwner(client, notif);
+    // Denuncias históricas (legacy_backfill) nunca emiten avisos retroactivos.
+    if (source !== 'legacy_backfill') {
+      const notif: EmitAdminNotificationInput = {
+        type: 'safety_report_received',
+        eventKey: `safety_report:${report.id.toLowerCase()}`,
+        target: { kind: 'safety_case', id: caseId },
+      };
+      await this.notifications.emitToActiveOwner(client, notif);
+    }
 
     return { caseId, inserted: true };
   }
 
   /**
-   * Reconcilia únicamente denuncias nuevas posteriores a la migración (las históricas
-   * ya fueron marcadas como `legacy_backfill` durante la migración bajo bloqueo SHARE).
+   * Reconcilia denuncias faltantes respecto a `admin_projection_state.legacy_cutoff_at`:
+   * las anteriores al corte se proyectan como `legacy_backfill` sin alerta retroactiva y
+   * las posteriores como `reconciled` con notificación deduplicada.
    */
   async reconcileMissingCases(batchSize = 100): Promise<number> {
     const client = await this.pool.connect();
@@ -199,6 +203,7 @@ export class AdminCasesRepository {
         tournament_id: string | null;
         match_id: string | null;
         created_at: string;
+        is_legacy: boolean;
       }>(
         `SELECT
            sr.id,
@@ -207,9 +212,11 @@ export class AdminCasesRepository {
            sr.reported_user_id,
            sr.tournament_id,
            sr.match_id,
-           to_char(sr.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
+           to_char(sr.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
+           COALESCE(sr.created_at < ps.legacy_cutoff_at, false) AS is_legacy
          FROM fcmatch.safety_reports sr
          LEFT JOIN fcmatch.admin_safety_cases ac ON ac.safety_report_id = sr.id
+         LEFT JOIN fcmatch.admin_projection_state ps ON ps.singleton_key = 1
          WHERE ac.id IS NULL
          ORDER BY sr.created_at ASC, sr.id ASC
          LIMIT $1
@@ -218,7 +225,9 @@ export class AdminCasesRepository {
       );
 
       let reconciled = 0;
+      let legacyAdded = 0;
       for (const row of missing.rows) {
+        const source = row.is_legacy ? 'legacy_backfill' : 'reconciled';
         const res = await this.projectReportInTx(
           client,
           {
@@ -230,24 +239,28 @@ export class AdminCasesRepository {
             matchId: row.match_id,
             createdAt: row.created_at,
           },
-          'reconciled',
+          source,
         );
-        if (res.inserted) reconciled += 1;
+        if (res.inserted) {
+          if (row.is_legacy) legacyAdded += 1;
+          else reconciled += 1;
+        }
       }
 
-      if (reconciled > 0) {
+      if (reconciled > 0 || legacyAdded > 0) {
         await client.query(
           `UPDATE fcmatch.admin_projection_state
-           SET last_reconciled_at = clock_timestamp(),
+           SET last_reconciled_at = CASE WHEN $1 > 0 THEN clock_timestamp() ELSE last_reconciled_at END,
                last_reconciled_count = last_reconciled_count + $1,
+               legacy_backfilled_count = legacy_backfilled_count + $2,
                updated_at = clock_timestamp()
            WHERE singleton_key = 1`,
-          [reconciled],
+          [reconciled, legacyAdded],
         );
       }
 
       await client.query('COMMIT');
-      return reconciled;
+      return reconciled + legacyAdded;
     } catch (error) {
       await client.query('ROLLBACK').catch(() => undefined);
       throw error;

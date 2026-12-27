@@ -54,13 +54,13 @@ export class AdminNotificationsService {
   ) {}
 
   async list(access: string, context: AdminBrowserContext, rawQuery: unknown) {
-    const query = parseDto(listAdminNotificationsQuery, rawQuery);
-    const limit = query.limit ?? ADMIN_DEFAULT_LIMIT;
-
     return this.adminAuth.authorized(
       access,
       context,
       async (client, owner) => {
+        const query = parseDto(listAdminNotificationsQuery, rawQuery);
+        const limit = query.limit ?? ADMIN_DEFAULT_LIMIT;
+
         const scope = {
           adminId: owner.id,
           filter: query.filter,
@@ -173,11 +173,11 @@ export class AdminNotificationsService {
     context: AdminBrowserContext,
     rawBody: unknown,
   ) {
-    const body = parseDto(markAllAdminNotificationsReadBody, rawBody);
     return this.adminAuth.authorized(
       access,
       context,
       async (client, owner) => {
+        const body = parseDto(markAllAdminNotificationsReadBody, rawBody);
         const updatedCount = await this.repo.markAllReadUpTo(
           client,
           owner.id,

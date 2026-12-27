@@ -20,6 +20,7 @@ import {
   listAdminUsersQuery,
   listAdminUserTournamentsQuery,
   parseCaseNumberQuery,
+  validateTournamentMatchPhaseRound,
 } from '../dto/admin-queries.js';
 import {
   AdminReadRepository,
@@ -173,15 +174,15 @@ export class AdminConsoleService {
     context: AdminBrowserContext,
     rawQuery: unknown,
   ) {
-    const query = parseDto(listAdminUsersQuery, rawQuery);
-    const limit = query.limit ?? ADMIN_DEFAULT_LIMIT;
-    const isCursor = query.cursor !== undefined;
-    const page = isCursor ? null : (query.page ?? 1);
-
     return this.adminAuth.authorized(
       access,
       context,
       async (client, owner) => {
+        const query = parseDto(listAdminUsersQuery, rawQuery);
+        const limit = query.limit ?? ADMIN_DEFAULT_LIMIT;
+        const isCursor = query.cursor !== undefined;
+        const page = isCursor ? null : (query.page ?? 1);
+
         const scope = {
           adminId: owner.id,
           q: query.q ?? null,
@@ -311,15 +312,15 @@ export class AdminConsoleService {
     userId: string,
     rawQuery: unknown,
   ) {
-    const query = parseDto(listAdminUserTournamentsQuery, rawQuery);
-    const limit = query.limit ?? ADMIN_SUBLIST_DEFAULT_LIMIT;
-    const isCursor = query.cursor !== undefined;
-    const page = isCursor ? null : (query.page ?? 1);
-
     return this.adminAuth.authorized(
       access,
       context,
       async (client, owner) => {
+        const query = parseDto(listAdminUserTournamentsQuery, rawQuery);
+        const limit = query.limit ?? ADMIN_SUBLIST_DEFAULT_LIMIT;
+        const isCursor = query.cursor !== undefined;
+        const page = isCursor ? null : (query.page ?? 1);
+
         const exists = await this.repo.userExists(client, userId);
         if (!exists) {
           throw new ApiError(404, 'NOT_FOUND', 'Usuario no encontrado.');
@@ -382,15 +383,15 @@ export class AdminConsoleService {
     context: AdminBrowserContext,
     rawQuery: unknown,
   ) {
-    const query = parseDto(listAdminTournamentsQuery, rawQuery);
-    const limit = query.limit ?? ADMIN_DEFAULT_LIMIT;
-    const isCursor = query.cursor !== undefined;
-    const page = isCursor ? null : (query.page ?? 1);
-
     return this.adminAuth.authorized(
       access,
       context,
       async (client, owner) => {
+        const query = parseDto(listAdminTournamentsQuery, rawQuery);
+        const limit = query.limit ?? ADMIN_DEFAULT_LIMIT;
+        const isCursor = query.cursor !== undefined;
+        const page = isCursor ? null : (query.page ?? 1);
+
         const scope = {
           adminId: owner.id,
           q: query.q ?? null,
@@ -549,15 +550,15 @@ export class AdminConsoleService {
     tournamentId: string,
     rawQuery: unknown,
   ) {
-    const query = parseDto(listAdminTournamentMembersQuery, rawQuery);
-    const limit = query.limit ?? ADMIN_SUBLIST_DEFAULT_LIMIT;
-    const isCursor = query.cursor !== undefined;
-    const page = isCursor ? null : (query.page ?? 1);
-
     return this.adminAuth.authorized(
       access,
       context,
       async (client, owner) => {
+        const query = parseDto(listAdminTournamentMembersQuery, rawQuery);
+        const limit = query.limit ?? ADMIN_SUBLIST_DEFAULT_LIMIT;
+        const isCursor = query.cursor !== undefined;
+        const page = isCursor ? null : (query.page ?? 1);
+
         const exists = await this.repo.tournamentExists(client, tournamentId);
         if (!exists) {
           throw new ApiError(404, 'NOT_FOUND', 'Torneo no encontrado.');
@@ -702,19 +703,24 @@ export class AdminConsoleService {
     tournamentId: string,
     rawQuery: unknown,
   ) {
-    const query = parseDto(listAdminTournamentMatchesQuery, rawQuery);
-    const limit = query.limit ?? ADMIN_SUBLIST_DEFAULT_LIMIT;
-    const isCursor = query.cursor !== undefined;
-    const page = isCursor ? null : (query.page ?? 1);
-
     return this.adminAuth.authorized(
       access,
       context,
       async (client, owner) => {
-        const exists = await this.repo.tournamentExists(client, tournamentId);
-        if (!exists) {
+        const query = parseDto(listAdminTournamentMatchesQuery, rawQuery);
+        const limit = query.limit ?? ADMIN_SUBLIST_DEFAULT_LIMIT;
+        const isCursor = query.cursor !== undefined;
+        const page = isCursor ? null : (query.page ?? 1);
+
+        const info = await this.repo.findTournamentFormat(client, tournamentId);
+        if (!info) {
           throw new ApiError(404, 'NOT_FOUND', 'Torneo no encontrado.');
         }
+        validateTournamentMatchPhaseRound(
+          info.format,
+          query.phase,
+          query.round,
+        );
         const scope = {
           adminId: owner.id,
           tournamentId,
@@ -784,15 +790,15 @@ export class AdminConsoleService {
     context: AdminBrowserContext,
     rawQuery: unknown,
   ) {
-    const query = parseDto(listAdminMatchesQuery, rawQuery);
-    const limit = query.limit ?? ADMIN_DEFAULT_LIMIT;
-    const isCursor = query.cursor !== undefined;
-    const page = isCursor ? null : (query.page ?? 1);
-
     return this.adminAuth.authorized(
       access,
       context,
       async (client, owner) => {
+        const query = parseDto(listAdminMatchesQuery, rawQuery);
+        const limit = query.limit ?? ADMIN_DEFAULT_LIMIT;
+        const isCursor = query.cursor !== undefined;
+        const page = isCursor ? null : (query.page ?? 1);
+
         const scope = {
           adminId: owner.id,
           tournamentId: query.tournamentId ?? null,
@@ -871,6 +877,7 @@ export class AdminConsoleService {
         const base = await this.mapMatchRow(row);
         return {
           ...base,
+          tournamentFormat: row.tournamentFormat,
           tournamentStatus: row.tournamentStatus,
           reportedAt: row.reportedAt,
           disputeOpenedAt: row.disputeOpenedAt,
@@ -909,14 +916,14 @@ export class AdminConsoleService {
     context: AdminBrowserContext,
     rawQuery: unknown,
   ) {
-    const query = parseDto(listAdminAuditQuery, rawQuery);
-    const limit = query.limit ?? ADMIN_DEFAULT_LIMIT;
-    const caseNumber = query.q ? parseCaseNumberQuery(query.q) : null;
-
     return this.adminAuth.authorized(
       access,
       context,
       async (client, owner) => {
+        const query = parseDto(listAdminAuditQuery, rawQuery);
+        const limit = query.limit ?? ADMIN_DEFAULT_LIMIT;
+        const caseNumber = query.q ? parseCaseNumberQuery(query.q) : null;
+
         const scope = {
           adminId: owner.id,
           q: query.q ?? null,

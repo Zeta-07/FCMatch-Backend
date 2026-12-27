@@ -89,11 +89,24 @@ export class AdminCasesService {
     client: PoolClient,
     report: ProjectSafetyReportInput,
   ): Promise<void> {
+    const prevTimeoutRes = await client
+      .query<{ setting: string }>(
+        "SELECT current_setting('lock_timeout') AS setting",
+      )
+      .catch(() => null);
+    const prevTimeout = prevTimeoutRes?.rows[0]?.setting;
     await client.query('SAVEPOINT admin_case_projection');
     try {
       await client.query("SET LOCAL lock_timeout = '1500ms'");
       await this.repo.projectReportInTx(client, report, 'live');
-      await client.query("SET LOCAL lock_timeout = '0'");
+      if (prevTimeout) {
+        await client.query('SELECT set_config($1, $2, true)', [
+          'lock_timeout',
+          prevTimeout,
+        ]);
+      } else {
+        await client.query('RESET lock_timeout');
+      }
       await client.query('RELEASE SAVEPOINT admin_case_projection');
     } catch {
       await client
@@ -217,9 +230,7 @@ export class AdminCasesService {
               targetType: 'user',
               targetId: row.reportedUserId,
               username: row.liveUsername,
-              publicNumber: row.reportedUserPublicNumber
-                ? Number(row.reportedUserPublicNumber)
-                : null,
+              publicNumber: row.reportedUserPublicNumber ?? null,
             })
           : row.targetType === 'profile'
             ? contentVersionHash({
@@ -312,37 +323,42 @@ export class AdminCasesService {
       reportedUserId?: string;
       tournamentId?: string;
       defaultLimit?: number;
+      verifyParent?: (client: PoolClient) => Promise<void>;
     },
   ) {
-    const parsed = scopeOverride
-      ? {
-          ...parseDto(listAdminRelatedReportsQuery, rawQuery),
-          q: undefined,
-          category: undefined,
-          targetType: undefined,
-          from: undefined,
-          to: undefined,
-          sortBy: 'createdAt' as const,
-          sortDir: 'desc' as const,
-        }
-      : parseDto(listAdminCasesQuery, rawQuery);
-
-    const limit =
-      parsed.limit ?? scopeOverride?.defaultLimit ?? ADMIN_DEFAULT_LIMIT;
-    const isCursor = parsed.cursor !== undefined;
-    const page = isCursor ? null : (parsed.page ?? 1);
-
-    let caseNumber: number | null = null;
-    let impossibleSearch = false;
-    if (parsed.q) {
-      caseNumber = parseCaseNumberQuery(parsed.q);
-      if (caseNumber === null) impossibleSearch = true;
-    }
-
     return this.adminAuth.authorized(
       access,
       context,
       async (client, owner) => {
+        if (scopeOverride?.verifyParent) {
+          await scopeOverride.verifyParent(client);
+        }
+
+        const parsed = scopeOverride
+          ? {
+              ...parseDto(listAdminRelatedReportsQuery, rawQuery),
+              q: undefined,
+              category: undefined,
+              targetType: undefined,
+              from: undefined,
+              to: undefined,
+              sortBy: 'createdAt' as const,
+              sortDir: 'desc' as const,
+            }
+          : parseDto(listAdminCasesQuery, rawQuery);
+
+        const limit =
+          parsed.limit ?? scopeOverride?.defaultLimit ?? ADMIN_DEFAULT_LIMIT;
+        const isCursor = parsed.cursor !== undefined;
+        const page = isCursor ? null : (parsed.page ?? 1);
+
+        let caseNumber: number | null = null;
+        let impossibleSearch = false;
+        if (parsed.q) {
+          caseNumber = parseCaseNumberQuery(parsed.q);
+          if (caseNumber === null) impossibleSearch = true;
+        }
+
         const cursorScope = {
           adminId: owner.id,
           q: parsed.q ?? null,
@@ -431,23 +447,14 @@ export class AdminCasesService {
     rawQuery: unknown,
     verifyUserExists: (client: PoolClient, id: string) => Promise<boolean>,
   ) {
-    // Verifica existencia dentro del flujo autorizado antes de listar.
-    const exists = await this.adminAuth.authorized(
-      access,
-      context,
-      async (client) => verifyUserExists(client, userId),
-      {
-        readOnly: true,
-        extendIdle: false,
-        requiredCapability: 'admin.users.read',
-      },
-    );
-    if (!exists) {
-      throw new ApiError(404, 'NOT_FOUND', 'Usuario no encontrado.');
-    }
     return this.list(access, context, rawQuery, {
       reportedUserId: userId,
       defaultLimit: ADMIN_SUBLIST_DEFAULT_LIMIT,
+      verifyParent: async (client) => {
+        if (!(await verifyUserExists(client, userId))) {
+          throw new ApiError(404, 'NOT_FOUND', 'Usuario no encontrado.');
+        }
+      },
     });
   }
 
@@ -461,22 +468,14 @@ export class AdminCasesService {
       id: string,
     ) => Promise<boolean>,
   ) {
-    const exists = await this.adminAuth.authorized(
-      access,
-      context,
-      async (client) => verifyTournamentExists(client, tournamentId),
-      {
-        readOnly: true,
-        extendIdle: false,
-        requiredCapability: 'admin.tournaments.read',
-      },
-    );
-    if (!exists) {
-      throw new ApiError(404, 'NOT_FOUND', 'Torneo no encontrado.');
-    }
     return this.list(access, context, rawQuery, {
       tournamentId,
       defaultLimit: ADMIN_SUBLIST_DEFAULT_LIMIT,
+      verifyParent: async (client) => {
+        if (!(await verifyTournamentExists(client, tournamentId))) {
+          throw new ApiError(404, 'NOT_FOUND', 'Torneo no encontrado.');
+        }
+      },
     });
   }
 
@@ -509,13 +508,12 @@ export class AdminCasesService {
     caseId: string,
     rawQuery: unknown,
   ) {
-    const query = parseDto(listAdminCaseHistoryQuery, rawQuery);
-    const limit = query.limit ?? ADMIN_DEFAULT_LIMIT;
-
     return this.adminAuth.authorized(
       access,
       context,
       async (client, owner) => {
+        const query = parseDto(listAdminCaseHistoryQuery, rawQuery);
+        const limit = query.limit ?? ADMIN_DEFAULT_LIMIT;
         const exists = await this.repo.exists(client, caseId);
         if (!exists) {
           throw new ApiError(404, 'NOT_FOUND', 'Expediente no encontrado.');
@@ -585,17 +583,17 @@ export class AdminCasesService {
     rawBody: unknown,
     ifMatchHeader?: string,
   ) {
-    const body = parseDto(startAdminCaseReviewBody, rawBody);
-    const expectedVersion = this.assertVersionMatch(
-      body.expectedVersion,
-      ifMatchHeader,
-    );
     const correlationId = randomUUID();
 
     return this.adminAuth.authorized(
       access,
       context,
       async (client, owner) => {
+        const body = parseDto(startAdminCaseReviewBody, rawBody);
+        const expectedVersion = this.assertVersionMatch(
+          body.expectedVersion,
+          ifMatchHeader,
+        );
         const locked = await this.repo.lockCase(client, caseId);
         if (!locked) {
           throw new ApiError(404, 'NOT_FOUND', 'Expediente no encontrado.');
@@ -663,25 +661,26 @@ export class AdminCasesService {
     rawBody: unknown,
     ifMatchHeader?: string,
   ) {
-    const body = parseDto(closeAdminCaseBody, rawBody);
-    const expectedVersion = this.assertVersionMatch(
-      body.expectedVersion,
-      ifMatchHeader,
-    );
-    if (body.outcome === 'measure_applied') {
-      throw new ApiError(
-        409,
-        'FEATURE_NOT_ENABLED',
-        'El cierre vinculado a una medida sancionadora o de contenido aún no está habilitado.',
-      );
-    }
-    const allowedOutcome: 'no_action' | 'insufficient_evidence' = body.outcome;
     const correlationId = randomUUID();
 
     return this.adminAuth.authorized(
       access,
       context,
       async (client, owner) => {
+        const body = parseDto(closeAdminCaseBody, rawBody);
+        const expectedVersion = this.assertVersionMatch(
+          body.expectedVersion,
+          ifMatchHeader,
+        );
+        if (body.outcome === 'measure_applied') {
+          throw new ApiError(
+            409,
+            'FEATURE_NOT_ENABLED',
+            'El cierre vinculado a una medida sancionadora o de contenido aún no está habilitado.',
+          );
+        }
+        const allowedOutcome: 'no_action' | 'insufficient_evidence' =
+          body.outcome;
         const locked = await this.repo.lockCase(client, caseId);
         if (!locked) {
           throw new ApiError(404, 'NOT_FOUND', 'Expediente no encontrado.');
@@ -750,17 +749,17 @@ export class AdminCasesService {
     rawBody: unknown,
     ifMatchHeader?: string,
   ) {
-    const body = parseDto(reopenAdminCaseBody, rawBody);
-    const expectedVersion = this.assertVersionMatch(
-      body.expectedVersion,
-      ifMatchHeader,
-    );
     const correlationId = randomUUID();
 
     return this.adminAuth.authorized(
       access,
       context,
       async (client, owner) => {
+        const body = parseDto(reopenAdminCaseBody, rawBody);
+        const expectedVersion = this.assertVersionMatch(
+          body.expectedVersion,
+          ifMatchHeader,
+        );
         const locked = await this.repo.lockCase(client, caseId);
         if (!locked) {
           throw new ApiError(404, 'NOT_FOUND', 'Expediente no encontrado.');
