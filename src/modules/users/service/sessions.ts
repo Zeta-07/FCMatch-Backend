@@ -13,12 +13,17 @@ import {
   type VerificationDelivery,
   type RegistrationService,
 } from './registration.js';
+import type {
+  AccountPolicyService,
+  AccountRestrictionNotice,
+} from './account-policy.js';
 
 export type PasswordCrypto = {
   hash: (password: string) => Promise<string>;
   verify: (stored: string | undefined, password: string) => Promise<boolean>;
 };
 export class SessionsService {
+  private accountPolicy?: AccountPolicyService;
   constructor(
     private readonly repo: SessionsRepository,
     private readonly passwords: PasswordCrypto,
@@ -29,6 +34,39 @@ export class SessionsService {
       message: VerificationDelivery,
     ) => Promise<void>,
   ) {}
+  setAccountPolicy(policy: AccountPolicyService) {
+    this.accountPolicy = policy;
+  }
+  async assertActorNotRestricted(
+    client: PoolClient,
+    userId: string,
+    message?: string,
+  ): Promise<void> {
+    if (this.accountPolicy) {
+      await this.accountPolicy.assertActorAllowedInTx(client, userId, message);
+    }
+  }
+  async assertTargetNotRestricted(
+    client: PoolClient,
+    targetUserId: string,
+    message?: string,
+  ): Promise<void> {
+    if (this.accountPolicy) {
+      await this.accountPolicy.assertTargetEligibleInTx(
+        client,
+        targetUserId,
+        message,
+      );
+    }
+  }
+  async ownRestrictionNotice(
+    client: PoolClient,
+    userId: string,
+  ): Promise<AccountRestrictionNotice | null> {
+    return this.accountPolicy
+      ? this.accountPolicy.getOwnRestrictionNoticeInTx(client, userId)
+      : null;
+  }
   private async tx<T>(work: (client: PoolClient) => Promise<T>) {
     try {
       return await this.repo.transaction(work);
@@ -163,6 +201,9 @@ export class SessionsService {
           : undefined;
       }
       await this.repo.loginResult(client, key, 0, false);
+      if (this.accountPolicy) {
+        await this.accountPolicy.assertNotFullBlockedInTx(client, user.id);
+      }
       return this.repo.root(
         client,
         randomUUID(),
@@ -191,8 +232,14 @@ export class SessionsService {
       const family = await this.repo.session(client, candidate.family_id);
       if (!family) return undefined;
       this.match(family, context);
-      if (!user?.email_verified_at || !this.alive(family, candidate.user_id))
-        return undefined;
+      if (!user?.email_verified_at) return undefined;
+      if (!this.alive(family, candidate.user_id)) return undefined;
+      if (this.accountPolicy) {
+        await this.accountPolicy.assertNotFullBlockedInTx(
+          client,
+          candidate.user_id,
+        );
+      }
       const generation = await this.repo.session(client, candidate.id);
       if (!generation) return undefined;
       if (generation.consumed_at || generation.revoked_at) {
@@ -231,8 +278,14 @@ export class SessionsService {
     return this.tx(async (client) => {
       const user = await this.repo.lockedUser(client, claims.userId);
       const root = await this.repo.session(client, claims.family);
-      if (!user?.email_verified_at || !this.alive(root, claims.userId))
-        throw unauthenticated();
+      if (!user?.email_verified_at) throw unauthenticated();
+      if (this.accountPolicy) {
+        await this.accountPolicy.assertNotFullBlockedInTx(
+          client,
+          claims.userId,
+        );
+      }
+      if (!this.alive(root, claims.userId)) throw unauthenticated();
       if (readOnly) {
         if (
           root.client_origin !== context.origin ||
@@ -265,8 +318,14 @@ export class SessionsService {
       const lockedById = new Map(locked.map((row) => [row.id, row]));
       const user = lockedById.get(claims.userId);
       const root = await this.repo.session(client, claims.family);
-      if (!user?.email_verified_at || !this.alive(root, claims.userId))
-        throw unauthenticated();
+      if (!user?.email_verified_at) throw unauthenticated();
+      if (this.accountPolicy) {
+        await this.accountPolicy.assertNotFullBlockedInTx(
+          client,
+          claims.userId,
+        );
+      }
+      if (!this.alive(root, claims.userId)) throw unauthenticated();
       if (readOnly) {
         if (
           root.client_origin !== context.origin ||
@@ -293,8 +352,14 @@ export class SessionsService {
     await this.tx(async (client) => {
       const user = await this.repo.lockedUser(client, claims.userId);
       const root = await this.repo.session(client, claims.family);
-      if (!user?.email_verified_at || !this.alive(root, claims.userId))
-        throw unauthenticated();
+      if (!user?.email_verified_at) throw unauthenticated();
+      if (this.accountPolicy) {
+        await this.accountPolicy.assertNotFullBlockedInTx(
+          client,
+          claims.userId,
+        );
+      }
+      if (!this.alive(root, claims.userId)) throw unauthenticated();
       this.match(root, context);
       await this.repo.revokeAll(client, user.id);
     });

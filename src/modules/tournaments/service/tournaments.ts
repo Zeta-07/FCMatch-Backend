@@ -7,6 +7,13 @@ import {
   defaultVisibilityPolicy,
   type VisibilityPolicy,
 } from '../../users/service/visibility.js';
+import {
+  defaultContentModerationReadPort,
+  MODERATED_TOURNAMENT_DESCRIPTION,
+  MODERATED_TOURNAMENT_NAME,
+  type ContentModerationReadPort,
+  type TournamentContentModerationFlags,
+} from '../../safety/service/content-moderation.js';
 import { TournamentsRepository } from '../repository/tournaments.js';
 import { tournamentRemoval } from '../dto/tournaments.js';
 import { parseDto } from '../../../shared/utils/parse-dto.js';
@@ -42,6 +49,8 @@ const invalid = (message: string) =>
 
 export class TournamentsService {
   private visibility: VisibilityPolicy = defaultVisibilityPolicy;
+  private contentModeration: ContentModerationReadPort =
+    defaultContentModerationReadPort;
   private competition?: {
     start(client: PoolClient, id: string, actor: string): Promise<void>;
     withdraw(
@@ -59,6 +68,9 @@ export class TournamentsService {
   }
   setVisibilityPolicy(policy: VisibilityPolicy) {
     this.visibility = policy;
+  }
+  setContentModeration(port: ContentModerationReadPort) {
+    this.contentModeration = port;
   }
   async invalidatePendingInvitationsForBlock(
     client: PoolClient,
@@ -224,11 +236,21 @@ export class TournamentsService {
     };
   }
 
-  private view(row: TournamentRow, privateView = false) {
+  private view(
+    row: TournamentRow,
+    privateView = false,
+    moderation?: TournamentContentModerationFlags,
+  ) {
     return {
       id: row.id,
-      name: row.name,
-      description: row.description,
+      name:
+        moderation?.nameHidden && row.name !== null
+          ? MODERATED_TOURNAMENT_NAME
+          : row.name,
+      description:
+        moderation?.descriptionHidden && row.description !== null
+          ? MODERATED_TOURNAMENT_DESCRIPTION
+          : row.description,
       badge: row.badge,
       format: row.format,
       maxParticipants: row.max_participants,
@@ -242,6 +264,19 @@ export class TournamentsService {
         ? { inviteCode: row.invite_code, joinLink: `/join/${row.invite_code}` }
         : {}),
     };
+  }
+
+  private async projectedView(
+    client: PoolClient,
+    row: TournamentRow,
+    privateView = false,
+  ) {
+    const mod = (
+      await this.contentModeration.getHiddenTournamentFields(client, [
+        { id: row.id, name: row.name, description: row.description },
+      ])
+    ).get(row.id);
+    return this.view(row, privateView, mod);
   }
 
   private memberView(row: MemberRow, owner: string, avatarSuppressed = false) {
@@ -310,10 +345,20 @@ export class TournamentsService {
         context,
         async (client, user) => {
           const result = await this.repo.list(client, user.id, query);
+          const hidden = await this.contentModeration.getHiddenTournamentFields(
+            client,
+            result.items.map((row) => ({
+              id: row.id,
+              name: row.name,
+              description: row.description,
+            })),
+          );
           return {
             ...query,
             total: result.total,
-            items: result.items.map((row) => this.view(row, true)),
+            items: result.items.map((row) =>
+              this.view(row, true, hidden.get(row.id)),
+            ),
           };
         },
         true,
@@ -328,6 +373,11 @@ export class TournamentsService {
   ) {
     return this.safe(() =>
       this.sessions.authorized(access, context, async (client, user) => {
+        await this.sessions.assertActorNotRestricted(
+          client,
+          user.id,
+          'Tu cuenta tiene una restricción temporal y no puede crear nuevos torneos.',
+        );
         const configuration = this.configuration(input);
         // Retry an extremely unlikely code collision without aborting the surrounding auth transaction.
         for (let attempt = 0; attempt < 3; attempt++) {
@@ -357,7 +407,7 @@ export class TournamentsService {
         async (client, user) => {
           const row = await this.required(client, id);
           await this.visible(client, row, user.id);
-          return this.view(row, true);
+          return this.projectedView(client, row, true);
         },
         true,
       ),
@@ -371,7 +421,7 @@ export class TournamentsService {
         const row = await this.repo.byCode(client, code);
         if (!row || row.status === 'draft') throw missing();
         return {
-          ...this.view(row),
+          ...(await this.projectedView(client, row)),
           canJoin:
             row.status === 'open' &&
             row.participant_count < row.max_participants!,
@@ -407,6 +457,14 @@ export class TournamentsService {
           const blockedIds = new Set(
             await this.visibility.blockedUserIds(client, user.id),
           );
+          const hiddenUsers = await this.contentModeration.getHiddenUserFields(
+            client,
+            result.items.map((member) => ({
+              id: member.user_id,
+              avatarKey: member.avatar_key ?? null,
+              leagueName: null,
+            })),
+          );
           return {
             ...query,
             total: result.total,
@@ -414,7 +472,8 @@ export class TournamentsService {
               this.memberView(
                 member,
                 row.organizer_id,
-                blockedIds.has(member.user_id),
+                blockedIds.has(member.user_id) ||
+                  Boolean(hiddenUsers.get(member.user_id)?.avatarHidden),
               ),
             ),
           };
@@ -436,14 +495,19 @@ export class TournamentsService {
         this.owner(row, user.id);
         this.editable(row);
         const configuration = this.configuration(input, row);
+        if (row.status === 'draft' && configuration.status === 'open') {
+          await this.sessions.assertActorNotRestricted(
+            client,
+            user.id,
+            'Tu cuenta tiene una restricción temporal y no puede publicar borradores.',
+          );
+        }
         if (row.participant_count > (configuration.max_participants ?? 0))
           throw conflict(
             'La capacidad no puede ser inferior a los participantes inscritos.',
           );
-        return this.view(
-          await this.repo.update(client, id, configuration),
-          true,
-        );
+        const updated = await this.repo.update(client, id, configuration);
+        return this.projectedView(client, updated, true);
       }),
     );
   }
@@ -474,15 +538,27 @@ export class TournamentsService {
         if (existing?.is_participant && existing.status === 'active')
           return {
             outcome: 'joined' as const,
-            tournament: this.view(row, true),
+            tournament: await this.projectedView(client, row, true),
             member: this.memberView(existing, row.organizer_id),
           };
+        await this.sessions.assertActorNotRestricted(
+          client,
+          user.id,
+          'Tu cuenta tiene una restricción temporal y no puede inscribirse en nuevos torneos.',
+        );
         if (row.participant_count >= row.max_participants!)
-          return { outcome: 'spectator' as const, tournament: this.view(row) };
+          return {
+            outcome: 'spectator' as const,
+            tournament: await this.projectedView(client, row),
+          };
         const member = await this.repo.join(client, id, user.id);
         return {
           outcome: 'joined' as const,
-          tournament: this.view((await this.repo.get(client, id))!, true),
+          tournament: await this.projectedView(
+            client,
+            (await this.repo.get(client, id))!,
+            true,
+          ),
           member: this.memberView(member, row.organizer_id),
         };
       }),
@@ -496,25 +572,44 @@ export class TournamentsService {
     memberId: string,
     input: CollaboratorInput,
   ) {
-    return this.safe(() =>
-      this.sessions.authorized(access, context, async (client, user) => {
-        const row = await this.required(client, id, true);
-        this.owner(row, user.id);
-        if (row.status !== 'in_progress') this.editable(row);
-        const member = await this.activeMember(client, row, memberId);
-        if (member.user_id === row.organizer_id)
-          throw conflict('El organizador ya tiene permisos de moderación.');
-        if (input.enabled && !member.is_collaborator && !member.is_participant)
-          throw conflict(
-            'Los nuevos colaboradores deben ser jugadores activos del torneo.',
+    return this.safe(async () => {
+      const targetUserId = input.enabled
+        ? await this.repo.memberUserId(id, memberId)
+        : undefined;
+      return this.sessions.authorizedWithUsers(
+        access,
+        context,
+        targetUserId ? [targetUserId] : [],
+        async (client, user) => {
+          const row = await this.required(client, id, true);
+          this.owner(row, user.id);
+          if (row.status !== 'in_progress') this.editable(row);
+          const member = await this.activeMember(client, row, memberId);
+          if (member.user_id === row.organizer_id)
+            throw conflict('El organizador ya tiene permisos de moderación.');
+          if (
+            input.enabled &&
+            !member.is_collaborator &&
+            !member.is_participant
+          )
+            throw conflict(
+              'Los nuevos colaboradores deben ser jugadores activos del torneo.',
+            );
+          if (input.enabled && !member.is_collaborator) {
+            await this.sessions.assertTargetNotRestricted(
+              client,
+              member.user_id,
+              'El usuario seleccionado no puede ser designado colaborador en este momento.',
+            );
+          }
+          await this.repo.collaborator(client, memberId, input.enabled);
+          return this.memberView(
+            (await this.repo.member(client, id, memberId))!,
+            row.organizer_id,
           );
-        await this.repo.collaborator(client, memberId, input.enabled);
-        return this.memberView(
-          (await this.repo.member(client, id, memberId))!,
-          row.organizer_id,
-        );
-      }),
-    );
+        },
+      );
+    });
   }
 
   async transfer(
@@ -523,35 +618,50 @@ export class TournamentsService {
     id: string,
     input: TransferTournamentInput,
   ) {
-    return this.safe(() =>
-      this.sessions.authorized(access, context, async (client, user) => {
-        const row = await this.required(client, id, true);
-        this.owner(row, user.id);
-        if (row.status !== 'in_progress') this.editable(row);
-        this.confirm(input);
-        const member = await this.activeMember(client, row, input.memberId);
-        if (member.user_id === user.id)
-          throw conflict('Ya eres el organizador.');
-        if (!member.is_participant && !member.is_collaborator)
-          throw conflict(
-            'El nuevo organizador debe ser participante o colaborador.',
-          );
-        await this.repo.transfer(client, id, member.user_id);
-        const blockedWithNewOrganizer = await this.visibility.blockedUserIds(
-          client,
-          member.user_id,
-        );
-        if (blockedWithNewOrganizer.length) {
-          await this.repo.invalidatePendingInvitationsForUsers?.(
+    return this.safe(async () => {
+      const recipientUserId = await this.repo.memberUserId(id, input.memberId);
+      return this.sessions.authorizedWithUsers(
+        access,
+        context,
+        recipientUserId ? [recipientUserId] : [],
+        async (client, user) => {
+          const row = await this.required(client, id, true);
+          this.owner(row, user.id);
+          if (row.status !== 'in_progress') this.editable(row);
+          this.confirm(input);
+          const member = await this.activeMember(client, row, input.memberId);
+          if (member.user_id === user.id)
+            throw conflict('Ya eres el organizador.');
+          if (!member.is_participant && !member.is_collaborator)
+            throw conflict(
+              'El nuevo organizador debe ser participante o colaborador.',
+            );
+          await this.sessions.assertTargetNotRestricted(
             client,
-            id,
-            blockedWithNewOrganizer,
-            'blocked',
+            member.user_id,
+            'El usuario seleccionado no puede asumir la organización en este momento.',
           );
-        }
-        return this.view((await this.repo.get(client, id))!, true);
-      }),
-    );
+          await this.repo.transfer(client, id, member.user_id);
+          const blockedWithNewOrganizer = await this.visibility.blockedUserIds(
+            client,
+            member.user_id,
+          );
+          if (blockedWithNewOrganizer.length) {
+            await this.repo.invalidatePendingInvitationsForUsers?.(
+              client,
+              id,
+              blockedWithNewOrganizer,
+              'blocked',
+            );
+          }
+          return this.projectedView(
+            client,
+            (await this.repo.get(client, id))!,
+            true,
+          );
+        },
+      );
+    });
   }
 
   async remove(
@@ -818,7 +928,11 @@ export class TournamentsService {
           id,
           'tournament_cancelled',
         );
-        return this.view((await this.repo.get(client, id))!, true);
+        return this.projectedView(
+          client,
+          (await this.repo.get(client, id))!,
+          true,
+        );
       }),
     );
   }
@@ -840,7 +954,11 @@ export class TournamentsService {
             id,
             'tournament_closed',
           );
-          return this.view((await this.repo.get(client, id))!, true);
+          return this.projectedView(
+            client,
+            (await this.repo.get(client, id))!,
+            true,
+          );
         }
         throw new ApiError(
           409,

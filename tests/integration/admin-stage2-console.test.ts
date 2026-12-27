@@ -312,6 +312,11 @@ before(async () => {
 async function resetDatabase() {
   await pool.query(`
     TRUNCATE TABLE
+      fcmatch.admin_idempotency_keys,
+      fcmatch.admin_safety_case_measures,
+      fcmatch.admin_content_moderations,
+      fcmatch.admin_account_measures,
+      fcmatch.admin_measures,
       fcmatch.admin_notifications,
       fcmatch.admin_notification_counters,
       fcmatch.admin_safety_case_events,
@@ -464,14 +469,21 @@ test('Etapa 2: flujo completo de expedientes, concurrencia 409, D2 rechazo measu
   const srStatuses = [sr1.status, sr2.status].sort();
   assert.deepEqual(srStatuses, [200, 409]);
 
-  // D2: measure_applied rechazado con 409 FEATURE_NOT_ENABLED
+  // Etapa 3: sin measuresService inyectado en stack Etapa 2, measure_applied sin linkedMeasureId da 422 y con linkedMeasureId da 409 FEATURE_NOT_ENABLED
   const deniedMeasure = await client.post(`/reports/${liveCase.id}/close`, {
     expectedVersion: 2,
     outcome: 'measure_applied',
-    reason: 'Intento de cierre con medida todavía no disponible.',
+    reason: 'Intento de cierre sin indicar medida vinculada.',
   });
-  assert.equal(deniedMeasure.status, 409);
-  assert.equal(deniedMeasure.body.error.code, 'FEATURE_NOT_ENABLED');
+  assert.equal(deniedMeasure.status, 422);
+  const unlinkedMeasure = await client.post(`/reports/${liveCase.id}/close`, {
+    expectedVersion: 2,
+    outcome: 'measure_applied',
+    linkedMeasureId: randomUUID(),
+    reason: 'Intento de cierre en stack Etapa 2 sin servicio de medidas.',
+  });
+  assert.equal(unlinkedMeasure.status, 409);
+  assert.equal(unlinkedMeasure.body.error.code, 'FEATURE_NOT_ENABLED');
 
   // Cierre concurrente: 1x 200 y 1x 409
   const [cl1, cl2] = await Promise.all([

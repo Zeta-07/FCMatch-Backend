@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { ApiError } from '../../../shared/errors/api-error.js';
@@ -6,8 +6,11 @@ import type { AdminAuthConfig } from '../../../shared/config/admin-auth.js';
 import type { AdminBrowserContext } from '../../../shared/types/admin-browser-context.js';
 import type { AvatarStorage } from '../../../shared/storage/avatars.js';
 import { parseDto } from '../../../shared/utils/parse-dto.js';
+import { contentVersionHash } from '../../safety/service/content-moderation.js';
 import type { AdminAuthService } from './admin-auth.js';
 import type { AdminAuditService } from './admin-audit.js';
+import type { AdminMeasuresService } from './admin-measures.js';
+import { formatMeasureRef } from '../dto/admin-measures.js';
 import {
   ADMIN_DEFAULT_LIMIT,
   ADMIN_SUBLIST_DEFAULT_LIMIT,
@@ -68,18 +71,27 @@ function asIntOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isInteger(value) ? value : null;
 }
 
-function contentVersionHash(payload: Record<string, unknown>): string {
-  return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
-}
-
 export class AdminCasesService {
+  private measures?: AdminMeasuresService;
+
   constructor(
     private readonly repo: AdminCasesRepository,
     private readonly adminAuth: AdminAuthService,
     private readonly audit: AdminAuditService,
     private readonly config: AdminAuthConfig,
     private readonly avatarStorage: AvatarStorage | null,
-  ) {}
+    measures?: AdminMeasuresService,
+  ) {
+    if (measures) this.measures = measures;
+  }
+
+  setMeasuresService(measures: AdminMeasuresService): void {
+    this.measures = measures;
+  }
+
+  async verifyCaseExists(client: PoolClient, caseId: string): Promise<boolean> {
+    return this.repo.exists(client, caseId);
+  }
 
   /**
    * Puerto invocado desde SafetyService dentro de la transacción de POST /api/v1/reports.
@@ -162,7 +174,7 @@ export class AdminCasesService {
     };
   }
 
-  private async toDetail(row: AdminSafetyCaseDetailRow) {
+  private async toDetail(client: PoolClient, row: AdminSafetyCaseDetailRow) {
     const summary = await this.toSummary(row);
     const snap = row.contextSnapshot ?? {};
 
@@ -187,6 +199,27 @@ export class AdminCasesService {
     };
 
     const currentResource = this.computeCurrentResource(row);
+    const contentModeration = this.measures
+      ? await this.measures.inspectCaseContentModerationInTx(client, {
+          caseId: row.id,
+          caseStatus: row.status,
+          targetType: row.targetType,
+          reportedUserId: row.reportedUserId,
+          tournamentId: row.tournamentId,
+          contextSnapshot: snap,
+          liveUserExists: row.liveUserExists,
+          liveLeagueName: row.liveLeagueName,
+          liveAvatarKey: row.liveAvatarKey,
+          liveTournamentExists: row.liveTournamentExists,
+          liveTournamentName: row.liveTournamentName,
+          liveTournamentDescription: row.liveTournamentDescription,
+        })
+      : {
+          supported: false,
+          unsupportedReason: 'Moderación de contenido no habilitada.',
+          hideableScopes: [],
+          activeHides: [],
+        };
 
     return {
       ...summary,
@@ -199,6 +232,12 @@ export class AdminCasesService {
       reportedSnapshot,
       currentResource,
       resolutionReason: row.resolutionReason,
+      linkedMeasureId: row.linkedMeasureId,
+      linkedMeasureRef: row.linkedMeasureNumber
+        ? formatMeasureRef(row.linkedMeasureNumber)
+        : null,
+      linkedMeasuresCount: row.linkedMeasuresCount,
+      contentModeration,
       closedAt: row.closedAt,
     };
   }
@@ -492,7 +531,7 @@ export class AdminCasesService {
         if (!row) {
           throw new ApiError(404, 'NOT_FOUND', 'Expediente no encontrado.');
         }
-        return this.toDetail(row);
+        return this.toDetail(client, row);
       },
       {
         readOnly: true,
@@ -550,7 +589,21 @@ export class AdminCasesService {
           limit,
           nextCursor,
           hasNext,
-          items: pageRows,
+          items: pageRows.map((ev) => ({
+            id: ev.id,
+            eventType: ev.eventType,
+            fromStatus: ev.fromStatus,
+            toStatus: ev.toStatus,
+            versionAfter: ev.versionAfter,
+            resolutionOutcome: ev.resolutionOutcome,
+            reason: ev.reason,
+            linkedMeasureId: ev.linkedMeasureId,
+            linkedMeasureRef: ev.linkedMeasureNumber
+              ? formatMeasureRef(ev.linkedMeasureNumber)
+              : null,
+            actorType: ev.actorType,
+            createdAt: ev.createdAt,
+          })),
         };
       },
       {
@@ -644,7 +697,7 @@ export class AdminCasesService {
         });
 
         const updated = await this.repo.findDetail(client, locked.id);
-        return this.toDetail(updated!);
+        return this.toDetail(client, updated!);
       },
       {
         readOnly: false,
@@ -672,15 +725,13 @@ export class AdminCasesService {
           body.expectedVersion,
           ifMatchHeader,
         );
-        if (body.outcome === 'measure_applied') {
+        if (body.outcome === 'measure_applied' && !this.measures) {
           throw new ApiError(
             409,
             'FEATURE_NOT_ENABLED',
             'El cierre vinculado a una medida sancionadora o de contenido aún no está habilitado.',
           );
         }
-        const allowedOutcome: 'no_action' | 'insufficient_evidence' =
-          body.outcome;
         const locked = await this.repo.lockCase(client, caseId);
         if (!locked) {
           throw new ApiError(404, 'NOT_FOUND', 'Expediente no encontrado.');
@@ -702,12 +753,26 @@ export class AdminCasesService {
           );
         }
 
+        let linkedMeasure: { id: string; measureRef: string } | null = null;
+        if (body.outcome === 'measure_applied') {
+          linkedMeasure = await this.measures!.verifyMeasureForCaseCloseInTx(
+            client,
+            locked.id,
+            body.linkedMeasureId!,
+            {
+              reportedUserId: locked.reported_user_id,
+              tournamentId: locked.tournament_id,
+            },
+          );
+        }
+
         const nextVersion = locked.version + 1;
         await this.repo.transitionToClosed(client, {
           caseId: locked.id,
           nextVersion,
-          outcome: allowedOutcome,
+          outcome: body.outcome,
           reason: body.reason,
+          linkedMeasureId: linkedMeasure?.id ?? null,
           adminId: owner.id,
           correlationId,
         });
@@ -727,12 +792,18 @@ export class AdminCasesService {
             fromStatus: 'in_review',
             toStatus: 'closed',
             versionAfter: nextVersion,
-            resolutionOutcome: allowedOutcome,
+            resolutionOutcome: body.outcome,
+            ...(linkedMeasure
+              ? {
+                  linkedMeasureId: linkedMeasure.id,
+                  linkedMeasureRef: linkedMeasure.measureRef,
+                }
+              : {}),
           },
         });
 
         const updated = await this.repo.findDetail(client, locked.id);
-        return this.toDetail(updated!);
+        return this.toDetail(client, updated!);
       },
       {
         readOnly: false,
@@ -810,7 +881,7 @@ export class AdminCasesService {
         });
 
         const updated = await this.repo.findDetail(client, locked.id);
-        return this.toDetail(updated!);
+        return this.toDetail(client, updated!);
       },
       {
         readOnly: false,

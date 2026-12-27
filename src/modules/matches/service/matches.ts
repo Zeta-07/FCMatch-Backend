@@ -1077,37 +1077,51 @@ export class MatchesService {
     id: string,
     publicId: string,
   ) {
-    return this.safe(() =>
-      this.sessions.authorized(access, context, async (c, user) => {
-        const ctx = await this.locked(c, id, user.id),
-          m = ctx.match;
-        if (ctx.tournament.organizer_id !== user.id) throw forbidden();
-        this.actionable(m);
-        const moderators = this.moderators(ctx);
-        if (
-          m.status !== 'disputed' ||
-          moderators.length !== 2 ||
-          !moderators.includes(m.home_id) ||
-          !moderators.includes(m.away_id)
-        )
-          throw conflict(
-            'No corresponde un tercero temporal para esta disputa.',
+    return this.safe(async () => {
+      const targetUserId = await this.repo.transaction((c) =>
+        this.repo.userByPublicId(c, publicId),
+      );
+      return this.sessions.authorizedWithUsers(
+        access,
+        context,
+        targetUserId ? [targetUserId] : [],
+        async (c, user) => {
+          const ctx = await this.locked(c, id, user.id),
+            m = ctx.match;
+          if (ctx.tournament.organizer_id !== user.id) throw forbidden();
+          this.actionable(m);
+          const moderators = this.moderators(ctx);
+          if (
+            m.status !== 'disputed' ||
+            moderators.length !== 2 ||
+            !moderators.includes(m.home_id) ||
+            !moderators.includes(m.away_id)
+          )
+            throw conflict(
+              'No corresponde un tercero temporal para esta disputa.',
+            );
+          const target = await this.repo.userByPublicId(c, publicId);
+          if (!target || [m.home_id, m.away_id].includes(target))
+            throw invalid();
+          await this.sessions.assertTargetNotRestricted(
+            c,
+            target,
+            'El usuario seleccionado no puede ser designado tercero temporal en este momento.',
           );
-        const target = await this.repo.userByPublicId(c, publicId);
-        if (!target || [m.home_id, m.away_id].includes(target)) throw invalid();
-        const dispute = (await this.repo.dispute(c, id))!;
-        await this.repo.delegate(c, dispute.id, user.id, target);
-        await this.repo.audit(c, id, user.id, 'delegated', { publicId });
-        await this.notify(
-          c,
-          m,
-          'match_disputed',
-          `delegated:${dispute.id}:${target}`,
-          [target],
-        );
-        return { disputeId: dispute.id, publicId };
-      }),
-    );
+          const dispute = (await this.repo.dispute(c, id))!;
+          await this.repo.delegate(c, dispute.id, user.id, target);
+          await this.repo.audit(c, id, user.id, 'delegated', { publicId });
+          await this.notify(
+            c,
+            m,
+            'match_disputed',
+            `delegated:${dispute.id}:${target}`,
+            [target],
+          );
+          return { disputeId: dispute.id, publicId };
+        },
+      );
+    });
   }
 
   async report(

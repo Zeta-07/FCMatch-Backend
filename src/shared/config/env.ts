@@ -34,6 +34,16 @@ const schema = z
     S3_ACCESS_KEY_ID: z.string().default(''),
     S3_SECRET_ACCESS_KEY: z.string().default(''),
     S3_BUCKET: z.string().default(''),
+    SUPPORT_CONTACT_EMAIL: z
+      .string()
+      .trim()
+      .default('')
+      .refine(
+        (value) =>
+          value === '' ||
+          (value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)),
+        'Correo de soporte inválido.',
+      ),
   })
   .superRefine((value, ctx) => {
     if (value.STORAGE_PROVIDER === 's3-local') {

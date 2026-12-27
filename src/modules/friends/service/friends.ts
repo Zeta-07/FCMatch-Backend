@@ -10,6 +10,12 @@ import type {
 } from '../../users/service/visibility.js';
 import { emit } from '../../notifications/service/notifications.js';
 import {
+  defaultContentModerationReadPort,
+  MODERATED_LEAGUE_NAME,
+  type ContentModerationReadPort,
+  type UserContentModerationFlags,
+} from '../../safety/service/content-moderation.js';
+import {
   FriendsRepository,
   type FriendRequestRow,
   type FriendRequestStatus,
@@ -88,12 +94,18 @@ const notFound = (message = 'Recurso no encontrado.') =>
   new ApiError(404, 'NOT_FOUND', message);
 
 export class FriendsService {
+  private contentModeration: ContentModerationReadPort =
+    defaultContentModerationReadPort;
   constructor(
     private readonly repo: FriendsRepository,
     private readonly sessions: SessionsService,
     private readonly storage: AvatarStorage | null,
     private readonly limits: SocialLimitsConfig,
   ) {}
+
+  setContentModeration(port: ContentModerationReadPort) {
+    this.contentModeration = port;
+  }
 
   private async toUserSummary(
     user: {
@@ -104,18 +116,25 @@ export class FriendsService {
       avatar_key: string | null;
     },
     suppressed = false,
+    moderation?: UserContentModerationFlags,
   ): Promise<SocialUserSummary> {
+    const avatarSuppressed = suppressed || Boolean(moderation?.avatarHidden);
+    const leagueModerated = Boolean(moderation?.leagueNameHidden);
     let avatar: { url: string; expiresAt: string } | null = null;
-    if (!suppressed && user.avatar_key && this.storage) {
+    if (!avatarSuppressed && user.avatar_key && this.storage) {
       avatar = await this.storage.sign(user.avatar_key).catch(() => null);
     }
     return {
       publicId: user.public_id,
       publicNumber: String(user.public_number),
       username: user.username,
-      leagueName: user.league_name,
+      leagueName: suppressed
+        ? null
+        : leagueModerated
+          ? MODERATED_LEAGUE_NAME
+          : user.league_name,
       avatar,
-      avatarSuppressed: suppressed,
+      avatarSuppressed,
     };
   }
 
@@ -124,10 +143,22 @@ export class FriendsService {
     viewerId: string,
     row: FriendRequestRow,
     knownBlocked?: boolean,
+    moderation?: UserContentModerationFlags,
   ): Promise<FriendRequestItem> {
     const suppressed =
       knownBlocked ??
       (await this.repo.isBlockedBetween(client, viewerId, row.counterpart_id));
+    const effectiveModeration =
+      moderation ??
+      (
+        await this.contentModeration.getHiddenUserFields(client, [
+          {
+            id: row.counterpart_id,
+            avatarKey: row.counterpart_avatar_key,
+            leagueName: row.counterpart_league_name,
+          },
+        ])
+      ).get(row.counterpart_id);
     const counterpart = await this.toUserSummary(
       {
         public_id: row.counterpart_public_id,
@@ -137,6 +168,7 @@ export class FriendsService {
         avatar_key: row.counterpart_avatar_key,
       },
       suppressed,
+      effectiveModeration,
     );
     return {
       id: row.id,
@@ -266,10 +298,18 @@ export class FriendsService {
     items: { id: string; summary: SocialUserSummary }[];
   }> {
     const page = await this.repo.searchActiveFriends(client, userId, opts);
+    const moderated = await this.contentModeration.getHiddenUserFields(
+      client,
+      page.items.map((row) => ({
+        id: row.id,
+        avatarKey: row.avatar_key,
+        leagueName: row.league_name,
+      })),
+    );
     const items = await Promise.all(
       page.items.map(async (row) => ({
         id: row.id,
-        summary: await this.toUserSummary(row, false),
+        summary: await this.toUserSummary(row, false, moderated.get(row.id)),
       })),
     );
     return { total: page.total, items };
@@ -290,11 +330,23 @@ export class FriendsService {
           query.page,
           query.limit,
         );
+        const moderated = await this.contentModeration.getHiddenUserFields(
+          client,
+          page.items.map((row) => ({
+            id: row.user_id,
+            avatarKey: row.avatar_key,
+            leagueName: row.league_name,
+          })),
+        );
         const items = await Promise.all(
           page.items.map(async (row) => ({
             friendshipId: row.friendship_id,
             since: row.since.toISOString(),
-            user: await this.toUserSummary(row, false),
+            user: await this.toUserSummary(
+              row,
+              false,
+              moderated.get(row.user_id),
+            ),
           })),
         );
         return {
@@ -353,6 +405,14 @@ export class FriendsService {
         const blockedIds = new Set(
           await this.repo.blockedUserIds(client, actor.id),
         );
+        const moderated = await this.contentModeration.getHiddenUserFields(
+          client,
+          page.items.map((row) => ({
+            id: row.counterpart_id,
+            avatarKey: row.counterpart_avatar_key,
+            leagueName: row.counterpart_league_name,
+          })),
+        );
         const items = await Promise.all(
           page.items.map((row) =>
             this.toRequestItem(
@@ -360,6 +420,7 @@ export class FriendsService {
               actor.id,
               row,
               blockedIds.has(row.counterpart_id),
+              moderated.get(row.counterpart_id),
             ),
           ),
         );
@@ -413,6 +474,11 @@ export class FriendsService {
       context,
       [resolved.id],
       async (client, actor) => {
+        await this.sessions.assertActorNotRestricted(
+          client,
+          actor.id,
+          'Tu cuenta tiene una restricción temporal y no puede enviar solicitudes de amistad.',
+        );
         if (actor.id === resolved.id) {
           throw new ApiError(
             422,
@@ -526,11 +592,25 @@ export class FriendsService {
           target: { kind: 'friend_request', id: created.id },
           recipientIds: [target.id],
         });
+        const moderated = await this.contentModeration.getHiddenUserFields(
+          client,
+          [
+            {
+              id: target.id,
+              avatarKey: target.avatar_key,
+              leagueName: target.league_name,
+            },
+          ],
+        );
         return {
           id: created.id,
           direction: 'sent',
           status: 'pending',
-          counterpart: await this.toUserSummary(target, false),
+          counterpart: await this.toUserSummary(
+            target,
+            false,
+            moderated.get(target.id),
+          ),
           createdAt: created.created_at.toISOString(),
           respondedAt: null,
         };
@@ -550,6 +630,11 @@ export class FriendsService {
       context,
       [participants.sender_id, participants.recipient_id],
       async (client, actor) => {
+        await this.sessions.assertActorNotRestricted(
+          client,
+          actor.id,
+          'Tu cuenta tiene una restricción temporal y no puede aceptar solicitudes de amistad.',
+        );
         const row = await this.repo.findRequestByIdForViewer(
           client,
           requestId,
@@ -634,6 +719,11 @@ export class FriendsService {
       context,
       [participants.sender_id, participants.recipient_id],
       async (client, actor) => {
+        await this.sessions.assertActorNotRestricted(
+          client,
+          actor.id,
+          'Tu cuenta tiene una restricción temporal y no puede aceptar solicitudes de amistad.',
+        );
         const row = await this.repo.findRequestByIdForViewer(
           client,
           requestId,
@@ -693,6 +783,11 @@ export class FriendsService {
       context,
       [participants.sender_id, participants.recipient_id],
       async (client, actor) => {
+        await this.sessions.assertActorNotRestricted(
+          client,
+          actor.id,
+          'Tu cuenta tiene una restricción temporal y no puede aceptar solicitudes de amistad.',
+        );
         const row = await this.repo.findRequestByIdForViewer(
           client,
           requestId,

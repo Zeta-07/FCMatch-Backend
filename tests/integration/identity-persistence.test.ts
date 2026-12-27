@@ -243,6 +243,11 @@ test('identidad BD: tablas preservadas, ampliaciones hasta Fase 7 y migración r
       'admin_safety_case_events',
       'admin_notification_counters',
       'admin_notifications',
+      'admin_measures',
+      'admin_account_measures',
+      'admin_content_moderations',
+      'admin_safety_case_measures',
+      'admin_idempotency_keys',
     ].sort(),
   );
   const columns = await pool.query<{

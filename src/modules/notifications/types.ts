@@ -14,13 +14,17 @@ export type NotificationType =
   | 'friend_request'
   | 'friend_request_accepted'
   | 'tournament_invitation'
-  | 'tournament_invitation_accepted';
+  | 'tournament_invitation_accepted'
+  | 'account_restricted'
+  | 'account_restriction_lifted'
+  | 'content_moderated';
 
 export type NotificationTarget =
   | { kind: 'match'; id: string }
   | { kind: 'tournament'; id: string; section: 'overview' | 'matches' }
   | { kind: 'friend_request'; id: string }
-  | { kind: 'tournament_invitation'; id: string };
+  | { kind: 'tournament_invitation'; id: string }
+  | { kind: 'account'; id: string };
 
 export type NotificationItem = {
   id: string;
