@@ -266,8 +266,21 @@ function fixture() {
     ) {
       return work(connection, { id: actor });
     },
+    async authorizedWithUsers(
+      _access: string,
+      _context: BrowserContext,
+      _extraUserIds: readonly string[],
+      work: (client: PoolClient, user: { id: string }) => Promise<unknown>,
+    ) {
+      return work(connection, { id: actor });
+    },
+    async assertActorNotRestricted() {},
+    async assertTargetNotRestricted() {},
   } as unknown as SessionsService;
   const repo = {
+    async memberUserId(_id: string, memberId: string) {
+      return members.find((member) => member.id === memberId)?.user_id;
+    },
     async publicRead<T>(work: (client: PoolClient) => Promise<T>) {
       return work(connection);
     },

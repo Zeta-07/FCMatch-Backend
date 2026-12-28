@@ -79,4 +79,5 @@ export type MemberRow = {
   public_id: string;
   public_number: string;
   username: string;
+  avatar_key?: string | null;
 };

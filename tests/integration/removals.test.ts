@@ -90,6 +90,24 @@ async function fixture(
         return work(client, { id: access });
       });
     },
+    async authorizedWithUsers<T>(
+      access: string,
+      ctx: BrowserContext,
+      _targetUserIds: readonly string[],
+      work: (client: PoolClient, user: { id: string }) => Promise<T>,
+    ) {
+      return (this as unknown as SessionsService).authorized(access, ctx, work);
+    },
+    async assertActorNotRestricted(
+      _client: PoolClient,
+      _userId: string,
+      _message?: string,
+    ) {},
+    async assertTargetNotRestricted(
+      _client: PoolClient,
+      _targetUserId: string,
+      _message?: string,
+    ) {},
   } as unknown as SessionsService;
   const tournaments = new TournamentsService(
     repository?.(pool) ?? new TournamentsRepository(pool),

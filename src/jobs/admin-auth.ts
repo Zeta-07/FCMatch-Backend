@@ -4,13 +4,18 @@ export interface AdminCasesReconciler {
   reconcileMissingCases(): Promise<number>;
 }
 
-// Idempotent periodic cleanup of expired admin MFA challenges and attempt buckets,
-// plus best-effort reconciliation of any post-migration safety reports missing a case.
-// Never modifies or deletes admin_audit_events.
+export interface AdminMeasuresCleaner {
+  cleanupExpiredIdempotencyKeys(): Promise<number>;
+}
+
+// Idempotent periodic cleanup of expired admin MFA challenges, attempt buckets
+// and idempotency keys, plus best-effort reconciliation of missing cases.
+// Never modifies or deletes admin_audit_events or measure histories.
 export function scheduleAdminAuthCleanup(
   service: AdminAuthService,
   intervalMs = 300_000,
   reconciler?: AdminCasesReconciler,
+  measuresCleaner?: AdminMeasuresCleaner,
 ) {
   let running: Promise<void> | undefined;
   const run = () => {
@@ -29,6 +34,15 @@ export function scheduleAdminAuthCleanup(
         } catch {
           console.error(
             'No se pudo completar la reconciliación periódica de expedientes administrativos.',
+          );
+        }
+      }
+      if (measuresCleaner) {
+        try {
+          await measuresCleaner.cleanupExpiredIdempotencyKeys();
+        } catch {
+          console.error(
+            'No se pudo completar la limpieza de claves de idempotencia administrativas.',
           );
         }
       }

@@ -13,6 +13,7 @@ export type SessionRow = {
   expires_at: Date;
   consumed_at: Date | null;
   revoked_at: Date | null;
+  revoked_by_measure_id?: string | null;
   now: Date;
 };
 export class SessionsRepository extends IdentityRepository {
@@ -121,6 +122,20 @@ export class SessionsRepository extends IdentityRepository {
     await client.query(
       'UPDATE fcmatch.sessions SET revoked_at = clock_timestamp() WHERE user_id = $1 AND revoked_at IS NULL',
       [userId],
+    );
+  }
+  async revokeAllForMeasure(
+    client: PoolClient,
+    userId: string,
+    measureId: string,
+  ) {
+    await client.query(
+      'SELECT id FROM fcmatch.sessions WHERE user_id = $1 AND parent_id IS NULL ORDER BY id FOR UPDATE',
+      [userId],
+    );
+    await client.query(
+      'UPDATE fcmatch.sessions SET revoked_at = clock_timestamp(), revoked_by_measure_id = $2::uuid WHERE user_id = $1 AND revoked_at IS NULL',
+      [userId, measureId],
     );
   }
   async loginBucket(client: PoolClient, key: Buffer) {

@@ -133,6 +133,24 @@ async function fixture(label = 'Eliminatoria Fase 5') {
         return work(c, user);
       });
     },
+    async authorizedWithUsers<T>(
+      access: string,
+      ctx: BrowserContext,
+      _targetUserIds: readonly string[],
+      work: (c: PoolClient, user: Credentials) => Promise<T>,
+    ) {
+      return (this as unknown as SessionsService).authorized(access, ctx, work);
+    },
+    async assertActorNotRestricted(
+      _client: PoolClient,
+      _userId: string,
+      _message?: string,
+    ) {},
+    async assertTargetNotRestricted(
+      _client: PoolClient,
+      _targetUserId: string,
+      _message?: string,
+    ) {},
   } as unknown as SessionsService;
   const objects = new Map<string, { body: Buffer; contentType: string }>();
   const signed: string[] = [];
@@ -1395,6 +1413,28 @@ test('concurrencia PG real: dos conexiones serializan start/report/confirm/resol
           throw error;
         }
       },
+      async authorizedWithUsers<T>(
+        access: string,
+        ctx: BrowserContext,
+        _targetUserIds: readonly string[],
+        work: (c: PoolClient, user: Credentials) => Promise<T>,
+      ) {
+        return (this as unknown as SessionsService).authorized(
+          access,
+          ctx,
+          work,
+        );
+      },
+      async assertActorNotRestricted(
+        _client: PoolClient,
+        _userId: string,
+        _message?: string,
+      ) {},
+      async assertTargetNotRestricted(
+        _client: PoolClient,
+        _targetUserId: string,
+        _message?: string,
+      ) {},
     } as unknown as SessionsService;
     const tournaments = new TournamentsService(
       new TournamentsRepository(pool),

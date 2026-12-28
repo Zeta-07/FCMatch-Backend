@@ -266,6 +266,13 @@ test('contrato API: conserva identidad/notificaciones/torneos y declara Fase 3 p
       'getAdminNotificationsUnreadCount',
       'markAdminNotificationRead',
       'markAllAdminNotificationsRead',
+      'getAdminUserSuspensionImpact',
+      'applyAdminUserSuspension',
+      'liftAdminUserSuspension',
+      'listAdminUserMeasures',
+      'listAdminSafetyCaseMeasures',
+      'hideAdminCaseContent',
+      'restoreAdminContentAction',
     ].sort(),
   );
   assert.equal(new Set(ids).size, ids.length);
@@ -549,6 +556,43 @@ test('contrato Etapa 2 AdminWeb: privacidad sin correos ni identidad del denunci
     }
   }
   assert.ok(fields(schema('AdminSafetyCaseDetail')).includes('reporterRef'));
+});
+
+test('contrato Etapa 3 AdminWeb: Idempotency-Key obligatoria en mutaciones sensibles y avisos neutros', () => {
+  const sensitiveMutations = [
+    ['/admin/users/{id}/suspensions', 'post'],
+    ['/admin/users/{id}/suspensions/{measureId}/lift', 'post'],
+    ['/admin/reports/{id}/content-actions', 'post'],
+    ['/admin/content-actions/{measureId}/restore', 'post'],
+  ] as const;
+  for (const [pathName, method] of sensitiveMutations) {
+    const op = operation(pathName, method);
+    assert.ok(
+      op.parameters?.some((p) => p.$ref?.endsWith('/AdminIdempotencyKey')),
+      `${op.operationId} debe exigir cabecera Idempotency-Key`,
+    );
+  }
+  const restrictionFields = fields(schema('AccountRestrictionNotice'));
+  for (const forbidden of [
+    'caseRef',
+    'reason',
+    'reporterRef',
+    'measureRef',
+    'email',
+  ]) {
+    assert.ok(
+      !restrictionFields.includes(forbidden),
+      `AccountRestrictionNotice no debe exponer ${forbidden}`,
+    );
+  }
+  const notificationTypes = schema('Notification').properties?.['type']?.enum;
+  for (const type of [
+    'account_restricted',
+    'account_restriction_lifted',
+    'content_moderated',
+  ]) {
+    assert.ok(notificationTypes?.includes(type), `Falta tipo ${type}`);
+  }
 });
 
 test('contrato identidad: declarar operaciones planned no las implementa ni modifica health', async () => {

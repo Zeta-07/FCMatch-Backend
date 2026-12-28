@@ -49,6 +49,8 @@ tags:
     description: Supervisión en solo lectura de usuarios, torneos y partidos sin permisos deportivos ni exposición de correos.
   - name: Administración — Auditoría y Avisos
     description: Historial administrativo por cursor HMAC y bandeja privada de avisos del propietario con secuencia serializada.
+  - name: Administración — Medidas y Moderación
+    description: Suspensiones temporales de cuenta, evaluación de impacto deportivo, levantamiento y ocultamiento/restauración de contenido por versión exacta (Etapa 3).
 security:
   - AccessToken: []
 paths:
@@ -3953,6 +3955,126 @@ paths:
           $ref: '#/components/responses/InvalidInput'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+  /admin/reports/{id}/measures:
+    get:
+      operationId: listAdminSafetyCaseMeasures
+      tags: [Administración — Medidas y Moderación]
+      x-implementation-status: implemented
+      summary: Listar medidas de cuenta y moderación de contenido vinculadas a un expediente
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminResourceId'
+        - $ref: '#/components/parameters/AdminPage'
+        - $ref: '#/components/parameters/AdminSublistLimit'
+        - $ref: '#/components/parameters/AdminCursor'
+      responses:
+        '200':
+          description: Medidas vinculadas al expediente ordenadas cronológicamente.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminCaseMeasurePage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/reports/{id}/content-actions:
+    post:
+      operationId: hideAdminCaseContent
+      tags: [Administración — Medidas y Moderación]
+      x-implementation-status: implemented
+      summary: Ocultar por versión exacta un contenido moderable denunciado en el expediente
+      security:
+        - AdminAccessToken: []
+          AdminCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminResourceId'
+        - $ref: '#/components/parameters/AdminIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminHideContentRequest'
+      responses:
+        '201':
+          description: Ocultamiento registrado, vinculado al expediente y auditado atómicamente.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminContentModerationItem'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/AdminUnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/content-actions/{measureId}/restore:
+    post:
+      operationId: restoreAdminContentAction
+      tags: [Administración — Medidas y Moderación]
+      x-implementation-status: implemented
+      summary: Restaurar una medida de ocultamiento de contenido si la versión exacta sigue vigente
+      security:
+        - AdminAccessToken: []
+          AdminCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminMeasureId'
+        - $ref: '#/components/parameters/AdminIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminRestoreContentRequest'
+      responses:
+        '200':
+          description: Medida restaurada con evaluación de visibilidad efectiva ante otras medidas vigentes.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminRestoreContentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/AdminUnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
   /admin/users:
     get:
       operationId: listAdminUsers
@@ -3977,7 +4099,8 @@ paths:
           in: query
           schema:
             type: string
-            enum: [all, active, email_unverified]
+            enum:
+              [all, active, email_unverified, restricted, full_block, suspended]
             default: all
         - name: sortBy
           in: query
@@ -4116,6 +4239,158 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/users/{id}/measures:
+    get:
+      operationId: listAdminUserMeasures
+      tags: [Administración — Medidas y Moderación]
+      x-implementation-status: implemented
+      summary: Listar historial paginado de medidas administrativas de cuenta de un usuario
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminResourceId'
+        - $ref: '#/components/parameters/AdminPage'
+        - $ref: '#/components/parameters/AdminSublistLimit'
+        - $ref: '#/components/parameters/AdminCursor'
+      responses:
+        '200':
+          description: Historial de medidas de cuenta del usuario ordenado por fecha descendente.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAccountMeasurePage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/users/{id}/suspension-impact:
+    get:
+      operationId: getAdminUserSuspensionImpact
+      tags: [Administración — Medidas y Moderación]
+      x-implementation-status: implemented
+      summary: Evaluar impacto competitivo informativo previo a una medida de bloqueo total
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminResourceId'
+      responses:
+        '200':
+          description: Evaluación informativa de compromisos deportivos activos del usuario.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserSuspensionImpactResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/users/{id}/suspensions:
+    post:
+      operationId: applyAdminUserSuspension
+      tags: [Administración — Medidas y Moderación]
+      x-implementation-status: implemented
+      summary: Aplicar suspensión temporal (restringida o bloqueo total sin impacto) con reautenticación e idempotencia
+      security:
+        - AdminAccessToken: []
+          AdminCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminResourceId'
+        - $ref: '#/components/parameters/AdminIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminApplySuspensionRequest'
+      responses:
+        '201':
+          description: Medida aplicada, auditada y en su caso sesiones revocadas atómicamente.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAccountMeasureItem'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/AdminUnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/users/{id}/suspensions/{measureId}/lift:
+    post:
+      operationId: liftAdminUserSuspension
+      tags: [Administración — Medidas y Moderación]
+      x-implementation-status: implemented
+      summary: Levantar anticipadamente una suspensión temporal vigente registrando motivo y auditoría
+      security:
+        - AdminAccessToken: []
+          AdminCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminResourceId'
+        - $ref: '#/components/parameters/AdminMeasureId'
+        - $ref: '#/components/parameters/AdminIdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminLiftSuspensionRequest'
+      responses:
+        '200':
+          description: Medida levantada y auditada atómicamente.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAccountMeasureItem'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/AdminUnsupportedMedia'
         '422':
           $ref: '#/components/responses/InvalidInput'
         '429':
@@ -4890,6 +5165,24 @@ components:
       schema:
         type: string
         maxLength: 64
+    AdminMeasureId:
+      name: measureId
+      in: path
+      required: true
+      description: Identificador UUID de la medida administrativa.
+      schema:
+        type: string
+        format: uuid
+    AdminIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Clave de idempotencia obligatoria para prevenir duplicados en mutaciones administrativas sensibles.
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 128
+        pattern: '^[A-Za-z0-9._:-]+$'
   headers:
     NoStore:
       description: No conservar datos de identidad o URLs firmadas en cachés.
@@ -6373,6 +6666,16 @@ components:
             id:
               type: string
               format: uuid
+        - type: object
+          additionalProperties: false
+          required: [kind, id]
+          properties:
+            kind:
+              type: string
+              const: account
+            id:
+              type: string
+              format: uuid
     Notification:
       type: object
       additionalProperties: false
@@ -6399,6 +6702,9 @@ components:
               friend_request_accepted,
               tournament_invitation,
               tournament_invitation_accepted,
+              account_restricted,
+              account_restriction_lifted,
+              content_moderated,
             ]
         target:
           $ref: '#/components/schemas/NotificationTarget'
@@ -6657,6 +6963,10 @@ components:
           anyOf:
             - $ref: '#/components/schemas/Avatar'
             - type: 'null'
+        avatarSuppressed:
+          type: boolean
+        leagueNameModerated:
+          type: boolean
         statistics:
           type: 'null'
         history:
@@ -6666,6 +6976,19 @@ components:
             type: object
         relationship:
           $ref: '#/components/schemas/ViewerRelationship'
+    AccountRestrictionNotice:
+      type: object
+      additionalProperties: false
+      required: [mode, expiresAt, supportContact]
+      properties:
+        mode:
+          type: string
+          const: restricted
+        expiresAt:
+          type: string
+          format: date-time
+        supportContact:
+          type: [string, 'null']
     NumericOwnProfile:
       type: object
       additionalProperties: false
@@ -6678,6 +7001,10 @@ components:
         emailVerifiedAt:
           type: string
           format: date-time
+        accountRestriction:
+          oneOf:
+            - $ref: '#/components/schemas/AccountRestrictionNotice'
+            - type: 'null'
     NumericUsersPage:
       type: object
       additionalProperties: false
@@ -6710,6 +7037,10 @@ components:
           anyOf:
             - $ref: '#/components/schemas/Avatar'
             - type: 'null'
+        avatarSuppressed:
+          type: boolean
+        leagueNameModerated:
+          type: boolean
         statistics:
           type: 'null'
           description: Estado vacío de Fase 1; cálculo diferido a Fase 8, sin métricas inventadas.
@@ -6735,6 +7066,10 @@ components:
         emailVerifiedAt:
           type: string
           format: date-time
+        accountRestriction:
+          oneOf:
+            - $ref: '#/components/schemas/AccountRestrictionNotice'
+            - type: 'null'
     UsersPage:
       type: object
       additionalProperties: false
@@ -7426,6 +7761,9 @@ components:
           inProgressTournamentsCount,
           disputedMatchesCount,
           totalUsersCount,
+          activeSuspensionsCount,
+          activeRestrictedUsersCount,
+          activeFullBlockUsersCount,
           unreadNotificationsCount,
           observedAt,
         ]
@@ -7446,6 +7784,15 @@ components:
           type: integer
           minimum: 0
         totalUsersCount:
+          type: integer
+          minimum: 0
+        activeSuspensionsCount:
+          type: integer
+          minimum: 0
+        activeRestrictedUsersCount:
+          type: integer
+          minimum: 0
+        activeFullBlockUsersCount:
           type: integer
           minimum: 0
         unreadNotificationsCount:
@@ -7734,6 +8081,10 @@ components:
           currentResource,
           resolutionOutcome,
           resolutionReason,
+          linkedMeasureId,
+          linkedMeasureRef,
+          linkedMeasuresCount,
+          contentModeration,
           closedAt,
           reopenedCount,
           reportCreatedAt,
@@ -7786,6 +8137,16 @@ components:
             - type: 'null'
         resolutionReason:
           type: [string, 'null']
+        linkedMeasureId:
+          type: [string, 'null']
+          format: uuid
+        linkedMeasureRef:
+          type: [string, 'null']
+        linkedMeasuresCount:
+          type: integer
+          minimum: 0
+        contentModeration:
+          $ref: '#/components/schemas/AdminCaseContentModerationState'
         closedAt:
           type: [string, 'null']
           format: date-time
@@ -7810,6 +8171,8 @@ components:
           versionAfter,
           resolutionOutcome,
           reason,
+          linkedMeasureId,
+          linkedMeasureRef,
           actorType,
           createdAt,
         ]
@@ -7834,6 +8197,11 @@ components:
             - $ref: '#/components/schemas/AdminSafetyCaseOutcome'
             - type: 'null'
         reason:
+          type: [string, 'null']
+        linkedMeasureId:
+          type: [string, 'null']
+          format: uuid
+        linkedMeasureRef:
           type: [string, 'null']
         actorType:
           type: string
@@ -7880,6 +8248,9 @@ components:
           type: string
           minLength: 10
           maxLength: 500
+        linkedMeasureId:
+          type: string
+          format: uuid
     AdminCaseReopenRequest:
       type: object
       additionalProperties: false
@@ -7904,6 +8275,7 @@ components:
           leagueName,
           avatarUrl,
           accountStatus,
+          activeMeasure,
           emailVerified,
           openReportsCount,
           tournamentsCount,
@@ -7926,7 +8298,11 @@ components:
           type: [string, 'null']
         accountStatus:
           type: string
-          enum: [active, email_unverified]
+          enum: [active, email_unverified, restricted, full_block]
+        activeMeasure:
+          oneOf:
+            - $ref: '#/components/schemas/AdminActiveAccountMeasureSummary'
+            - type: 'null'
         emailVerified:
           type: boolean
         openReportsCount:
@@ -7980,6 +8356,7 @@ components:
           leagueName,
           avatarUrl,
           accountStatus,
+          activeMeasure,
           emailVerified,
           openReportsCount,
           totalReportsCount,
@@ -8005,7 +8382,11 @@ components:
           type: [string, 'null']
         accountStatus:
           type: string
-          enum: [active, email_unverified]
+          enum: [active, email_unverified, restricted, full_block]
+        activeMeasure:
+          oneOf:
+            - $ref: '#/components/schemas/AdminActiveAccountMeasureSummary'
+            - type: 'null'
         emailVerified:
           type: boolean
         openReportsCount:
@@ -8692,3 +9073,487 @@ components:
         latestSeq:
           type: integer
           minimum: 0
+    AdminAccountMeasureMode:
+      type: string
+      enum: [restricted, full_block]
+    AdminAccountMeasureStatus:
+      type: string
+      enum: [active, lifted, expired]
+    AdminSuspensionDurationPreset:
+      type: string
+      enum: [24h, 3d, 7d, 14d, 30d, custom]
+    AdminContentModerationScope:
+      type: string
+      enum:
+        [user_avatar, user_league_name, tournament_name, tournament_description]
+    AdminContentModerationStatus:
+      type: string
+      enum: [hidden, restored]
+    AdminActiveAccountMeasureSummary:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          measureRef,
+          mode,
+          startsAt,
+          expiresAt,
+          reason,
+          primaryCaseId,
+          primaryCaseRef,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        measureRef:
+          type: string
+        mode:
+          $ref: '#/components/schemas/AdminAccountMeasureMode'
+        startsAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        reason:
+          type: string
+        primaryCaseId:
+          type: [string, 'null']
+          format: uuid
+        primaryCaseRef:
+          type: [string, 'null']
+    AdminAccountMeasureItem:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          measureRef,
+          userId,
+          mode,
+          status,
+          effectiveStatus,
+          durationPreset,
+          durationMinutes,
+          reason,
+          startsAt,
+          expiresAt,
+          liftedAt,
+          liftReason,
+          primaryCaseId,
+          primaryCaseRef,
+          createdAt,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        measureRef:
+          type: string
+        userId:
+          type: string
+          format: uuid
+        mode:
+          $ref: '#/components/schemas/AdminAccountMeasureMode'
+        status:
+          $ref: '#/components/schemas/AdminAccountMeasureStatus'
+        effectiveStatus:
+          $ref: '#/components/schemas/AdminAccountMeasureStatus'
+        durationPreset:
+          $ref: '#/components/schemas/AdminSuspensionDurationPreset'
+        durationMinutes:
+          type: integer
+          minimum: 60
+          maximum: 43200
+        reason:
+          type: string
+        startsAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        liftedAt:
+          type: [string, 'null']
+          format: date-time
+        liftReason:
+          type: [string, 'null']
+        primaryCaseId:
+          type: [string, 'null']
+          format: uuid
+        primaryCaseRef:
+          type: [string, 'null']
+        createdAt:
+          type: string
+          format: date-time
+    AdminAccountMeasurePage:
+      type: object
+      additionalProperties: false
+      required:
+        [mode, limit, total, page, totalPages, nextCursor, hasNext, items]
+      properties:
+        mode:
+          type: string
+          enum: [page, cursor]
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+        total:
+          type: [integer, 'null']
+          minimum: 0
+        page:
+          type: [integer, 'null']
+          minimum: 1
+        totalPages:
+          type: [integer, 'null']
+          minimum: 0
+        nextCursor:
+          type: [string, 'null']
+        hasNext:
+          type: boolean
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminAccountMeasureItem'
+    AdminSuspensionImpactCommitment:
+      type: object
+      additionalProperties: false
+      required: [kind, resourceId, label]
+      properties:
+        kind:
+          type: string
+          enum:
+            [
+              participant_tournament,
+              organizer_tournament,
+              collaborator_tournament,
+              delegated_dispute,
+              open_match,
+              open_dispute,
+            ]
+        resourceId:
+          type: string
+          format: uuid
+        label:
+          type: string
+    AdminUserSuspensionImpactResponse:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          userId,
+          canApplyFullBlock,
+          activeParticipatingTournamentsCount,
+          activeOrganizedTournamentsCount,
+          activeCollaboratorTournamentsCount,
+          activeDelegatedDisputesCount,
+          openMatchesCount,
+          reportedMatchesCount,
+          openDisputesCount,
+          blockingReasons,
+          sampleCommitments,
+          evaluatedAt,
+        ]
+      properties:
+        userId:
+          type: string
+          format: uuid
+        canApplyFullBlock:
+          type: boolean
+        activeParticipatingTournamentsCount:
+          type: integer
+          minimum: 0
+        activeOrganizedTournamentsCount:
+          type: integer
+          minimum: 0
+        activeCollaboratorTournamentsCount:
+          type: integer
+          minimum: 0
+        activeDelegatedDisputesCount:
+          type: integer
+          minimum: 0
+        openMatchesCount:
+          type: integer
+          minimum: 0
+        reportedMatchesCount:
+          type: integer
+          minimum: 0
+        openDisputesCount:
+          type: integer
+          minimum: 0
+        blockingReasons:
+          type: array
+          items:
+            type: string
+        sampleCommitments:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/AdminSuspensionImpactCommitment'
+        evaluatedAt:
+          type: string
+          format: date-time
+    AdminApplySuspensionRequest:
+      type: object
+      additionalProperties: false
+      required: [mode, durationPreset, reason, confirm]
+      properties:
+        mode:
+          $ref: '#/components/schemas/AdminAccountMeasureMode'
+        durationPreset:
+          $ref: '#/components/schemas/AdminSuspensionDurationPreset'
+        customDurationMinutes:
+          type: integer
+          minimum: 60
+          maximum: 43200
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 500
+        caseId:
+          type: string
+          format: uuid
+        confirm:
+          type: boolean
+          const: true
+    AdminLiftSuspensionRequest:
+      type: object
+      additionalProperties: false
+      required: [reason, confirm]
+      properties:
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 500
+        confirm:
+          type: boolean
+          const: true
+    AdminContentModerationItem:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          measureRef,
+          caseId,
+          caseRef,
+          contentScope,
+          targetId,
+          caseContentVersion,
+          contentVersion,
+          status,
+          reason,
+          restoredAt,
+          restoreReason,
+          versionStillMatches,
+          effectiveVisibility,
+          createdAt,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        measureRef:
+          type: string
+        caseId:
+          type: [string, 'null']
+          format: uuid
+        caseRef:
+          type: [string, 'null']
+        contentScope:
+          $ref: '#/components/schemas/AdminContentModerationScope'
+        targetId:
+          type: string
+          format: uuid
+        caseContentVersion:
+          type: [string, 'null']
+        contentVersion:
+          type: string
+        status:
+          $ref: '#/components/schemas/AdminContentModerationStatus'
+        reason:
+          type: string
+        restoredAt:
+          type: [string, 'null']
+          format: date-time
+        restoreReason:
+          type: [string, 'null']
+        versionStillMatches:
+          type: boolean
+        effectiveVisibility:
+          type: string
+          enum: [hidden, visible]
+        createdAt:
+          type: string
+          format: date-time
+    AdminHideContentRequest:
+      type: object
+      additionalProperties: false
+      required: [action, contentScope, expectedContentVersion, reason, confirm]
+      properties:
+        action:
+          type: string
+          const: hide
+        contentScope:
+          $ref: '#/components/schemas/AdminContentModerationScope'
+        expectedContentVersion:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 500
+        confirm:
+          type: boolean
+          const: true
+    AdminRestoreContentRequest:
+      type: object
+      additionalProperties: false
+      required: [reason, confirm]
+      properties:
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 500
+        confirm:
+          type: boolean
+          const: true
+    AdminRestoreContentResponse:
+      type: object
+      additionalProperties: false
+      required: [measure, effectiveVisibility, remainingActiveMeasureRefs]
+      properties:
+        measure:
+          $ref: '#/components/schemas/AdminContentModerationItem'
+        effectiveVisibility:
+          type: string
+          enum: [visible, hidden]
+        remainingActiveMeasureRefs:
+          type: array
+          items:
+            type: string
+    AdminCaseHideableScope:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          contentScope,
+          label,
+          reportedFieldVersion,
+          currentFieldMatches,
+          alreadyHiddenByCase,
+          isCurrentlyHidden,
+          canHide,
+          disabledReason,
+        ]
+      properties:
+        contentScope:
+          $ref: '#/components/schemas/AdminContentModerationScope'
+        label:
+          type: string
+        reportedFieldVersion:
+          type: string
+        currentFieldMatches:
+          type: boolean
+        alreadyHiddenByCase:
+          type: boolean
+        isCurrentlyHidden:
+          type: boolean
+        canHide:
+          type: boolean
+        disabledReason:
+          type: [string, 'null']
+    AdminCaseContentModerationState:
+      type: object
+      additionalProperties: false
+      required: [supported, unsupportedReason, hideableScopes, activeHides]
+      properties:
+        supported:
+          type: boolean
+        unsupportedReason:
+          type: [string, 'null']
+        hideableScopes:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminCaseHideableScope'
+        activeHides:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminContentModerationItem'
+    AdminCaseMeasureItem:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          measureRef,
+          kind,
+          status,
+          summary,
+          reason,
+          contentScope,
+          canRestore,
+          linkedAt,
+          createdAt,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        measureRef:
+          type: string
+        kind:
+          type: string
+          enum: [account_restriction, account_full_block, content_hide]
+        status:
+          type: string
+          enum: [active, lifted, expired, hidden, restored]
+        summary:
+          type: string
+        reason:
+          type: string
+        contentScope:
+          oneOf:
+            - $ref: '#/components/schemas/AdminContentModerationScope'
+            - type: 'null'
+        canRestore:
+          type: boolean
+        linkedAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+    AdminCaseMeasurePage:
+      type: object
+      additionalProperties: false
+      required:
+        [mode, limit, total, page, totalPages, nextCursor, hasNext, items]
+      properties:
+        mode:
+          type: string
+          enum: [page, cursor]
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+        total:
+          type: [integer, 'null']
+          minimum: 0
+        page:
+          type: [integer, 'null']
+          minimum: 1
+        totalPages:
+          type: [integer, 'null']
+          minimum: 0
+        nextCursor:
+          type: [string, 'null']
+        hasNext:
+          type: boolean
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminCaseMeasureItem'

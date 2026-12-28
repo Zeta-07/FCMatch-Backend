@@ -361,10 +361,12 @@ test('perfiles reales: propio/público, privacidad, edición y publicId inmutabl
   const own = await f.call('get', '/users/me');
   assert.equal(own.status, 200);
   assert.deepEqual(Object.keys(own.body).sort(), [
+    'accountRestriction',
     'email',
     'emailVerifiedAt',
     'profile',
   ]);
+  assert.equal(own.body.accountRestriction, null);
   assert.deepEqual(Object.keys(own.body.profile).sort(), [
     'avatar',
     'history',
@@ -399,10 +401,12 @@ test('perfiles reales: propio/público, privacidad, edición y publicId inmutabl
   });
   assert.equal(edit.status, 200);
   assert.deepEqual(Object.keys(edit.body).sort(), [
+    'accountRestriction',
     'email',
     'emailVerifiedAt',
     'profile',
   ]);
+  assert.equal(edit.body.accountRestriction, null);
   assert.equal(edit.body.profile.leagueName, 'Liga de prueba');
   assert.equal(edit.body.profile.publicId, f.user.publicId);
   assert.equal(
@@ -970,10 +974,12 @@ test('correo real: contraseña actual, titular, SMTP y confirmación única sin 
   });
   assert.equal(confirmed.status, 200);
   assert.deepEqual(Object.keys(confirmed.body).sort(), [
+    'accountRestriction',
     'email',
     'emailVerifiedAt',
     'profile',
   ]);
+  assert.equal(confirmed.body.accountRestriction, null);
   assert.equal(confirmed.body.email, email);
   assert.equal(
     (await f.call('post', '/users/me/email-change/confirm', { token: value }))

@@ -503,11 +503,14 @@ export type NotificationTarget = {
 } | {
     kind: 'tournament_invitation';
     id: string;
+} | {
+    kind: 'account';
+    id: string;
 };
 
 export type Notification = {
     id: string;
-    type: 'match_created' | 'result_reported' | 'result_confirmed' | 'match_disputed' | 'round_started' | 'phase_started' | 'participation_ended' | 'participation_expelled' | 'participation_withdrawn' | 'participation_disqualified' | 'friend_request' | 'friend_request_accepted' | 'tournament_invitation' | 'tournament_invitation_accepted';
+    type: 'match_created' | 'result_reported' | 'result_confirmed' | 'match_disputed' | 'round_started' | 'phase_started' | 'participation_ended' | 'participation_expelled' | 'participation_withdrawn' | 'participation_disqualified' | 'friend_request' | 'friend_request_accepted' | 'tournament_invitation' | 'tournament_invitation_accepted' | 'account_restricted' | 'account_restriction_lifted' | 'content_moderated';
     /**
      * Los tipos de participación apuntan solo a tournament/overview y no incluyen actor, categoría, explicación, marcadores ni disputas. La explicación se consulta aparte solo por el afectado o un responsable autorizado. participation_ended se conserva para filas históricas. Los demás tipos conservan sus destinos.
      */
@@ -645,15 +648,24 @@ export type NumericPublicProfile = {
     username: Username;
     leagueName: string | null;
     avatar: Avatar | null;
+    avatarSuppressed?: boolean;
+    leagueNameModerated?: boolean;
     statistics: null;
     history: Array<unknown>;
     relationship?: ViewerRelationship;
+};
+
+export type AccountRestrictionNotice = {
+    mode: 'restricted';
+    expiresAt: string;
+    supportContact: string | null;
 };
 
 export type NumericOwnProfile = {
     profile: NumericPublicProfile;
     email: Email;
     emailVerifiedAt: string;
+    accountRestriction?: AccountRestrictionNotice | null;
 };
 
 export type NumericUsersPage = {
@@ -672,6 +684,8 @@ export type PublicProfile = {
     username: Username;
     leagueName: string | null;
     avatar: Avatar | null;
+    avatarSuppressed?: boolean;
+    leagueNameModerated?: boolean;
     /**
      * Estado vacío de Fase 1; cálculo diferido a Fase 8, sin métricas inventadas.
      */
@@ -687,6 +701,7 @@ export type OwnProfile = {
     profile: PublicProfile;
     email: Email;
     emailVerifiedAt: string;
+    accountRestriction?: AccountRestrictionNotice | null;
 };
 
 export type UsersPage = {
@@ -994,6 +1009,9 @@ export type AdminDashboardResponse = {
     inProgressTournamentsCount: number;
     disputedMatchesCount: number;
     totalUsersCount: number;
+    activeSuspensionsCount: number;
+    activeRestrictedUsersCount: number;
+    activeFullBlockUsersCount: number;
     unreadNotificationsCount: number;
     observedAt: string;
 };
@@ -1117,6 +1135,10 @@ export type AdminSafetyCaseDetail = {
     currentResource: AdminSafetyCaseCurrentResource;
     resolutionOutcome: AdminSafetyCaseOutcome | null;
     resolutionReason: string | null;
+    linkedMeasureId: string | null;
+    linkedMeasureRef: string | null;
+    linkedMeasuresCount: number;
+    contentModeration: AdminCaseContentModerationState;
     closedAt: string | null;
     reopenedCount: number;
     reportCreatedAt: string;
@@ -1131,6 +1153,8 @@ export type AdminSafetyCaseHistoryItem = {
     versionAfter: number;
     resolutionOutcome: AdminSafetyCaseOutcome | null;
     reason: string | null;
+    linkedMeasureId: string | null;
+    linkedMeasureRef: string | null;
     actorType: 'owner' | 'system';
     createdAt: string;
 };
@@ -1150,6 +1174,7 @@ export type AdminCaseCloseRequest = {
     expectedVersion: number;
     outcome: AdminSafetyCaseOutcome;
     reason: string;
+    linkedMeasureId?: string;
 };
 
 export type AdminCaseReopenRequest = {
@@ -1164,7 +1189,8 @@ export type AdminUserListItem = {
     username: string;
     leagueName: string | null;
     avatarUrl: string | null;
-    accountStatus: 'active' | 'email_unverified';
+    accountStatus: 'active' | 'email_unverified' | 'restricted' | 'full_block';
+    activeMeasure: AdminActiveAccountMeasureSummary | null;
     emailVerified: boolean;
     openReportsCount: number;
     tournamentsCount: number;
@@ -1189,7 +1215,8 @@ export type AdminUserDetail = {
     username: string;
     leagueName: string | null;
     avatarUrl: string | null;
-    accountStatus: 'active' | 'email_unverified';
+    accountStatus: 'active' | 'email_unverified' | 'restricted' | 'full_block';
+    activeMeasure: AdminActiveAccountMeasureSummary | null;
     emailVerified: boolean;
     openReportsCount: number;
     totalReportsCount: number;
@@ -1419,6 +1446,171 @@ export type AdminMarkAllReadResponse = {
     latestSeq: number;
 };
 
+export type AdminAccountMeasureMode = 'restricted' | 'full_block';
+
+export type AdminAccountMeasureStatus = 'active' | 'lifted' | 'expired';
+
+export type AdminSuspensionDurationPreset = '24h' | '3d' | '7d' | '14d' | '30d' | 'custom';
+
+export type AdminContentModerationScope = 'user_avatar' | 'user_league_name' | 'tournament_name' | 'tournament_description';
+
+export type AdminContentModerationStatus = 'hidden' | 'restored';
+
+export type AdminActiveAccountMeasureSummary = {
+    id: string;
+    measureRef: string;
+    mode: AdminAccountMeasureMode;
+    startsAt: string;
+    expiresAt: string;
+    reason: string;
+    primaryCaseId: string | null;
+    primaryCaseRef: string | null;
+};
+
+export type AdminAccountMeasureItem = {
+    id: string;
+    measureRef: string;
+    userId: string;
+    mode: AdminAccountMeasureMode;
+    status: AdminAccountMeasureStatus;
+    effectiveStatus: AdminAccountMeasureStatus;
+    durationPreset: AdminSuspensionDurationPreset;
+    durationMinutes: number;
+    reason: string;
+    startsAt: string;
+    expiresAt: string;
+    liftedAt: string | null;
+    liftReason: string | null;
+    primaryCaseId: string | null;
+    primaryCaseRef: string | null;
+    createdAt: string;
+};
+
+export type AdminAccountMeasurePage = {
+    mode: 'page' | 'cursor';
+    limit: number;
+    total: number | null;
+    page: number | null;
+    totalPages: number | null;
+    nextCursor: string | null;
+    hasNext: boolean;
+    items: Array<AdminAccountMeasureItem>;
+};
+
+export type AdminSuspensionImpactCommitment = {
+    kind: 'participant_tournament' | 'organizer_tournament' | 'collaborator_tournament' | 'delegated_dispute' | 'open_match' | 'open_dispute';
+    resourceId: string;
+    label: string;
+};
+
+export type AdminUserSuspensionImpactResponse = {
+    userId: string;
+    canApplyFullBlock: boolean;
+    activeParticipatingTournamentsCount: number;
+    activeOrganizedTournamentsCount: number;
+    activeCollaboratorTournamentsCount: number;
+    activeDelegatedDisputesCount: number;
+    openMatchesCount: number;
+    reportedMatchesCount: number;
+    openDisputesCount: number;
+    blockingReasons: Array<string>;
+    sampleCommitments: Array<AdminSuspensionImpactCommitment>;
+    evaluatedAt: string;
+};
+
+export type AdminApplySuspensionRequest = {
+    mode: AdminAccountMeasureMode;
+    durationPreset: AdminSuspensionDurationPreset;
+    customDurationMinutes?: number;
+    reason: string;
+    caseId?: string;
+    confirm: true;
+};
+
+export type AdminLiftSuspensionRequest = {
+    reason: string;
+    confirm: true;
+};
+
+export type AdminContentModerationItem = {
+    id: string;
+    measureRef: string;
+    caseId: string | null;
+    caseRef: string | null;
+    contentScope: AdminContentModerationScope;
+    targetId: string;
+    caseContentVersion: string | null;
+    contentVersion: string;
+    status: AdminContentModerationStatus;
+    reason: string;
+    restoredAt: string | null;
+    restoreReason: string | null;
+    versionStillMatches: boolean;
+    effectiveVisibility: 'hidden' | 'visible';
+    createdAt: string;
+};
+
+export type AdminHideContentRequest = {
+    action: 'hide';
+    contentScope: AdminContentModerationScope;
+    expectedContentVersion: string;
+    reason: string;
+    confirm: true;
+};
+
+export type AdminRestoreContentRequest = {
+    reason: string;
+    confirm: true;
+};
+
+export type AdminRestoreContentResponse = {
+    measure: AdminContentModerationItem;
+    effectiveVisibility: 'visible' | 'hidden';
+    remainingActiveMeasureRefs: Array<string>;
+};
+
+export type AdminCaseHideableScope = {
+    contentScope: AdminContentModerationScope;
+    label: string;
+    reportedFieldVersion: string;
+    currentFieldMatches: boolean;
+    alreadyHiddenByCase: boolean;
+    isCurrentlyHidden: boolean;
+    canHide: boolean;
+    disabledReason: string | null;
+};
+
+export type AdminCaseContentModerationState = {
+    supported: boolean;
+    unsupportedReason: string | null;
+    hideableScopes: Array<AdminCaseHideableScope>;
+    activeHides: Array<AdminContentModerationItem>;
+};
+
+export type AdminCaseMeasureItem = {
+    id: string;
+    measureRef: string;
+    kind: 'account_restriction' | 'account_full_block' | 'content_hide';
+    status: 'active' | 'lifted' | 'expired' | 'hidden' | 'restored';
+    summary: string;
+    reason: string;
+    contentScope: AdminContentModerationScope | null;
+    canRestore: boolean;
+    linkedAt: string;
+    createdAt: string;
+};
+
+export type AdminCaseMeasurePage = {
+    mode: 'page' | 'cursor';
+    limit: number;
+    total: number | null;
+    page: number | null;
+    totalPages: number | null;
+    nextCursor: string | null;
+    hasNext: boolean;
+    items: Array<AdminCaseMeasureItem>;
+};
+
 export type TournamentMemberWritable = {
     id: string;
     publicId: string;
@@ -1498,6 +1690,8 @@ export type NumericPublicProfileWritable = {
     username: Username;
     leagueName: string | null;
     avatar: Avatar | null;
+    avatarSuppressed?: boolean;
+    leagueNameModerated?: boolean;
     statistics: null;
     history: Array<unknown>;
     relationship?: ViewerRelationship;
@@ -1507,6 +1701,7 @@ export type NumericOwnProfileWritable = {
     profile: NumericPublicProfileWritable;
     email: Email;
     emailVerifiedAt: string;
+    accountRestriction?: AccountRestrictionNotice | null;
 };
 
 export type NumericUsersPageWritable = {
@@ -1521,6 +1716,8 @@ export type PublicProfileWritable = {
     username: Username;
     leagueName: string | null;
     avatar: Avatar | null;
+    avatarSuppressed?: boolean;
+    leagueNameModerated?: boolean;
     /**
      * Estado vacío de Fase 1; cálculo diferido a Fase 8, sin métricas inventadas.
      */
@@ -1536,6 +1733,7 @@ export type OwnProfileWritable = {
     profile: PublicProfileWritable;
     email: Email;
     emailVerifiedAt: string;
+    accountRestriction?: AccountRestrictionNotice | null;
 };
 
 export type UsersPageWritable = {
@@ -1637,6 +1835,16 @@ export type AdminCursor = string;
  * Versión esperada opcional del expediente (p. ej. "1" o W/"1").
  */
 export type AdminIfMatch = string;
+
+/**
+ * Identificador UUID de la medida administrativa.
+ */
+export type AdminMeasureId = string;
+
+/**
+ * Clave de idempotencia obligatoria para prevenir duplicados en mutaciones administrativas sensibles.
+ */
+export type AdminIdempotencyKey = string;
 
 export type MatchScore = MatchScoreRequest;
 
@@ -7266,6 +7474,193 @@ export type ReopenAdminSafetyCaseResponses = {
 
 export type ReopenAdminSafetyCaseResponse = ReopenAdminSafetyCaseResponses[keyof ReopenAdminSafetyCaseResponses];
 
+export type ListAdminSafetyCaseMeasuresData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: {
+        /**
+         * Página 1-indexada acotada (1..500). No combinable con cursor.
+         */
+        page?: number;
+        /**
+         * Tamaño de página para sublistas de detalle entre 1 y 50.
+         */
+        limit?: number;
+        /**
+         * Cursor opaco firmado HMAC-SHA256 ligado a filtros y orden. No combinable con page.
+         */
+        cursor?: string;
+    };
+    url: '/admin/reports/{id}/measures';
+};
+
+export type ListAdminSafetyCaseMeasuresErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type ListAdminSafetyCaseMeasuresError = ListAdminSafetyCaseMeasuresErrors[keyof ListAdminSafetyCaseMeasuresErrors];
+
+export type ListAdminSafetyCaseMeasuresResponses = {
+    /**
+     * Medidas vinculadas al expediente ordenadas cronológicamente.
+     */
+    200: AdminCaseMeasurePage;
+};
+
+export type ListAdminSafetyCaseMeasuresResponse = ListAdminSafetyCaseMeasuresResponses[keyof ListAdminSafetyCaseMeasuresResponses];
+
+export type HideAdminCaseContentData = {
+    body: AdminHideContentRequest;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+        /**
+         * Clave de idempotencia obligatoria para prevenir duplicados en mutaciones administrativas sensibles.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/admin/reports/{id}/content-actions';
+};
+
+export type HideAdminCaseContentErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * USERNAME_UNAVAILABLE; no devuelve ni permite consultar conflictos por correo.
+     */
+    409: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; las mutaciones administrativas requieren application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type HideAdminCaseContentError = HideAdminCaseContentErrors[keyof HideAdminCaseContentErrors];
+
+export type HideAdminCaseContentResponses = {
+    /**
+     * Ocultamiento registrado, vinculado al expediente y auditado atómicamente.
+     */
+    201: AdminContentModerationItem;
+};
+
+export type HideAdminCaseContentResponse = HideAdminCaseContentResponses[keyof HideAdminCaseContentResponses];
+
+export type RestoreAdminContentActionData = {
+    body: AdminRestoreContentRequest;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+        /**
+         * Clave de idempotencia obligatoria para prevenir duplicados en mutaciones administrativas sensibles.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Identificador UUID de la medida administrativa.
+         */
+        measureId: string;
+    };
+    query?: never;
+    url: '/admin/content-actions/{measureId}/restore';
+};
+
+export type RestoreAdminContentActionErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * USERNAME_UNAVAILABLE; no devuelve ni permite consultar conflictos por correo.
+     */
+    409: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; las mutaciones administrativas requieren application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type RestoreAdminContentActionError = RestoreAdminContentActionErrors[keyof RestoreAdminContentActionErrors];
+
+export type RestoreAdminContentActionResponses = {
+    /**
+     * Medida restaurada con evaluación de visibilidad efectiva ante otras medidas vigentes.
+     */
+    200: AdminRestoreContentResponse;
+};
+
+export type RestoreAdminContentActionResponse = RestoreAdminContentActionResponses[keyof RestoreAdminContentActionResponses];
+
 export type ListAdminUsersData = {
     body?: never;
     headers: {
@@ -7292,7 +7687,7 @@ export type ListAdminUsersData = {
          * Prefijo de username (mínimo 2 caracteres) o ID público de 8 dígitos.
          */
         q?: string;
-        accountStatus?: 'all' | 'active' | 'email_unverified';
+        accountStatus?: 'all' | 'active' | 'email_unverified' | 'restricted' | 'full_block' | 'suspended';
         sortBy?: 'createdAt' | 'username';
         sortDir?: 'asc' | 'desc';
     };
@@ -7503,6 +7898,243 @@ export type ListAdminUserTournamentsResponses = {
 };
 
 export type ListAdminUserTournamentsResponse = ListAdminUserTournamentsResponses[keyof ListAdminUserTournamentsResponses];
+
+export type ListAdminUserMeasuresData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: {
+        /**
+         * Página 1-indexada acotada (1..500). No combinable con cursor.
+         */
+        page?: number;
+        /**
+         * Tamaño de página para sublistas de detalle entre 1 y 50.
+         */
+        limit?: number;
+        /**
+         * Cursor opaco firmado HMAC-SHA256 ligado a filtros y orden. No combinable con page.
+         */
+        cursor?: string;
+    };
+    url: '/admin/users/{id}/measures';
+};
+
+export type ListAdminUserMeasuresErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type ListAdminUserMeasuresError = ListAdminUserMeasuresErrors[keyof ListAdminUserMeasuresErrors];
+
+export type ListAdminUserMeasuresResponses = {
+    /**
+     * Historial de medidas de cuenta del usuario ordenado por fecha descendente.
+     */
+    200: AdminAccountMeasurePage;
+};
+
+export type ListAdminUserMeasuresResponse = ListAdminUserMeasuresResponses[keyof ListAdminUserMeasuresResponses];
+
+export type GetAdminUserSuspensionImpactData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/admin/users/{id}/suspension-impact';
+};
+
+export type GetAdminUserSuspensionImpactErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type GetAdminUserSuspensionImpactError = GetAdminUserSuspensionImpactErrors[keyof GetAdminUserSuspensionImpactErrors];
+
+export type GetAdminUserSuspensionImpactResponses = {
+    /**
+     * Evaluación informativa de compromisos deportivos activos del usuario.
+     */
+    200: AdminUserSuspensionImpactResponse;
+};
+
+export type GetAdminUserSuspensionImpactResponse = GetAdminUserSuspensionImpactResponses[keyof GetAdminUserSuspensionImpactResponses];
+
+export type ApplyAdminUserSuspensionData = {
+    body: AdminApplySuspensionRequest;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+        /**
+         * Clave de idempotencia obligatoria para prevenir duplicados en mutaciones administrativas sensibles.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/admin/users/{id}/suspensions';
+};
+
+export type ApplyAdminUserSuspensionErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * USERNAME_UNAVAILABLE; no devuelve ni permite consultar conflictos por correo.
+     */
+    409: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; las mutaciones administrativas requieren application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type ApplyAdminUserSuspensionError = ApplyAdminUserSuspensionErrors[keyof ApplyAdminUserSuspensionErrors];
+
+export type ApplyAdminUserSuspensionResponses = {
+    /**
+     * Medida aplicada, auditada y en su caso sesiones revocadas atómicamente.
+     */
+    201: AdminAccountMeasureItem;
+};
+
+export type ApplyAdminUserSuspensionResponse = ApplyAdminUserSuspensionResponses[keyof ApplyAdminUserSuspensionResponses];
+
+export type LiftAdminUserSuspensionData = {
+    body: AdminLiftSuspensionRequest;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+        /**
+         * Clave de idempotencia obligatoria para prevenir duplicados en mutaciones administrativas sensibles.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        id: string;
+        /**
+         * Identificador UUID de la medida administrativa.
+         */
+        measureId: string;
+    };
+    query?: never;
+    url: '/admin/users/{id}/suspensions/{measureId}/lift';
+};
+
+export type LiftAdminUserSuspensionErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * USERNAME_UNAVAILABLE; no devuelve ni permite consultar conflictos por correo.
+     */
+    409: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; las mutaciones administrativas requieren application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type LiftAdminUserSuspensionError = LiftAdminUserSuspensionErrors[keyof LiftAdminUserSuspensionErrors];
+
+export type LiftAdminUserSuspensionResponses = {
+    /**
+     * Medida levantada y auditada atómicamente.
+     */
+    200: AdminAccountMeasureItem;
+};
+
+export type LiftAdminUserSuspensionResponse = LiftAdminUserSuspensionResponses[keyof LiftAdminUserSuspensionResponses];
 
 export type ListAdminTournamentsData = {
     body?: never;

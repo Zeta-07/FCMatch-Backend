@@ -10,7 +10,9 @@ import type { AdminAuthService } from '../service/admin-auth.js';
 import type { AdminCasesService } from '../service/admin-cases.js';
 import type { AdminConsoleService } from '../service/admin-console.js';
 import type { AdminNotificationsService } from '../service/admin-notifications.js';
+import type { AdminMeasuresService } from '../service/admin-measures.js';
 import { adminConsoleController } from '../controller/admin-console.js';
+import { adminMeasuresController } from '../controller/admin-measures.js';
 
 export function adminConsoleRoutes(
   authService: AdminAuthService,
@@ -18,6 +20,7 @@ export function adminConsoleRoutes(
   casesService: AdminCasesService,
   notificationsService: AdminNotificationsService,
   config: AdminAuthConfig,
+  measuresService?: AdminMeasuresService,
 ) {
   const router = express.Router();
   const csrf = createAdminCsrf(config);
@@ -27,6 +30,9 @@ export function adminConsoleRoutes(
     notificationsService,
     csrf,
   );
+  const measuresController = measuresService
+    ? adminMeasuresController(measuresService, casesService, csrf)
+    : undefined;
 
   const mutationGuard =
     (allowEmpty: boolean) =>
@@ -129,6 +135,36 @@ export function adminConsoleRoutes(
     ...jsonMutation,
     controller.markAllNotificationsRead,
   );
+
+  // Etapa 3: medidas de cuenta y moderación de contenido por versión exacta
+  if (measuresController) {
+    router.get('/users/:id/measures', measuresController.listUserMeasures);
+    router.get(
+      '/users/:id/suspension-impact',
+      measuresController.getUserSuspensionImpact,
+    );
+    router.post(
+      '/users/:id/suspensions',
+      ...jsonMutation,
+      measuresController.applyUserSuspension,
+    );
+    router.post(
+      '/users/:id/suspensions/:measureId/lift',
+      ...jsonMutation,
+      measuresController.liftUserSuspension,
+    );
+    router.get('/reports/:id/measures', measuresController.listCaseMeasures);
+    router.post(
+      '/reports/:id/content-actions',
+      ...jsonMutation,
+      measuresController.hideCaseContent,
+    );
+    router.post(
+      '/content-actions/:measureId/restore',
+      ...jsonMutation,
+      measuresController.restoreContentAction,
+    );
+  }
 
   return router;
 }

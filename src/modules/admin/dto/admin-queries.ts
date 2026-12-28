@@ -144,11 +144,31 @@ export const startAdminCaseReviewBody = z.strictObject({
   expectedVersion: z.number().int().min(1),
 });
 
-export const closeAdminCaseBody = z.strictObject({
-  expectedVersion: z.number().int().min(1),
-  outcome: z.enum(['no_action', 'insufficient_evidence', 'measure_applied']),
-  reason: reasonField,
-});
+export const closeAdminCaseBody = z
+  .strictObject({
+    expectedVersion: z.number().int().min(1),
+    outcome: z.enum(['no_action', 'insufficient_evidence', 'measure_applied']),
+    reason: reasonField,
+    linkedMeasureId: adminUuid.optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.outcome === 'measure_applied' && !data.linkedMeasureId) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['linkedMeasureId'],
+        message:
+          'Debes indicar la medida registrada vinculada cuando el resultado es Medida aplicada.',
+      });
+    }
+    if (data.outcome !== 'measure_applied' && data.linkedMeasureId) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['linkedMeasureId'],
+        message:
+          'Solo puedes vincular una medida al cerrar con resultado Medida aplicada.',
+      });
+    }
+  });
 
 export const reopenAdminCaseBody = z.strictObject({
   expectedVersion: z.number().int().min(1),
@@ -161,7 +181,16 @@ export const listAdminUsersQuery = z
     limit: intParam(1, ADMIN_MAX_LIMIT, 'El límite').optional(),
     cursor: cursorParam.optional(),
     q: trimmedQueryString.optional(),
-    accountStatus: z.enum(['all', 'active', 'email_unverified']).default('all'),
+    accountStatus: z
+      .enum([
+        'all',
+        'active',
+        'email_unverified',
+        'restricted',
+        'full_block',
+        'suspended',
+      ])
+      .default('all'),
     sortBy: z.enum(['createdAt', 'username']).default('createdAt'),
     sortDir: z.enum(['asc', 'desc']).default('desc'),
   })

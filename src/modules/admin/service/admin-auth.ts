@@ -68,6 +68,9 @@ export const ADMIN_CAPABILITIES = [
   'admin.audit.read',
   'admin.notifications.read',
   'admin.notifications.manage',
+  'admin.measures.read',
+  'admin.measures.manage',
+  'admin.content.moderate',
 ] as const;
 
 export type AdminCapability = (typeof ADMIN_CAPABILITIES)[number];

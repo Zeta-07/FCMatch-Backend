@@ -63,6 +63,9 @@ export interface AdminSafetyCaseDetailRow extends AdminSafetyCaseListRow {
   readonly detail: string | null;
   readonly contextSnapshot: Record<string, unknown>;
   readonly resolutionReason: string | null;
+  readonly linkedMeasureId: string | null;
+  readonly linkedMeasureNumber: string | null;
+  readonly linkedMeasuresCount: number;
   readonly closedAt: string | null;
   readonly liveUserExists: boolean;
   readonly liveUsername: string | null;
@@ -82,6 +85,8 @@ export interface AdminSafetyCaseLockRow {
   readonly status: AdminSafetyCaseStatus;
   readonly version: number;
   readonly reopened_count: number;
+  readonly reported_user_id: string | null;
+  readonly tournament_id: string | null;
 }
 
 export interface AdminSafetyCaseHistoryRow {
@@ -92,6 +97,8 @@ export interface AdminSafetyCaseHistoryRow {
   readonly versionAfter: number;
   readonly resolutionOutcome: AdminSafetyCaseOutcome | null;
   readonly reason: string | null;
+  readonly linkedMeasureId: string | null;
+  readonly linkedMeasureNumber: string | null;
   readonly actorType: 'owner' | 'system';
   readonly createdAt: string;
 }
@@ -429,6 +436,10 @@ export class AdminCasesRepository {
          ac.match_id AS "matchId",
          ac.resolution_outcome AS "resolutionOutcome",
          ac.resolution_reason AS "resolutionReason",
+         ac.linked_measure_id AS "linkedMeasureId",
+         lm.measure_number::text AS "linkedMeasureNumber",
+         (SELECT count(*)::int FROM fcmatch.admin_safety_case_measures scm
+          WHERE scm.case_id = ac.id) AS "linkedMeasuresCount",
          to_char(ac.closed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "closedAt",
          ac.reopened_count AS "reopenedCount",
          to_char(ac.report_created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "reportCreatedAt",
@@ -450,6 +461,8 @@ export class AdminCasesRepository {
        LEFT JOIN fcmatch.tournaments t ON t.id = ac.tournament_id
        LEFT JOIN fcmatch.evidence_files ef
          ON ac.target_type = 'match_evidence' AND ef.id = sr.target_id
+       LEFT JOIN fcmatch.admin_measures lm
+         ON lm.id = ac.linked_measure_id
        WHERE ac.id = $1::uuid`,
       [caseId],
     );
@@ -461,7 +474,8 @@ export class AdminCasesRepository {
     caseId: string,
   ): Promise<AdminSafetyCaseLockRow | undefined> {
     const res = await client.query<AdminSafetyCaseLockRow>(
-      `SELECT id, case_number::text AS case_number, status, version, reopened_count
+      `SELECT id, case_number::text AS case_number, status, version, reopened_count,
+              reported_user_id, tournament_id
        FROM fcmatch.admin_safety_cases
        WHERE id = $1::uuid
        FOR UPDATE`,
@@ -534,8 +548,9 @@ export class AdminCasesRepository {
     input: {
       caseId: string;
       nextVersion: number;
-      outcome: 'no_action' | 'insufficient_evidence';
+      outcome: 'no_action' | 'insufficient_evidence' | 'measure_applied';
       reason: string;
+      linkedMeasureId: string | null;
       adminId: string;
       correlationId: string;
     },
@@ -546,9 +561,9 @@ export class AdminCasesRepository {
            version = $2,
            resolution_outcome = $3,
            resolution_reason = $4,
-           linked_measure_id = NULL,
+           linked_measure_id = $5::uuid,
            closed_at = clock_timestamp(),
-           closed_by_admin_id = $5::uuid,
+           closed_by_admin_id = $6::uuid,
            last_transition_at = clock_timestamp()
        WHERE id = $1::uuid`,
       [
@@ -556,6 +571,7 @@ export class AdminCasesRepository {
         input.nextVersion,
         input.outcome,
         input.reason,
+        input.linkedMeasureId,
         input.adminId,
       ],
     );
@@ -569,15 +585,17 @@ export class AdminCasesRepository {
          version_after,
          resolution_outcome,
          reason,
+         linked_measure_id,
          actor_type,
          actor_admin_id,
          correlation_id
-       ) VALUES ($1::uuid, 'closed', 'in_review', 'closed', $2, $3, $4, 'owner', $5::uuid, $6::uuid)`,
+       ) VALUES ($1::uuid, 'closed', 'in_review', 'closed', $2, $3, $4, $5::uuid, 'owner', $6::uuid, $7::uuid)`,
       [
         input.caseId,
         input.nextVersion,
         input.outcome,
         input.reason,
+        input.linkedMeasureId,
         input.adminId,
         input.correlationId,
       ],
@@ -592,29 +610,32 @@ export class AdminCasesRepository {
       after?: { readonly createdAt: string; readonly id: string };
     },
   ): Promise<AdminSafetyCaseHistoryRow[]> {
-    const predicates = ['case_id = $1::uuid'];
+    const predicates = ['e.case_id = $1::uuid'];
     const values: unknown[] = [caseId];
     if (query.after) {
       values.push(query.after.createdAt, query.after.id);
       predicates.push(
-        `(created_at, id) < ($${values.length - 1}::timestamptz, $${values.length}::uuid)`,
+        `(e.created_at, e.id) < ($${values.length - 1}::timestamptz, $${values.length}::uuid)`,
       );
     }
     values.push(query.limit + 1);
     const res = await client.query<AdminSafetyCaseHistoryRow>(
       `SELECT
-         id,
-         event_type AS "eventType",
-         from_status AS "fromStatus",
-         to_status AS "toStatus",
-         version_after AS "versionAfter",
-         resolution_outcome AS "resolutionOutcome",
-         reason,
-         actor_type AS "actorType",
-         to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"
-       FROM fcmatch.admin_safety_case_events
+         e.id,
+         e.event_type AS "eventType",
+         e.from_status AS "fromStatus",
+         e.to_status AS "toStatus",
+         e.version_after AS "versionAfter",
+         e.resolution_outcome AS "resolutionOutcome",
+         e.reason,
+         e.linked_measure_id AS "linkedMeasureId",
+         m.measure_number::text AS "linkedMeasureNumber",
+         e.actor_type AS "actorType",
+         to_char(e.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"
+       FROM fcmatch.admin_safety_case_events e
+       LEFT JOIN fcmatch.admin_measures m ON m.id = e.linked_measure_id
        WHERE ${predicates.join(' AND ')}
-       ORDER BY created_at DESC, id DESC
+       ORDER BY e.created_at DESC, e.id DESC
        LIMIT $${values.length}`,
       values,
     );
