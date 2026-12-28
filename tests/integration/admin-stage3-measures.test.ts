@@ -190,7 +190,11 @@ class PlayerClient {
     if (body !== undefined) req.send(body);
     return this.capture(await req);
   }
-  async patch(path: string, body?: object) {
+  async patch(
+    path: string,
+    body?: object,
+    headers: Record<string, string> = {},
+  ) {
     if (!this.proof) await this.csrf();
     const req = request(this.app)
       .patch(`/api/v1${path}`)
@@ -198,7 +202,19 @@ class PlayerClient {
       .set('Cookie', this.cookieHeader())
       .set('X-CSRF-Token', this.proof);
     if (this.access) req.set('Authorization', `Bearer ${this.access}`);
+    for (const [k, v] of Object.entries(headers)) req.set(k, v);
     if (body !== undefined) req.send(body);
+    return this.capture(await req);
+  }
+  async delete(path: string, headers: Record<string, string> = {}) {
+    if (!this.proof) await this.csrf();
+    const req = request(this.app)
+      .delete(`/api/v1${path}`)
+      .set('Origin', this.origin)
+      .set('Cookie', this.cookieHeader())
+      .set('X-CSRF-Token', this.proof);
+    if (this.access) req.set('Authorization', `Bearer ${this.access}`);
+    for (const [k, v] of Object.entries(headers)) req.set(k, v);
     return this.capture(await req);
   }
   async put(path: string, body?: object) {
@@ -267,10 +283,11 @@ async function setupStack(initialNowMs = Date.now()) {
     identityConfig.abuseSecret,
   );
   const sessionsRepo = new SessionsRepository(pool);
+  const accessTokens = new AccessTokens(jwtSecret, API_ORIGIN, () => nowRef.ms);
   const sessions = new SessionsService(
     sessionsRepo,
     passwords,
-    new AccessTokens(jwtSecret, API_ORIGIN, () => nowRef.ms),
+    accessTokens,
     identityConfig.abuseSecret,
     reg,
     mail,
@@ -446,6 +463,7 @@ async function setupStack(initialNowMs = Date.now()) {
     signedAvatarKeys,
     casesService,
     measuresService,
+    accessTokens,
   };
 }
 
@@ -611,16 +629,28 @@ test('Etapa 3: reautenticación reciente sin revocar sesión, Idempotency-Key ob
   assert.equal(s2.status, 200);
   assert.equal(s2.body.recentAuthExpiresAt, null);
 
-  // 1) Sin Idempotency-Key -> 422
-  const missingKey = await admin.post(`/users/${target.id}/suspensions`, {
+  // 1) AUD3-05: autenticación y reautenticación SIEMPRE se validan antes que Idempotency-Key / DTO
+  const unauthInvalid = await request(app)
+    .post(`/api/v1/admin/users/${target.id}/suspensions`)
+    .set('Origin', ADMIN_ORIGIN)
+    .set('Cookie', admin.cookieHeader())
+    .set('X-CSRF-Token', admin.proof)
+    .set('Authorization', 'Bearer token-invalido')
+    .send({});
+  assert.equal(unauthInvalid.status, 401);
+  assert.equal(unauthInvalid.body.error.code, 'ADMIN_UNAUTHENTICATED');
+
+  // Sin reautenticación reciente y sin Idempotency-Key -> 403 ADMIN_REAUTH_REQUIRED (antes que 422) sin revocar sesión
+  const staleMissingKey = await admin.post(`/users/${target.id}/suspensions`, {
     mode: 'restricted',
     durationPreset: '24h',
-    reason: 'Motivo de prueba sin clave de idempotencia.',
+    reason: 'Motivo de prueba sin clave ni reautenticación.',
     confirm: true,
   });
-  assert.equal(missingKey.status, 422);
+  assert.equal(staleMissingKey.status, 403);
+  assert.equal(staleMissingKey.body.error.code, 'ADMIN_REAUTH_REQUIRED');
 
-  // 2) Sin reautenticación reciente -> 403 ADMIN_REAUTH_REQUIRED sin revocar sesión
+  // 2) Sin reautenticación reciente con Idempotency-Key -> 403 ADMIN_REAUTH_REQUIRED sin revocar sesión
   const stale = await admin.post(
     `/users/${target.id}/suspensions`,
     {
@@ -645,6 +675,15 @@ test('Etapa 3: reautenticación reciente sin revocar sesión, Idempotency-Key ob
     totpCode: generateTotpCodeForTimestamp(totpSecret, nowRef.ms),
   });
   assert.equal(reauth.status, 200);
+
+  // Con sesión reautenticada, faltar Idempotency-Key -> 422 VALIDATION_ERROR
+  const missingKey = await admin.post(`/users/${target.id}/suspensions`, {
+    mode: 'restricted',
+    durationPreset: '24h',
+    reason: 'Motivo de prueba sin clave de idempotencia.',
+    confirm: true,
+  });
+  assert.equal(missingKey.status, 422);
 
   const payload = {
     mode: 'restricted',
@@ -751,12 +790,18 @@ test('Etapa 3: matriz completa restricted (preserva compromisos, bloquea nuevas 
   assert.equal(invPre.status, 201);
   const invitationId = invPre.body.id as string;
 
-  // Solicitud de amistad entrante de other ANTES de restringir
+  // Solicitud de amistad entrante de other y saliente hacia extras[1] ANTES de restringir
   const incomingFr = await other.client.post('/friends/requests', {
     targetPublicId: restrictedUser.publicId,
   });
   assert.equal(incomingFr.status, 201);
   const incomingFrId = incomingFr.body.id as string;
+
+  const outgoingFr = await restrictedUser.client.post('/friends/requests', {
+    targetPublicId: extras[1]!.publicId,
+  });
+  assert.equal(outgoingFr.status, 201);
+  const outgoingFrId = outgoingFr.body.id as string;
 
   // Aplicar suspensión restricted de 60 minutos (personalizada)
   const applyRes = await admin.post(
@@ -855,6 +900,62 @@ test('Etapa 3: matriz completa restricted (preserva compromisos, bloquea nuevas 
   assert.equal(accFrBlocked.status, 403);
   assert.equal(accFrBlocked.body.error.code, 'ACCOUNT_RESTRICTED');
 
+  // AUD3-03: operaciones de limpieza/desvinculación social PERMITIDAS en cuenta restringida
+  const rejectFrOk = await restrictedUser.client.post(
+    `/friends/requests/${incomingFrId}/reject`,
+    {},
+  );
+  assert.equal(rejectFrOk.status, 200);
+  assert.equal(rejectFrOk.body.status, 'rejected');
+
+  const cancelFrOk = await restrictedUser.client.post(
+    `/friends/requests/${outgoingFrId}/cancel`,
+    {},
+  );
+  assert.equal(cancelFrOk.status, 200);
+  assert.equal(cancelFrOk.body.status, 'cancelled');
+
+  const unfriendOk = await restrictedUser.client.delete(
+    `/friends/${peer.publicId}`,
+  );
+  assert.equal(unfriendOk.status, 204);
+
+  // AUD3-11: filtros de usuarios (accountStatus=suspended|restricted|full_block|active) e indicadores de dashboard
+  const dashRes = await admin.get('/dashboard');
+  assert.equal(dashRes.status, 200);
+  assert.equal(dashRes.body.activeSuspensionsCount, 1);
+  assert.equal(dashRes.body.activeRestrictedUsersCount, 1);
+  assert.equal(dashRes.body.activeFullBlockUsersCount, 0);
+
+  const usersSusp = await admin.get('/users?accountStatus=suspended&limit=20');
+  assert.equal(usersSusp.status, 200);
+  assert.equal(usersSusp.body.total, 1);
+  assert.deepEqual(
+    usersSusp.body.items.map((u: { id: string; accountStatus: string }) => [
+      u.id,
+      u.accountStatus,
+    ]),
+    [[restrictedUser.id, 'restricted']],
+  );
+
+  const usersRest = await admin.get('/users?accountStatus=restricted&limit=20');
+  assert.equal(usersRest.status, 200);
+  assert.equal(usersRest.body.total, 1);
+
+  const usersFull = await admin.get('/users?accountStatus=full_block&limit=20');
+  assert.equal(usersFull.status, 200);
+  assert.equal(usersFull.body.total, 0);
+
+  const usersActive = await admin.get('/users?accountStatus=active&limit=20');
+  assert.equal(usersActive.status, 200);
+  assert.equal(
+    usersActive.body.items.some(
+      (u: { id: string }) => u.id === restrictedUser.id,
+    ),
+    false,
+    'El filtro active nunca debe incluir cuentas con suspensión vigente',
+  );
+
   // Enviar invitación personal a torneo -> bloqueado
   const sendInvBlocked = await restrictedUser.client.post(
     `/tournaments/${ownOpenId}/invitations`,
@@ -930,7 +1031,7 @@ test('Etapa 3: matriz completa restricted (preserva compromisos, bloquea nuevas 
 });
 
 test('Etapa 3: full_block exige 0 impacto deportivo en los 6 ejes (incl. colaborador y tercero delegado), revoca sesiones y valida login', async () => {
-  const { app, admin, nowRef } = await setupStack();
+  const { app, admin, nowRef, accessTokens } = await setupStack();
   const organizer = await seedPlayer(app, 'OrgFull01');
   const collaborator = await seedPlayer(app, 'CollabFull02');
   const delegateUser = await seedPlayer(app, 'DelegFull03');
@@ -1048,6 +1149,16 @@ test('Etapa 3: full_block exige 0 impacto deportivo en los 6 ejes (incl. colabor
   assert.equal(delegFullDenied.body.error.code, 'FULL_BLOCK_IMPACT_CONFLICT');
 
   // 4) Usuario sin impacto deportivo -> full_block PERMITIDO, revoca todas sus sesiones
+  // AUD3-02: crear una sesión adicional que se cierra por logout ANTES del full_block
+  const loggedOutBeforeBlock = new PlayerClient(app);
+  const preLogin = await loggedOutBeforeBlock.login(
+    cleanUser.email,
+    cleanUser.password,
+  );
+  assert.equal(preLogin.status, 200);
+  const preLogout = await loggedOutBeforeBlock.post('/auth/logout', {});
+  assert.equal(preLogout.status, 204);
+
   const cleanImpact = await admin.get(
     `/users/${cleanUser.id}/suspension-impact`,
   );
@@ -1069,12 +1180,93 @@ test('Etapa 3: full_block exige 0 impacto deportivo en los 6 ejes (incl. colabor
   assert.equal(appliedFull.status, 201);
   assert.equal(appliedFull.body.mode, 'full_block');
 
-  // Sesión previa inmediatamente bloqueada (403 ACCOUNT_SUSPENDED en /users/me y 401 en /auth/refresh por revocación)
+  // AUD3-11: Dashboard y filtro full_block reflejan la suspensión vigente
+  const dashFull = await admin.get('/dashboard');
+  assert.equal(dashFull.status, 200);
+  assert.equal(dashFull.body.activeSuspensionsCount, 1);
+  assert.equal(dashFull.body.activeFullBlockUsersCount, 1);
+  assert.equal(dashFull.body.activeRestrictedUsersCount, 0);
+  const listFullUsers = await admin.get(
+    '/users?accountStatus=full_block&limit=20',
+  );
+  assert.equal(listFullUsers.status, 200);
+  assert.equal(listFullUsers.body.total, 1);
+  assert.equal(listFullUsers.body.items[0].id, cleanUser.id);
+
+  // Sesión previa ACTIVA al momento del bloqueo (vínculo causal revoked_by_measure_id) -> 403 ACCOUNT_SUSPENDED en /users/me y 401 en /auth/refresh
   const meAfterFull = await cleanUser.client.get('/users/me');
   assert.equal(meAfterFull.status, 403);
   assert.equal(meAfterFull.body.error.code, 'ACCOUNT_SUSPENDED');
   const refreshAfterFull = await cleanUser.client.post('/auth/refresh', {});
   assert.equal(refreshAfterFull.status, 401);
+
+  // AUD3-02: sesión cerrada por logout ANTES de la suspensión (revoked_by_measure_id IS NULL) -> falla cerrado 401 SIN revelar suspensión
+  const meFromLoggedOut = await loggedOutBeforeBlock.get('/users/me');
+  assert.equal(meFromLoggedOut.status, 401);
+  assert.equal(meFromLoggedOut.body.error.code, 'UNAUTHENTICATED');
+  assert.equal(
+    JSON.stringify(meFromLoggedOut.body).includes('ACCOUNT_SUSPENDED'),
+    false,
+  );
+  assert.equal(
+    JSON.stringify(meFromLoggedOut.body).includes(SUPPORT_EMAIL),
+    false,
+  );
+
+  // AUD3-02: CSRF inválido en mutación con token de sesión revocada por full_block -> 403 CSRF_INVALID (NO revela suspensión)
+  const badCsrfPatch = await cleanUser.client.patch(
+    '/users/me',
+    { leagueName: 'No debe pasar' },
+    { 'X-CSRF-Token': 'x'.repeat(43) },
+  );
+  assert.equal(badCsrfPatch.status, 403);
+  assert.equal(badCsrfPatch.body.error.code, 'CSRF_INVALID');
+  assert.equal(
+    JSON.stringify(badCsrfPatch.body).includes(SUPPORT_EMAIL),
+    false,
+  );
+
+  // AUD3-02: origen distinto en lectura con token de sesión revocada por full_block -> 401 UNAUTHENTICATED (NO revela suspensión)
+  const wrongOriginGet = await request(app)
+    .get('/api/v1/users/me')
+    .set('Origin', MOBILE_ORIGIN)
+    .set('Authorization', `Bearer ${cleanUser.client.access}`);
+  assert.equal(wrongOriginGet.status, 401);
+  assert.equal(wrongOriginGet.body.error.code, 'UNAUTHENTICATED');
+
+  // AUD3-02: sesión cuya familia ya expiró (expires_at <= now) aunque tenga revoked_by_measure_id -> 401 UNAUTHENTICATED
+  const expiredFamilyId = randomUUID();
+  await pool.query(
+    `INSERT INTO fcmatch.sessions (
+       id, user_id, family_id, parent_id, refresh_token_hash,
+       client_context, client_origin, device,
+       created_at, updated_at, expires_at, revoked_at, revoked_by_measure_id
+     ) VALUES (
+       $1::uuid, $2::uuid, $1::uuid, NULL, $3,
+       'web', $4, 'Expired Browser',
+       now() - interval '720 hours', now() - interval '30 minutes',
+       now() - interval '1 hour', now() - interval '30 minutes', $5::uuid
+     )`,
+    [
+      expiredFamilyId,
+      cleanUser.id,
+      randomBytes(32),
+      WEB_ORIGIN,
+      appliedFull.body.id,
+    ],
+  );
+  const expiredRootJwt = await accessTokens.issue(
+    cleanUser.id,
+    expiredFamilyId,
+    new Date(nowRef.ms + 300_000),
+    { client: 'web', origin: WEB_ORIGIN, csrfFamily: expiredFamilyId },
+  );
+  const meExpiredRoot = await request(app)
+    .get('/api/v1/users/me')
+    .set('Origin', WEB_ORIGIN)
+    .set('Authorization', `Bearer ${expiredRootJwt.accessToken}`);
+  assert.equal(meExpiredRoot.status, 401);
+  assert.equal(meExpiredRoot.body.error.code, 'UNAUTHENTICATED');
 
   // Login con contraseña INCORRECTA -> 401 (no revela suspensión)
   const badLoginClient = new PlayerClient(app);
@@ -1207,6 +1399,45 @@ test('Etapa 3: moderación por versión exacta, proyección sin firma R2, coexis
   );
   assert.equal(hideUserDenied.status, 409);
   assert.equal(hideUserDenied.body.error.code, 'FEATURE_NOT_ENABLED');
+
+  // AUD3-01: expediente en estado 'received' rechaza ocultar contenido y vincular suspensión (409 CASE_STATUS_CONFLICT)
+  const receivedProfileDetail = await admin.get(
+    `/reports/${profileCaseSummary.id}`,
+  );
+  assert.equal(receivedProfileDetail.status, 200);
+  const receivedAvatarScope =
+    receivedProfileDetail.body.contentModeration.hideableScopes.find(
+      (s: { contentScope: string }) => s.contentScope === 'user_avatar',
+    );
+  assert.equal(receivedAvatarScope.canHide, false);
+
+  const hideWhileReceived = await admin.post(
+    `/reports/${profileCaseSummary.id}/content-actions`,
+    {
+      action: 'hide',
+      contentScope: 'user_avatar',
+      expectedContentVersion: receivedAvatarScope.reportedFieldVersion,
+      reason: 'Intento sobre expediente aún en estado recibida.',
+      confirm: true,
+    },
+    { 'Idempotency-Key': 'idem-hide-received-01' },
+  );
+  assert.equal(hideWhileReceived.status, 409);
+  assert.equal(hideWhileReceived.body.error.code, 'CASE_STATUS_CONFLICT');
+
+  const suspendWhileReceived = await admin.post(
+    `/users/${owner.id}/suspensions`,
+    {
+      mode: 'restricted',
+      durationPreset: '24h',
+      caseId: profileCaseSummary.id,
+      reason: 'Intento de suspensión vinculada a caso sin revisión.',
+      confirm: true,
+    },
+    { 'Idempotency-Key': 'idem-susp-received-01' },
+  );
+  assert.equal(suspendWhileReceived.status, 409);
+  assert.equal(suspendWhileReceived.body.error.code, 'CASE_STATUS_CONFLICT');
 
   // Iniciar revisión en los expedientes antes de moderar (política: requiere estado in_review)
   for (const cid of [
@@ -1456,6 +1687,94 @@ test('Etapa 3: moderación por versión exacta, proyección sin firma R2, coexis
   assert.equal(closeOk.body.resolutionOutcome, 'measure_applied');
   assert.equal(closeOk.body.linkedMeasureId, hideAvatar.body.id);
   assert.equal(closeOk.body.linkedMeasureRef, hideAvatar.body.measureRef);
+
+  // AUD3-01: sobre expediente CERRADO, nuevas medidas vinculadas se rechazan (409 CASE_STATUS_CONFLICT)
+  const hideWhileClosed = await admin.post(
+    `/reports/${profileCaseSummary.id}/content-actions`,
+    {
+      action: 'hide',
+      contentScope: 'user_avatar',
+      expectedContentVersion: avatarScope.reportedFieldVersion,
+      reason: 'Intento de ocultar contenido en expediente cerrado.',
+      confirm: true,
+    },
+    { 'Idempotency-Key': 'idem-hide-closed-new-01' },
+  );
+  assert.equal(hideWhileClosed.status, 409);
+  assert.equal(hideWhileClosed.body.error.code, 'CASE_STATUS_CONFLICT');
+
+  const suspendWhileClosed = await admin.post(
+    `/users/${owner.id}/suspensions`,
+    {
+      mode: 'restricted',
+      durationPreset: '24h',
+      caseId: profileCaseSummary.id,
+      reason: 'Intento de vincular suspensión a expediente cerrado.',
+      confirm: true,
+    },
+    { 'Idempotency-Key': 'idem-susp-closed-new-01' },
+  );
+  assert.equal(suspendWhileClosed.status, 409);
+  assert.equal(suspendWhileClosed.body.error.code, 'CASE_STATUS_CONFLICT');
+
+  // AUD3-01: reproducción idempotente de operación previamente confirmada SIGUE respondiendo 201 tras el cierre sin mutar
+  const replayHideAfterClose = await admin.post(
+    `/reports/${profileCaseSummary.id}/content-actions`,
+    {
+      action: 'hide',
+      contentScope: 'user_avatar',
+      expectedContentVersion: avatarScope.reportedFieldVersion,
+      reason: 'Ocultamiento de avatar ofensivo por versión exacta.',
+      confirm: true,
+    },
+    { 'Idempotency-Key': 'idem-hide-avatar-01' },
+  );
+  assert.equal(replayHideAfterClose.status, 201);
+  assert.equal(replayHideAfterClose.body.id, hideAvatar.body.id);
+
+  // AUD3-01: también verificar replay idempotente de suspensión vinculada tras cerrar el expediente
+  const linkedSusp = await admin.post(
+    `/users/${owner.id}/suspensions`,
+    {
+      mode: 'restricted',
+      durationPreset: '24h',
+      caseId: tournamentDescCase.id,
+      reason: 'Suspensión vinculada a expediente en revisión.',
+      confirm: true,
+    },
+    { 'Idempotency-Key': 'idem-susp-linked-replay-01' },
+  );
+  assert.equal(linkedSusp.status, 201);
+  const closeDescCase = await admin.post(
+    `/reports/${tournamentDescCase.id}/close`,
+    {
+      expectedVersion: 2,
+      outcome: 'measure_applied',
+      linkedMeasureId: linkedSusp.body.id,
+      reason: 'Se aplicó restricción temporal y se cierra el expediente.',
+    },
+  );
+  assert.equal(closeDescCase.status, 200);
+  const replaySuspAfterClose = await admin.post(
+    `/users/${owner.id}/suspensions`,
+    {
+      mode: 'restricted',
+      durationPreset: '24h',
+      caseId: tournamentDescCase.id,
+      reason: 'Suspensión vinculada a expediente en revisión.',
+      confirm: true,
+    },
+    { 'Idempotency-Key': 'idem-susp-linked-replay-01' },
+  );
+  assert.equal(replaySuspAfterClose.status, 201);
+  assert.equal(replaySuspAfterClose.body.id, linkedSusp.body.id);
+
+  // Verificar listado paginado de medidas del expediente sin N+1 (AUD3-09)
+  const listedCaseMeasures = await admin.get(
+    `/reports/${profileCaseSummary.id}/measures?page=1&limit=10`,
+  );
+  assert.equal(listedCaseMeasures.status, 200);
+  assert.equal(listedCaseMeasures.body.total, 2);
 });
 
 test('Etapa 3: concurrencia real sin duplicados ni deadlocks 40P01 y EXPLAIN (ANALYZE, BUFFERS) con 0 Seq Scan', async () => {
@@ -1517,6 +1836,161 @@ test('Etapa 3: concurrencia real sin duplicados ni deadlocks 40P01 y EXPLAIN (AN
     'Invariante violado: join y full_block no pueden triunfar a la vez',
   );
 
+  // 2b) AUD3-11: carreras adicionales de concurrencia (acceptInvitation, transfer, collaborator, delegate vs full_block)
+  const invTarget = await seedPlayer(app, 'ConcInv04');
+  const transTarget = await seedPlayer(app, 'ConcTrans05');
+  const collabTarget = await seedPlayer(app, 'ConcCollab06');
+  const delegTarget = await seedPlayer(app, 'ConcDeleg07');
+
+  // Amistad previa para invitación personal
+  const frInv = await organizer.client.post('/friends/requests', {
+    targetPublicId: invTarget.publicId,
+  });
+  assert.equal(frInv.status, 201);
+  assert.equal(
+    (
+      await invTarget.client.post(
+        `/friends/requests/${frInv.body.id}/accept`,
+        {},
+      )
+    ).status,
+    200,
+  );
+  const sentInv = await organizer.client.post(
+    `/tournaments/${tournamentId}/invitations`,
+    { targetPublicId: invTarget.publicId },
+  );
+  assert.equal(sentInv.status, 201);
+  const [accInvRace, fullInvRace] = await Promise.all([
+    invTarget.client.post(`/invitations/${sentInv.body.id}/accept`, {}),
+    admin.post(
+      `/users/${invTarget.id}/suspensions`,
+      {
+        mode: 'full_block',
+        durationPreset: '24h',
+        reason: 'Carrera entre full_block y aceptación de invitación.',
+        confirm: true,
+      },
+      { 'Idempotency-Key': 'idem-race-inv-01' },
+    ),
+  ]);
+  assert.notEqual(accInvRace.status, 500);
+  assert.notEqual(fullInvRace.status, 500);
+  assert.equal(
+    accInvRace.status === 200 && fullInvRace.status === 201,
+    false,
+    'Invariante violado: acceptInvitation y full_block no pueden triunfar a la vez',
+  );
+
+  // Carrera transfer vs restricted (y collaborator vs restricted) sobre torneo con miembros
+  const raceExtras = [];
+  for (let i = 1; i <= 6; i++) {
+    raceExtras.push(await seedPlayer(app, `ConcExt0${i}`));
+  }
+  const { tournamentId: raceTournId } = await createOpenTournamentWithMembers(
+    organizer,
+    [transTarget, collabTarget, ...raceExtras],
+    { name: 'Torneo Carrera Roles', start: true },
+  );
+  const raceMembers = (
+    await organizer.client.get(
+      `/tournaments/${raceTournId}/members?page=1&limit=20`,
+    )
+  ).body.items as Array<{ id: string; publicId: string }>;
+  const transMember = raceMembers.find(
+    (m) => m.publicId === transTarget.publicId,
+  )!;
+  const collabMember = raceMembers.find(
+    (m) => m.publicId === collabTarget.publicId,
+  )!;
+
+  const [collabRace, restCollabRace] = await Promise.all([
+    organizer.client.put(
+      `/tournaments/${raceTournId}/members/${collabMember.id}/collaborator`,
+      { enabled: true },
+    ),
+    admin.post(
+      `/users/${collabTarget.id}/suspensions`,
+      {
+        mode: 'restricted',
+        durationPreset: '24h',
+        reason: 'Carrera entre restricted y asignación de colaborador.',
+        confirm: true,
+      },
+      { 'Idempotency-Key': 'idem-race-collab-01' },
+    ),
+  ]);
+  assert.notEqual(collabRace.status, 500);
+  assert.notEqual(restCollabRace.status, 500);
+
+  const [transferRace, restTransRace] = await Promise.all([
+    organizer.client.post(`/tournaments/${raceTournId}/transfer`, {
+      memberId: transMember.id,
+      confirm: true,
+    }),
+    admin.post(
+      `/users/${transTarget.id}/suspensions`,
+      {
+        mode: 'restricted',
+        durationPreset: '24h',
+        reason: 'Carrera entre restricted y transferencia de organización.',
+        confirm: true,
+      },
+      { 'Idempotency-Key': 'idem-race-trans-01' },
+    ),
+  ]);
+  assert.notEqual(transferRace.status, 500);
+  assert.notEqual(restTransRace.status, 500);
+
+  // Carrera delegate vs full_block: preparar disputa entre 2 moderadores
+  const raceMatch = (
+    await pool.query<{ id: string; home_id: string; away_id: string }>(
+      `SELECT id, home_id, away_id FROM fcmatch.matches WHERE tournament_id = $1 LIMIT 1`,
+      [raceTournId],
+    )
+  ).rows[0]!;
+  await pool.query(
+    `UPDATE fcmatch.tournaments SET organizer_id = $2 WHERE id = $1`,
+    [raceTournId, raceMatch.home_id],
+  );
+  await pool.query(
+    `UPDATE fcmatch.tournament_members SET is_collaborator = (user_id = $2) WHERE tournament_id = $1`,
+    [raceTournId, raceMatch.away_id],
+  );
+  await pool.query(
+    `UPDATE fcmatch.matches SET status = 'disputed' WHERE id = $1`,
+    [raceMatch.id],
+  );
+  await pool.query(
+    `INSERT INTO fcmatch.disputes (match_id, opened_by, reason) VALUES ($1, $2, 'Disputa carrera')`,
+    [raceMatch.id, raceMatch.home_id],
+  );
+  const homePlayer = [organizer, transTarget, collabTarget, ...raceExtras].find(
+    (p) => p.id === raceMatch.home_id,
+  )!;
+  const [delegRace, fullDelegRace] = await Promise.all([
+    homePlayer.client.post(`/matches/${raceMatch.id}/delegation`, {
+      publicId: delegTarget.publicId,
+    }),
+    admin.post(
+      `/users/${delegTarget.id}/suspensions`,
+      {
+        mode: 'full_block',
+        durationPreset: '24h',
+        reason: 'Carrera entre full_block y delegación de tercero.',
+        confirm: true,
+      },
+      { 'Idempotency-Key': 'idem-race-deleg-01' },
+    ),
+  ]);
+  assert.notEqual(delegRace.status, 500);
+  assert.notEqual(fullDelegRace.status, 500);
+  assert.equal(
+    delegRace.status === 200 && fullDelegRace.status === 201,
+    false,
+    'Invariante violado: delegate y full_block no pueden triunfar a la vez',
+  );
+
   // 3) EXPLAIN (ANALYZE, BUFFERS) con volumen sintético real (2000 filas) para justificar todos los índices de Etapa 3
   const adminAccount = (
     await pool.query<{ id: string }>(
@@ -1527,11 +2001,12 @@ test('Etapa 3: concurrencia real sin duplicados ni deadlocks 40P01 y EXPLAIN (AN
   const bulkRes = await pool.query<{ id: string }>(
     `INSERT INTO fcmatch.users (username, email, password_hash, email_verified_at)
      SELECT 'BulkExplain' || g, 'bulk' || g || '@fcmatch.test', $1, now()
-     FROM generate_series(1, 2000) AS g
+     FROM generate_series(1, 4000) AS g
      RETURNING id`,
     [hash],
   );
   const bulkUsers = bulkRes.rows.map((r) => r.id);
+  const bulkUsers2k = bulkUsers.slice(0, 2000);
   await pool.query(
     `WITH inserted_measures AS (
        INSERT INTO fcmatch.admin_measures (kind, target_user_id, created_by_admin_id, correlation_id)
@@ -1548,14 +2023,14 @@ test('Etapa 3: concurrencia real sin duplicados ni deadlocks 40P01 y EXPLAIN (AN
      )
      SELECT
        id, target_user_id, 'restricted',
-       CASE WHEN rn <= 1970 THEN 'lifted' ELSE 'active' END,
+       CASE WHEN rn <= 1992 THEN 'lifted' ELSE 'active' END,
        '24h', 1440, 'Motivo de prueba masiva para plan de índices.',
        now(), now() + interval '1 day',
-       CASE WHEN rn <= 1970 THEN now() ELSE NULL END,
-       CASE WHEN rn <= 1970 THEN $1::uuid ELSE NULL END,
-       CASE WHEN rn <= 1970 THEN 'Levantamiento sintético para EXPLAIN.' ELSE NULL END
+       CASE WHEN rn <= 1992 THEN now() ELSE NULL END,
+       CASE WHEN rn <= 1992 THEN $1::uuid ELSE NULL END,
+       CASE WHEN rn <= 1992 THEN 'Levantamiento sintético para EXPLAIN.' ELSE NULL END
      FROM numbered`,
-    [adminAccount.id, bulkUsers],
+    [adminAccount.id, bulkUsers2k],
   );
   await pool.query(
     `WITH inserted_cm AS (
@@ -1580,8 +2055,149 @@ test('Etapa 3: concurrencia real sin duplicados ni deadlocks 40P01 y EXPLAIN (AN
        CASE WHEN rn <= 1970 THEN $1::uuid ELSE NULL END,
        CASE WHEN rn <= 1970 THEN 'Restauración sintética para EXPLAIN.' ELSE NULL END
      FROM numbered`,
-    [adminAccount.id, bulkUsers],
+    [adminAccount.id, bulkUsers2k],
   );
+  // Volumen adicional realista para verificar índices de Etapa 3 en listUsers, listCaseMeasures e impacto full_block sin forzar planner
+  const seedClient = await pool.connect();
+  let bulkTournaments: string[];
+  try {
+    await seedClient.query('BEGIN');
+    bulkTournaments = (
+      await seedClient.query<{ id: string }>(
+        `INSERT INTO fcmatch.tournaments (
+           name, format, max_participants, status, organizer_id, invite_code
+         )
+         SELECT
+           'BulkTourn ' || ord,
+           'knockout',
+           8,
+           CASE WHEN ord <= 1980 THEN 'finished' ELSE 'in_progress' END,
+           u_id,
+           lpad(ord::text, 32, 'b')
+         FROM unnest($1::uuid[]) WITH ORDINALITY AS x(u_id, ord)
+         RETURNING id`,
+        [bulkUsers2k],
+      )
+    ).rows.map((r) => r.id);
+
+    await seedClient.query(
+      `INSERT INTO fcmatch.tournament_members (
+         tournament_id, user_id, is_participant, status
+       )
+       SELECT t_id, u_id, false, 'active'
+       FROM unnest($1::uuid[], $2::uuid[]) AS x(t_id, u_id)`,
+      [bulkTournaments, bulkUsers2k],
+    );
+
+    await seedClient.query(
+      `INSERT INTO fcmatch.tournament_members (
+         tournament_id, user_id, is_participant, status
+       )
+       SELECT t_id, u_id, true, CASE WHEN ord <= 1980 THEN 'withdrawn' ELSE 'active' END
+       FROM unnest($1::uuid[], $2::uuid[]) WITH ORDINALITY AS x(t_id, u_id, ord)`,
+      [bulkTournaments.slice(0, 1999), bulkUsers2k.slice(1, 2000)],
+    );
+    await seedClient.query('COMMIT');
+  } catch (err) {
+    await seedClient.query('ROLLBACK');
+    throw err;
+  } finally {
+    seedClient.release();
+  }
+
+  const bulkMatches = (
+    await pool.query<{ id: string }>(
+      `WITH ins_stages AS (
+         INSERT INTO fcmatch.stages (tournament_id, kind)
+         SELECT t_id, 'knockout'
+         FROM unnest($1::uuid[]) AS t_id
+         RETURNING id, tournament_id
+       ),
+       ins_rounds AS (
+         INSERT INTO fcmatch.rounds (stage_id, number)
+         SELECT id, 1 FROM ins_stages
+         RETURNING id, stage_id
+       ),
+       round_tourn AS (
+         SELECT r.id AS round_id, s.tournament_id
+         FROM ins_rounds r
+         JOIN ins_stages s ON s.id = r.stage_id
+       ),
+       ins_ties AS (
+         INSERT INTO fcmatch.ties (round_id, position, home_id, away_id)
+         SELECT round_id, 1, $2::uuid, $3::uuid
+         FROM round_tourn
+         RETURNING id, round_id
+       ),
+       tie_tourn AS (
+         SELECT t.id AS tie_id, rt.tournament_id, row_number() OVER () AS rn
+         FROM ins_ties t
+         JOIN round_tourn rt ON rt.round_id = t.round_id
+       )
+       INSERT INTO fcmatch.matches (
+         tournament_id, tie_id, leg, home_id, away_id, status, home_score, away_score, confirmed_at
+       )
+       SELECT
+         tournament_id, tie_id, 1, $2::uuid, $3::uuid,
+         CASE WHEN rn <= 1495 THEN 'confirmed' ELSE 'pending' END,
+         CASE WHEN rn <= 1495 THEN 2 ELSE NULL END,
+         CASE WHEN rn <= 1495 THEN 1 ELSE NULL END,
+         CASE WHEN rn <= 1495 THEN now() ELSE NULL END
+       FROM tie_tourn
+       RETURNING id`,
+      [bulkTournaments.slice(0, 1500), bulkUsers[1]!, bulkUsers[2]!],
+    )
+  ).rows.map((r) => r.id);
+
+  const bulkDisputes = (
+    await pool.query<{ id: string }>(
+      `INSERT INTO fcmatch.disputes (match_id, opened_by, reason)
+       SELECT m_id, $1::uuid, 'Disputa sintética EXPLAIN'
+       FROM unnest($2::uuid[]) AS m_id
+       RETURNING id`,
+      [bulkUsers[1]!, bulkMatches],
+    )
+  ).rows.map((r) => r.id);
+  await pool.query(
+    `INSERT INTO fcmatch.moderation_delegations (dispute_id, user_id, appointed_by, ended_at)
+     SELECT d_id, $1::uuid, $2::uuid, CASE WHEN ord <= 1495 THEN now() ELSE NULL END
+     FROM unnest($3::uuid[]) WITH ORDINALITY AS x(d_id, ord)`,
+    [bulkUsers[3]!, bulkUsers[0]!, bulkDisputes],
+  );
+
+  const bulkCases = (
+    await pool.query<{ id: string }>(
+      `WITH sr AS (
+         INSERT INTO fcmatch.safety_reports (
+           reporter_user_id, target_type, target_id, reported_user_id, category, content_version, context_snapshot
+         )
+         SELECT
+           $1::uuid, 'profile', u_id, u_id, 'spam_or_other',
+           lpad(ord::text, 64, 'c'), '{}'::jsonb
+         FROM unnest($2::uuid[]) WITH ORDINALITY AS x(u_id, ord)
+         RETURNING id, reported_user_id, created_at
+       )
+       INSERT INTO fcmatch.admin_safety_cases (
+         safety_report_id, status, target_type, reported_user_id, category, report_created_at
+       )
+       SELECT id, 'received', 'profile', reported_user_id, 'spam_or_other', created_at
+       FROM sr
+       RETURNING id`,
+      [bulkUsers[0]!, bulkUsers.slice(1, 1501)],
+    )
+  ).rows.map((r) => r.id);
+  const sampleMeasures = (
+    await pool.query<{ id: string }>(
+      `SELECT id FROM fcmatch.admin_measures LIMIT 1500`,
+    )
+  ).rows.map((r) => r.id);
+  await pool.query(
+    `INSERT INTO fcmatch.admin_safety_case_measures (case_id, measure_id, linked_by_admin_id)
+     SELECT c_id, m_id, $1::uuid
+     FROM unnest($2::uuid[], $3::uuid[]) AS x(c_id, m_id)`,
+    [adminAccount.id, bulkCases, sampleMeasures],
+  );
+
   await pool.query('ANALYZE');
 
   const activeAccountRow = (
@@ -1628,6 +2244,64 @@ test('Etapa 3: concurrencia real sin duplicados ni deadlocks 40P01 y EXPLAIN (AN
             WHERE content_scope = 'user_league_name' AND target_id = $1
               AND content_version = $2 AND status = 'hidden'`,
       params: [hiddenContentRow.target_id, hiddenContentRow.content_version],
+    },
+    {
+      name: 'listUsers con filtro accountStatus=suspended',
+      sql: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
+            SELECT u.id, am.mode
+            FROM fcmatch.users u
+            LEFT JOIN fcmatch.admin_account_measures am
+              ON am.user_id = u.id AND am.status = 'active' AND am.expires_at > now()
+            WHERE am.measure_id IS NOT NULL
+            ORDER BY u.created_at DESC, u.id DESC
+            LIMIT 21`,
+      params: [],
+    },
+    {
+      name: 'listCaseMeasures por expediente',
+      sql: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
+            SELECT m.id, scm.linked_at
+            FROM fcmatch.admin_safety_case_measures scm
+            JOIN fcmatch.admin_measures m ON m.id = scm.measure_id
+            WHERE scm.case_id = $1::uuid
+            ORDER BY scm.linked_at DESC, scm.measure_id DESC
+            LIMIT 11`,
+      params: [bulkCases[0]!],
+    },
+    {
+      name: 'impacto full_block: tournament_members activos por usuario',
+      sql: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
+            SELECT tournament_id FROM fcmatch.tournament_members
+            WHERE user_id = $1::uuid AND status = 'active'`,
+      params: [bulkUsers[1990]!],
+    },
+    {
+      name: 'impacto full_block: tournaments organizados activos',
+      sql: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
+            SELECT id FROM fcmatch.tournaments
+            WHERE organizer_id = $1::uuid AND status IN ('open', 'in_progress')`,
+      params: [bulkUsers[1990]!],
+    },
+    {
+      name: 'impacto full_block: matches abiertos por home_id',
+      sql: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
+            SELECT id FROM fcmatch.matches
+            WHERE home_id = $1::uuid AND status IN ('blocked', 'pending', 'reported', 'disputed')`,
+      params: [bulkUsers[1]!],
+    },
+    {
+      name: 'impacto full_block: matches abiertos por away_id',
+      sql: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
+            SELECT id FROM fcmatch.matches
+            WHERE away_id = $1::uuid AND status IN ('blocked', 'pending', 'reported', 'disputed')`,
+      params: [bulkUsers[2]!],
+    },
+    {
+      name: 'impacto full_block: moderation_delegations activas por usuario',
+      sql: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
+            SELECT dispute_id FROM fcmatch.moderation_delegations
+            WHERE user_id = $1::uuid AND ended_at IS NULL`,
+      params: [bulkUsers[3]!],
     },
   ];
 

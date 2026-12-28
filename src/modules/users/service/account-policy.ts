@@ -49,24 +49,28 @@ export class AccountPolicyService {
     };
   }
 
+  throwSuspended(active: ActiveAccountMeasureRow): never {
+    throw new ApiError(
+      403,
+      'ACCOUNT_SUSPENDED',
+      'Tu cuenta se encuentra suspendida temporalmente.',
+      [
+        {
+          mode: 'full_block',
+          expiresAt: active.expiresAt,
+          supportContact: this.supportContact(),
+        },
+      ],
+    );
+  }
+
   async assertNotFullBlockedInTx(
     client: PoolClient,
     userId: string,
   ): Promise<ActiveAccountMeasureRow | undefined> {
     const active = await this.getActiveInTx(client, userId);
     if (active?.mode === 'full_block') {
-      throw new ApiError(
-        403,
-        'ACCOUNT_SUSPENDED',
-        'Tu cuenta se encuentra suspendida temporalmente.',
-        [
-          {
-            mode: 'full_block',
-            expiresAt: active.expiresAt,
-            supportContact: this.supportContact(),
-          },
-        ],
-      );
+      this.throwSuspended(active);
     }
     return active;
   }
@@ -102,7 +106,12 @@ export class AccountPolicyService {
   async revokeAllUserSessionsInTx(
     client: PoolClient,
     userId: string,
+    measureId?: string,
   ): Promise<void> {
+    if (measureId) {
+      await this.sessionsRepo.revokeAllForMeasure(client, userId, measureId);
+      return;
+    }
     await this.sessionsRepo.revokeAll(client, userId);
   }
 }

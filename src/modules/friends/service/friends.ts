@@ -719,11 +719,6 @@ export class FriendsService {
       context,
       [participants.sender_id, participants.recipient_id],
       async (client, actor) => {
-        await this.sessions.assertActorNotRestricted(
-          client,
-          actor.id,
-          'Tu cuenta tiene una restricción temporal y no puede aceptar solicitudes de amistad.',
-        );
         const row = await this.repo.findRequestByIdForViewer(
           client,
           requestId,
@@ -783,11 +778,6 @@ export class FriendsService {
       context,
       [participants.sender_id, participants.recipient_id],
       async (client, actor) => {
-        await this.sessions.assertActorNotRestricted(
-          client,
-          actor.id,
-          'Tu cuenta tiene una restricción temporal y no puede aceptar solicitudes de amistad.',
-        );
         const row = await this.repo.findRequestByIdForViewer(
           client,
           requestId,

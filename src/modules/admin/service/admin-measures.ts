@@ -141,13 +141,16 @@ export class AdminMeasuresService {
     client: PoolClient,
     row: AdminContentModerationRow,
     versionStillMatches: boolean,
+    preloadedActiveNums?: readonly string[],
   ) {
-    const activeNums = await this.repo.listActiveHideMeasureNumbersForVersion(
-      client,
-      row.contentScope,
-      row.targetId,
-      row.contentVersion,
-    );
+    const activeNums =
+      preloadedActiveNums ??
+      (await this.repo.listActiveHideMeasureNumbersForVersion(
+        client,
+        row.contentScope,
+        row.targetId,
+        row.contentVersion,
+      ));
     return {
       id: row.id,
       measureRef: formatMeasureRef(row.measureNumber),
@@ -283,46 +286,34 @@ export class AdminMeasuresService {
     rawBody: unknown,
     rawIdempotencyKey: string | string[] | undefined,
   ) {
-    const idempotencyKey = parseRequiredIdempotencyKey(rawIdempotencyKey);
-    const body = parseDto(applyAdminSuspensionBody, rawBody);
-    const durationMinutes = resolveDurationMinutes(
-      body.durationPreset,
-      body.customDurationMinutes,
-    );
-    const requestHash = computeIdempotencyRequestHash({
-      userId,
-      mode: body.mode,
-      durationPreset: body.durationPreset,
-      customDurationMinutes: body.customDurationMinutes ?? null,
-      reason: body.reason,
-      caseId: body.caseId ?? null,
-    });
     const correlationId = randomUUID();
 
     return this.adminAuth.authorized(
       access,
       context,
       async (client, owner) => {
+        const idempotencyKey = parseRequiredIdempotencyKey(rawIdempotencyKey);
+        const body = parseDto(applyAdminSuspensionBody, rawBody);
+        const durationMinutes = resolveDurationMinutes(
+          body.durationPreset,
+          body.customDurationMinutes,
+        );
+        const requestHash = computeIdempotencyRequestHash({
+          userId,
+          mode: body.mode,
+          durationPreset: body.durationPreset,
+          customDurationMinutes: body.customDurationMinutes ?? null,
+          reason: body.reason,
+          caseId: body.caseId ?? null,
+        });
         const currentNow = this.now();
 
         // 1. Orden global de locks: admin_safety_cases (si existe) -> users -> sessions -> tournaments.
-        let linkedCaseRef: string | null = null;
-        if (body.caseId) {
-          const lockedCase = await this.repo.lockCaseForMeasure(
-            client,
-            body.caseId,
-          );
-          if (!lockedCase) {
-            throw new ApiError(404, 'NOT_FOUND', 'Expediente no encontrado.');
-          }
-          if (lockedCase.reportedUserId !== userId) {
-            throw new ApiError(
-              409,
-              'CASE_MEASURE_TARGET_MISMATCH',
-              'El expediente indicado no corresponde a la cuenta sobre la que intentas aplicar la medida.',
-            );
-          }
-          linkedCaseRef = formatCaseRef(lockedCase.caseNumber);
+        const lockedCase = body.caseId
+          ? await this.repo.lockCaseForMeasure(client, body.caseId)
+          : undefined;
+        if (body.caseId && !lockedCase) {
+          throw new ApiError(404, 'NOT_FOUND', 'Expediente no encontrado.');
         }
 
         const lockedUser = await this.repo.lockUser(client, userId);
@@ -330,7 +321,7 @@ export class AdminMeasuresService {
           throw new ApiError(404, 'NOT_FOUND', 'Usuario no encontrado.');
         }
 
-        // 2. Idempotencia transaccional tras adquirir los locks del recurso.
+        // 2. Idempotencia transaccional tras adquirir los locks (preserva replay incluso si el caso luego cerró).
         const stored = await this.repo.findIdempotency(
           client,
           owner.id,
@@ -355,7 +346,27 @@ export class AdminMeasuresService {
           );
         }
 
-        // 3. Consolidar medidas vencidas por reloj y comprobar unicidad de medida abierta (D3-3).
+        // 3. Validar pertenencia y estado En revisión del expediente vinculado para nuevas medidas (AUD3-01).
+        let linkedCaseRef: string | null = null;
+        if (lockedCase) {
+          if (lockedCase.reportedUserId !== userId) {
+            throw new ApiError(
+              409,
+              'CASE_MEASURE_TARGET_MISMATCH',
+              'El expediente indicado no corresponde a la cuenta sobre la que intentas aplicar la medida.',
+            );
+          }
+          if (lockedCase.status !== 'in_review') {
+            throw new ApiError(
+              409,
+              'CASE_STATUS_CONFLICT',
+              'El expediente debe estar En revisión para vincular una nueva medida.',
+            );
+          }
+          linkedCaseRef = formatCaseRef(lockedCase.caseNumber);
+        }
+
+        // 4. Consolidar medidas vencidas por reloj y comprobar unicidad de medida abierta (D3-3).
         await this.repo.expireStaleAccountMeasuresInTx(
           client,
           userId,
@@ -381,7 +392,7 @@ export class AdminMeasuresService {
           );
         }
 
-        // 4. Revalidación atómica de impacto para bloqueo total (D3-4, sin excepciones).
+        // 5. Revalidación atómica de impacto para bloqueo total (D3-4, sin excepciones).
         if (body.mode === 'full_block') {
           const impact = await this.repo.evaluateFullBlockImpact(
             client,
@@ -414,7 +425,7 @@ export class AdminMeasuresService {
           }
         }
 
-        // 5. Persistir medida, revocar sesiones si full_block, emitir aviso neutro y auditar.
+        // 6. Persistir medida, revocar sesiones con vínculo causal si full_block, emitir aviso neutro y auditar.
         const expiresAt = new Date(
           currentNow.getTime() + durationMinutes * 60_000,
         );
@@ -432,7 +443,11 @@ export class AdminMeasuresService {
         });
 
         if (body.mode === 'full_block') {
-          await this.accountPolicy.revokeAllUserSessionsInTx(client, userId);
+          await this.accountPolicy.revokeAllUserSessionsInTx(
+            client,
+            userId,
+            created.id,
+          );
         } else {
           await emit(client, {
             type: 'account_restricted',
@@ -495,19 +510,19 @@ export class AdminMeasuresService {
     rawBody: unknown,
     rawIdempotencyKey: string | string[] | undefined,
   ) {
-    const idempotencyKey = parseRequiredIdempotencyKey(rawIdempotencyKey);
-    const body = parseDto(liftAdminSuspensionBody, rawBody);
-    const requestHash = computeIdempotencyRequestHash({
-      userId,
-      measureId,
-      reason: body.reason,
-    });
     const correlationId = randomUUID();
 
     return this.adminAuth.authorized(
       access,
       context,
       async (client, owner) => {
+        const idempotencyKey = parseRequiredIdempotencyKey(rawIdempotencyKey);
+        const body = parseDto(liftAdminSuspensionBody, rawBody);
+        const requestHash = computeIdempotencyRequestHash({
+          userId,
+          measureId,
+          reason: body.reason,
+        });
         const currentNow = this.now();
         const lockedUser = await this.repo.lockUser(client, userId);
         if (!lockedUser) {
@@ -630,21 +645,21 @@ export class AdminMeasuresService {
     rawBody: unknown,
     rawIdempotencyKey: string | string[] | undefined,
   ) {
-    const idempotencyKey = parseRequiredIdempotencyKey(rawIdempotencyKey);
-    const body = parseDto(hideAdminCaseContentBody, rawBody);
-    const requestHash = computeIdempotencyRequestHash({
-      caseId,
-      action: body.action,
-      contentScope: body.contentScope,
-      expectedContentVersion: body.expectedContentVersion,
-      reason: body.reason,
-    });
     const correlationId = randomUUID();
 
     return this.adminAuth.authorized(
       access,
       context,
       async (client, owner) => {
+        const idempotencyKey = parseRequiredIdempotencyKey(rawIdempotencyKey);
+        const body = parseDto(hideAdminCaseContentBody, rawBody);
+        const requestHash = computeIdempotencyRequestHash({
+          caseId,
+          action: body.action,
+          contentScope: body.contentScope,
+          expectedContentVersion: body.expectedContentVersion,
+          reason: body.reason,
+        });
         const currentNow = this.now();
 
         // 1. Lock expediente primero según orden global.
@@ -668,22 +683,20 @@ export class AdminMeasuresService {
           );
         }
 
-        // 2. Validar compatibilidad exacta entre target_type del expediente y contentScope solicitado.
-        const snap = lockedCase.contextSnapshot ?? {};
+        // 2. Validar compatibilidad estructural entre target_type y contentScope y adquirir lock del recurso padre.
+        const isUserScope =
+          body.contentScope === 'user_avatar' ||
+          body.contentScope === 'user_league_name';
         let targetId: string;
         let targetUserId: string | null = null;
         let targetTournamentId: string | null = null;
-        let reportedFieldVersion: string;
-        let liveFieldVersion: string | null;
-        let notifyRecipientId: string | null;
-        let notifyTarget:
-          | { kind: 'account'; id: string }
-          | { kind: 'tournament'; id: string; section: 'overview' };
+        let lockedUser:
+          Awaited<ReturnType<AdminMeasuresRepository['lockUser']>> | undefined;
+        let lockedTournament:
+          | Awaited<ReturnType<AdminMeasuresRepository['lockTournament']>>
+          | undefined;
 
-        if (
-          body.contentScope === 'user_avatar' ||
-          body.contentScope === 'user_league_name'
-        ) {
+        if (isUserScope) {
           const allowed =
             (lockedCase.targetType === 'avatar' &&
               body.contentScope === 'user_avatar') ||
@@ -697,10 +710,64 @@ export class AdminMeasuresService {
           }
           targetId = lockedCase.reportedUserId;
           targetUserId = lockedCase.reportedUserId;
-          notifyRecipientId = lockedCase.reportedUserId;
-          notifyTarget = { kind: 'account', id: lockedCase.reportedUserId };
+          lockedUser = await this.repo.lockUser(client, targetId);
+        } else {
+          const allowed = lockedCase.targetType === body.contentScope;
+          if (!allowed || !lockedCase.tournamentId) {
+            throw new ApiError(
+              409,
+              'CASE_MEASURE_TARGET_MISMATCH',
+              'El alcance de moderación solicitado no corresponde al torneo del expediente.',
+            );
+          }
+          targetId = lockedCase.tournamentId;
+          targetTournamentId = lockedCase.tournamentId;
+          lockedTournament = await this.repo.lockTournament(client, targetId);
+        }
 
-          const lockedUser = await this.repo.lockUser(client, targetId);
+        // 3. Idempotencia transaccional tras adquirir locks (preserva replay incluso si el expediente cerró o el contenido cambió después).
+        const stored = await this.repo.findIdempotency(
+          client,
+          owner.id,
+          'hide_content',
+          idempotencyKey,
+          currentNow,
+        );
+        if (stored) {
+          if (
+            stored.requestHash.length === requestHash.length &&
+            timingSafeEqual(stored.requestHash, requestHash)
+          ) {
+            return {
+              status: stored.responseStatus,
+              body: stored.responseBody,
+            };
+          }
+          throw new ApiError(
+            409,
+            'IDEMPOTENCY_KEY_REUSED',
+            'La clave de idempotencia ya fue utilizada con parámetros diferentes.',
+          );
+        }
+
+        // 4. Exigir estado En revisión para nuevas medidas de ocultamiento (AUD3-01).
+        if (lockedCase.status !== 'in_review') {
+          throw new ApiError(
+            409,
+            'CASE_STATUS_CONFLICT',
+            'El expediente debe estar En revisión para aplicar ocultamientos de contenido.',
+          );
+        }
+
+        const snap = lockedCase.contextSnapshot ?? {};
+        let reportedFieldVersion: string;
+        let liveFieldVersion: string | null;
+        let notifyRecipientId: string | null;
+        let notifyTarget:
+          | { kind: 'account'; id: string }
+          | { kind: 'tournament'; id: string; section: 'overview' };
+
+        if (isUserScope) {
           if (!lockedUser) {
             throw new ApiError(
               409,
@@ -708,6 +775,8 @@ export class AdminMeasuresService {
               'El usuario ya no está disponible para aplicar esta medida.',
             );
           }
+          notifyRecipientId = targetId;
+          notifyTarget = { kind: 'account', id: targetId };
 
           if (body.contentScope === 'user_avatar') {
             const snapAvatarKey = asStringOrNull(snap['avatarKeyRef']);
@@ -743,20 +812,6 @@ export class AdminMeasuresService {
               : null;
           }
         } else {
-          const allowed = lockedCase.targetType === body.contentScope;
-          if (!allowed || !lockedCase.tournamentId) {
-            throw new ApiError(
-              409,
-              'CASE_MEASURE_TARGET_MISMATCH',
-              'El alcance de moderación solicitado no corresponde al torneo del expediente.',
-            );
-          }
-          targetId = lockedCase.tournamentId;
-          targetTournamentId = lockedCase.tournamentId;
-          const lockedTournament = await this.repo.lockTournament(
-            client,
-            targetId,
-          );
           if (!lockedTournament) {
             throw new ApiError(
               409,
@@ -782,47 +837,24 @@ export class AdminMeasuresService {
               'El expediente no contiene el texto denunciado del torneo.',
             );
           }
+          const tournamentScope = body.contentScope as
+            'tournament_name' | 'tournament_description';
           reportedFieldVersion = computeTournamentFieldVersion(
-            body.contentScope,
+            tournamentScope,
             targetId,
             snapValue,
           );
           const liveValue =
-            body.contentScope === 'tournament_name'
+            tournamentScope === 'tournament_name'
               ? lockedTournament.name
               : lockedTournament.description;
           liveFieldVersion = liveValue
             ? computeTournamentFieldVersion(
-                body.contentScope,
+                tournamentScope,
                 targetId,
                 liveValue,
               )
             : null;
-        }
-
-        // 3. Idempotencia transaccional tras adquirir locks del recurso.
-        const stored = await this.repo.findIdempotency(
-          client,
-          owner.id,
-          'hide_content',
-          idempotencyKey,
-          currentNow,
-        );
-        if (stored) {
-          if (
-            stored.requestHash.length === requestHash.length &&
-            timingSafeEqual(stored.requestHash, requestHash)
-          ) {
-            return {
-              status: stored.responseStatus,
-              body: stored.responseBody,
-            };
-          }
-          throw new ApiError(
-            409,
-            'IDEMPOTENCY_KEY_REUSED',
-            'La clave de idempotencia ya fue utilizada con parámetros diferentes.',
-          );
         }
 
         if (
@@ -924,18 +956,18 @@ export class AdminMeasuresService {
     rawBody: unknown,
     rawIdempotencyKey: string | string[] | undefined,
   ) {
-    const idempotencyKey = parseRequiredIdempotencyKey(rawIdempotencyKey);
-    const body = parseDto(restoreAdminContentBody, rawBody);
-    const requestHash = computeIdempotencyRequestHash({
-      measureId,
-      reason: body.reason,
-    });
     const correlationId = randomUUID();
 
     return this.adminAuth.authorized(
       access,
       context,
       async (client, owner) => {
+        const idempotencyKey = parseRequiredIdempotencyKey(rawIdempotencyKey);
+        const body = parseDto(restoreAdminContentBody, rawBody);
+        const requestHash = computeIdempotencyRequestHash({
+          measureId,
+          reason: body.reason,
+        });
         const currentNow = this.now();
 
         const snapshot = await this.repo.findContentModerationByIdInTx(
@@ -1174,60 +1206,91 @@ export class AdminMeasuresService {
             : null;
 
         const currentNow = this.now();
-        const items = await Promise.all(
-          pageRows.map(async (row) => {
-            if (row.kind === 'content_hide') {
-              const scopeLabel = row.contentScope
-                ? SCOPE_LABELS[row.contentScope]
-                : 'Contenido';
-              const versionMatches =
-                row.contentStatus === 'hidden' &&
-                row.contentScope !== null &&
-                row.contentTargetId !== null &&
-                row.contentVersion !== null
-                  ? await this.checkLiveFieldMatches(
-                      client,
-                      row.contentScope,
-                      row.contentTargetId,
-                      row.contentVersion,
-                    )
-                  : false;
-              return {
-                id: row.id,
-                measureRef: formatMeasureRef(row.measureNumber),
-                kind: row.kind,
-                status: row.contentStatus ?? ('hidden' as const),
-                summary: `Ocultamiento · ${scopeLabel}`,
-                reason: row.contentReason ?? '',
-                contentScope: row.contentScope,
-                canRestore: row.contentStatus === 'hidden' && versionMatches,
-                linkedAt: row.linkedAt,
-                createdAt: row.createdAt,
-              };
-            }
-            const status =
-              row.accountStatus === 'active' &&
-              row.accountExpiresAt &&
-              new Date(row.accountExpiresAt) <= currentNow
-                ? ('expired' as const)
-                : (row.accountStatus ?? ('active' as const));
+        const hiddenContentRows = pageRows.filter(
+          (r) =>
+            r.kind === 'content_hide' &&
+            r.contentStatus === 'hidden' &&
+            r.contentScope !== null &&
+            r.contentTargetId !== null &&
+            r.contentVersion !== null,
+        );
+        const userTargetIds = hiddenContentRows
+          .filter(
+            (r) =>
+              r.contentScope === 'user_avatar' ||
+              r.contentScope === 'user_league_name',
+          )
+          .map((r) => r.contentTargetId!);
+        const tournamentTargetIds = hiddenContentRows
+          .filter(
+            (r) =>
+              r.contentScope === 'tournament_name' ||
+              r.contentScope === 'tournament_description',
+          )
+          .map((r) => r.contentTargetId!);
+
+        const liveUsers = await this.repo.findLiveUserFieldsByIds(
+          client,
+          userTargetIds,
+        );
+        const liveTournaments = await this.repo.findLiveTournamentFieldsByIds(
+          client,
+          tournamentTargetIds,
+        );
+
+        const items = pageRows.map((row) => {
+          if (row.kind === 'content_hide') {
+            const scopeLabel = row.contentScope
+              ? SCOPE_LABELS[row.contentScope]
+              : 'Contenido';
+            const versionMatches =
+              row.contentStatus === 'hidden' &&
+              row.contentScope !== null &&
+              row.contentTargetId !== null &&
+              row.contentVersion !== null
+                ? this.matchesPreloadedLiveField(
+                    row.contentScope,
+                    row.contentTargetId,
+                    row.contentVersion,
+                    liveUsers,
+                    liveTournaments,
+                  )
+                : false;
             return {
               id: row.id,
               measureRef: formatMeasureRef(row.measureNumber),
               kind: row.kind,
-              status,
-              summary:
-                row.kind === 'account_full_block'
-                  ? 'Bloqueo total temporal'
-                  : 'Acceso restringido temporal',
-              reason: row.accountReason ?? '',
-              contentScope: null,
-              canRestore: false,
+              status: row.contentStatus ?? ('hidden' as const),
+              summary: `Ocultamiento · ${scopeLabel}`,
+              reason: row.contentReason ?? '',
+              contentScope: row.contentScope,
+              canRestore: row.contentStatus === 'hidden' && versionMatches,
               linkedAt: row.linkedAt,
               createdAt: row.createdAt,
             };
-          }),
-        );
+          }
+          const status =
+            row.accountStatus === 'active' &&
+            row.accountExpiresAt &&
+            new Date(row.accountExpiresAt) <= currentNow
+              ? ('expired' as const)
+              : (row.accountStatus ?? ('active' as const));
+          return {
+            id: row.id,
+            measureRef: formatMeasureRef(row.measureNumber),
+            kind: row.kind,
+            status,
+            summary:
+              row.kind === 'account_full_block'
+                ? 'Bloqueo total temporal'
+                : 'Acceso restringido temporal',
+            reason: row.accountReason ?? '',
+            contentScope: null,
+            canRestore: false,
+            linkedAt: row.linkedAt,
+            createdAt: row.createdAt,
+          };
+        });
 
         return {
           mode: isCursor ? ('cursor' as const) : ('page' as const),
@@ -1248,40 +1311,33 @@ export class AdminMeasuresService {
     );
   }
 
-  private async checkLiveFieldMatches(
-    client: PoolClient,
+  private matchesPreloadedLiveField(
     scope: ContentModerationScope,
     targetId: string,
     expectedVersion: string,
-  ): Promise<boolean> {
+    liveUsers: ReadonlyMap<
+      string,
+      { readonly avatarKey: string | null; readonly leagueName: string | null }
+    >,
+    liveTournaments: ReadonlyMap<
+      string,
+      { readonly name: string | null; readonly description: string | null }
+    >,
+  ): boolean {
     if (scope === 'user_avatar' || scope === 'user_league_name') {
-      const res = await client.query<{
-        avatar_key: string | null;
-        league_name: string | null;
-      }>(
-        'SELECT avatar_key, league_name FROM fcmatch.users WHERE id = $1::uuid',
-        [targetId],
-      );
-      const u = res.rows[0];
+      const u = liveUsers.get(targetId);
       if (!u) return false;
       const live =
         scope === 'user_avatar'
-          ? u.avatar_key
-            ? computeUserAvatarVersion(targetId, u.avatar_key)
+          ? u.avatarKey
+            ? computeUserAvatarVersion(targetId, u.avatarKey)
             : null
-          : u.league_name
-            ? computeUserLeagueNameVersion(targetId, u.league_name)
+          : u.leagueName
+            ? computeUserLeagueNameVersion(targetId, u.leagueName)
             : null;
       return live === expectedVersion;
     }
-    const res = await client.query<{
-      name: string | null;
-      description: string | null;
-    }>(
-      'SELECT name, description FROM fcmatch.tournaments WHERE id = $1::uuid',
-      [targetId],
-    );
-    const t = res.rows[0];
+    const t = liveTournaments.get(targetId);
     if (!t) return false;
     const val = scope === 'tournament_name' ? t.name : t.description;
     return val
@@ -1291,7 +1347,7 @@ export class AdminMeasuresService {
 
   /**
    * Proyección para AdminCasesService.getDetail(): calcula los alcances moderables
-   * exactos y las medidas activas de ocultamiento sobre el expediente.
+   * exactos y las medidas activas de ocultamiento sobre el expediente sin N+1.
    */
   async inspectCaseContentModerationInTx(
     client: PoolClient,
@@ -1320,37 +1376,44 @@ export class AdminMeasuresService {
       client,
       input.caseId,
     );
-    const activeHides = await Promise.all(
-      moderations
-        .filter((m) => m.status === 'hidden')
-        .map(async (m) => {
-          const matches = await this.checkLiveFieldMatches(
-            client,
-            m.contentScope,
-            m.targetId,
-            m.contentVersion,
-          );
-          return this.toContentModerationDto(client, m, matches);
-        }),
-    );
+    const hiddenModerations = moderations.filter((m) => m.status === 'hidden');
 
-    if (input.targetType === 'match_evidence') {
-      return {
-        supported: false,
-        unsupportedReason:
-          'El ocultamiento de evidencias deportivas está deshabilitado hasta aprobar una vía de revisión autorizada.',
-        hideableScopes: [],
-        activeHides,
-      };
+    const userIdsToLoad = hiddenModerations
+      .filter(
+        (m) =>
+          (m.contentScope === 'user_avatar' ||
+            m.contentScope === 'user_league_name') &&
+          m.targetId !== input.reportedUserId,
+      )
+      .map((m) => m.targetId);
+    const tournamentIdsToLoad = hiddenModerations
+      .filter(
+        (m) =>
+          (m.contentScope === 'tournament_name' ||
+            m.contentScope === 'tournament_description') &&
+          m.targetId !== input.tournamentId,
+      )
+      .map((m) => m.targetId);
+
+    const liveUsers = await this.repo.findLiveUserFieldsByIds(
+      client,
+      userIdsToLoad,
+    );
+    if (input.reportedUserId && input.liveUserExists) {
+      liveUsers.set(input.reportedUserId, {
+        avatarKey: input.liveAvatarKey,
+        leagueName: input.liveLeagueName,
+      });
     }
-    if (input.targetType === 'user') {
-      return {
-        supported: false,
-        unsupportedReason:
-          'El ocultamiento directo de nombres de usuario no está habilitado; aplica una suspensión temporal si corresponde.',
-        hideableScopes: [],
-        activeHides,
-      };
+    const liveTournaments = await this.repo.findLiveTournamentFieldsByIds(
+      client,
+      tournamentIdsToLoad,
+    );
+    if (input.tournamentId && input.liveTournamentExists) {
+      liveTournaments.set(input.tournamentId, {
+        name: input.liveTournamentName,
+        description: input.liveTournamentDescription,
+      });
     }
 
     const snap = input.contextSnapshot ?? {};
@@ -1437,46 +1500,89 @@ export class AdminMeasuresService {
       }
     }
 
-    const hideableScopes = await Promise.all(
-      candidates.map(async (c) => {
-        const currentFieldMatches = c.liveVersion === c.reportedVersion;
-        const alreadyHiddenByCase = activeHides.some(
-          (h) =>
-            h.contentScope === c.scope &&
-            h.contentVersion === c.reportedVersion,
+    const activeNumsByKey =
+      await this.repo.listActiveHideMeasureNumbersByTargets(client, [
+        ...hiddenModerations.map((m) => ({
+          scope: m.contentScope,
+          targetId: m.targetId,
+          contentVersion: m.contentVersion,
+        })),
+        ...candidates.map((c) => ({
+          scope: c.scope,
+          targetId: c.targetId,
+          contentVersion: c.reportedVersion,
+        })),
+      ]);
+
+    const activeHides = await Promise.all(
+      hiddenModerations.map((m) => {
+        const matches = this.matchesPreloadedLiveField(
+          m.contentScope,
+          m.targetId,
+          m.contentVersion,
+          liveUsers,
+          liveTournaments,
         );
-        const allActiveForVersion =
-          await this.repo.listActiveHideMeasureNumbersForVersion(
-            client,
-            c.scope,
-            c.targetId,
-            c.reportedVersion,
-          );
-        const isCurrentlyHidden =
-          currentFieldMatches && allActiveForVersion.length > 0;
-        let disabledReason: string | null = null;
-        if (input.caseStatus !== 'in_review') {
-          disabledReason =
-            'El expediente debe estar En revisión para aplicar ocultamientos.';
-        } else if (!currentFieldMatches) {
-          disabledReason =
-            'El contenido cambió tras la denuncia; no se puede ocultar la versión nueva.';
-        } else if (alreadyHiddenByCase) {
-          disabledReason =
-            'Esta versión ya fue ocultada desde este expediente.';
-        }
-        return {
-          contentScope: c.scope,
-          label: SCOPE_LABELS[c.scope],
-          reportedFieldVersion: c.reportedVersion,
-          currentFieldMatches,
-          alreadyHiddenByCase,
-          isCurrentlyHidden,
-          canHide: disabledReason === null,
-          disabledReason,
-        };
+        const key = `${m.contentScope}:${m.targetId}:${m.contentVersion}`;
+        return this.toContentModerationDto(
+          client,
+          m,
+          matches,
+          activeNumsByKey.get(key) ?? [],
+        );
       }),
     );
+
+    if (input.targetType === 'match_evidence') {
+      return {
+        supported: false,
+        unsupportedReason:
+          'El ocultamiento de evidencias deportivas está deshabilitado hasta aprobar una vía de revisión autorizada.',
+        hideableScopes: [],
+        activeHides,
+      };
+    }
+    if (input.targetType === 'user') {
+      return {
+        supported: false,
+        unsupportedReason:
+          'El ocultamiento directo de nombres de usuario no está habilitado; aplica una suspensión temporal si corresponde.',
+        hideableScopes: [],
+        activeHides,
+      };
+    }
+
+    const hideableScopes = candidates.map((c) => {
+      const currentFieldMatches = c.liveVersion === c.reportedVersion;
+      const alreadyHiddenByCase = activeHides.some(
+        (h) =>
+          h.contentScope === c.scope && h.contentVersion === c.reportedVersion,
+      );
+      const key = `${c.scope}:${c.targetId}:${c.reportedVersion}`;
+      const allActiveForVersion = activeNumsByKey.get(key) ?? [];
+      const isCurrentlyHidden =
+        currentFieldMatches && allActiveForVersion.length > 0;
+      let disabledReason: string | null = null;
+      if (input.caseStatus !== 'in_review') {
+        disabledReason =
+          'El expediente debe estar En revisión para aplicar ocultamientos.';
+      } else if (!currentFieldMatches) {
+        disabledReason =
+          'El contenido cambió tras la denuncia; no se puede ocultar la versión nueva.';
+      } else if (alreadyHiddenByCase) {
+        disabledReason = 'Esta versión ya fue ocultada desde este expediente.';
+      }
+      return {
+        contentScope: c.scope,
+        label: SCOPE_LABELS[c.scope],
+        reportedFieldVersion: c.reportedVersion,
+        currentFieldMatches,
+        alreadyHiddenByCase,
+        isCurrentlyHidden,
+        canHide: disabledReason === null,
+        disabledReason,
+      };
+    });
 
     return {
       supported: hideableScopes.length > 0,

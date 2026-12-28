@@ -899,6 +899,114 @@ export class AdminMeasuresRepository {
     return res.rows.map((r) => r.measure_number);
   }
 
+  async listActiveHideMeasureNumbersByTargets(
+    client: PoolClient,
+    entries: readonly {
+      readonly scope: ContentModerationScope;
+      readonly targetId: string;
+      readonly contentVersion: string;
+    }[],
+  ): Promise<Map<string, string[]>> {
+    const result = new Map<string, string[]>();
+    if (entries.length === 0) return result;
+    const targetIds = [...new Set(entries.map((e) => e.targetId))];
+    const scopes = [...new Set(entries.map((e) => e.scope))];
+    const res = await client.query<{
+      content_scope: ContentModerationScope;
+      target_id: string;
+      content_version: string;
+      measure_number: string;
+    }>(
+      `SELECT
+         cm.content_scope,
+         cm.target_id,
+         cm.content_version,
+         m.measure_number::text AS measure_number
+       FROM fcmatch.admin_content_moderations cm
+       JOIN fcmatch.admin_measures m ON m.id = cm.measure_id
+       WHERE cm.status = 'hidden'
+         AND cm.content_scope = ANY($1::text[])
+         AND cm.target_id = ANY($2::uuid[])
+       ORDER BY cm.created_at ASC, cm.measure_id ASC`,
+      [scopes, targetIds],
+    );
+    for (const row of res.rows) {
+      const key = `${row.content_scope}:${row.target_id}:${row.content_version}`;
+      const list = result.get(key);
+      if (list) list.push(row.measure_number);
+      else result.set(key, [row.measure_number]);
+    }
+    return result;
+  }
+
+  async findLiveUserFieldsByIds(
+    client: PoolClient,
+    userIds: readonly string[],
+  ): Promise<
+    Map<
+      string,
+      { readonly avatarKey: string | null; readonly leagueName: string | null }
+    >
+  > {
+    const result = new Map<
+      string,
+      { readonly avatarKey: string | null; readonly leagueName: string | null }
+    >();
+    const uniqueIds = [...new Set(userIds)];
+    if (uniqueIds.length === 0) return result;
+    const res = await client.query<{
+      id: string;
+      avatar_key: string | null;
+      league_name: string | null;
+    }>(
+      `SELECT id, avatar_key, league_name
+       FROM fcmatch.users
+       WHERE id = ANY($1::uuid[])`,
+      [uniqueIds],
+    );
+    for (const row of res.rows) {
+      result.set(row.id, {
+        avatarKey: row.avatar_key,
+        leagueName: row.league_name,
+      });
+    }
+    return result;
+  }
+
+  async findLiveTournamentFieldsByIds(
+    client: PoolClient,
+    tournamentIds: readonly string[],
+  ): Promise<
+    Map<
+      string,
+      { readonly name: string | null; readonly description: string | null }
+    >
+  > {
+    const result = new Map<
+      string,
+      { readonly name: string | null; readonly description: string | null }
+    >();
+    const uniqueIds = [...new Set(tournamentIds)];
+    if (uniqueIds.length === 0) return result;
+    const res = await client.query<{
+      id: string;
+      name: string | null;
+      description: string | null;
+    }>(
+      `SELECT id, name, description
+       FROM fcmatch.tournaments
+       WHERE id = ANY($1::uuid[])`,
+      [uniqueIds],
+    );
+    for (const row of res.rows) {
+      result.set(row.id, {
+        name: row.name,
+        description: row.description,
+      });
+    }
+    return result;
+  }
+
   async listCaseContentModerations(
     client: PoolClient,
     caseId: string,

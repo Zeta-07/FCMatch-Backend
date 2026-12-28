@@ -264,6 +264,53 @@ export class SessionsService {
       root,
     }));
   }
+  private async verifyAuthorizedRoot(
+    client: PoolClient,
+    user: import('../repository/sessions.js').Credentials | undefined,
+    root: SessionRow | undefined,
+    userId: string,
+    context: BrowserContext,
+    readOnly: boolean,
+  ): Promise<SessionRow> {
+    if (!user?.email_verified_at) throw unauthenticated();
+    if (
+      !root ||
+      root.user_id !== userId ||
+      root.parent_id !== null ||
+      root.id !== root.family_id ||
+      root.expires_at <= root.now
+    ) {
+      throw unauthenticated();
+    }
+    if (readOnly) {
+      if (
+        root.client_origin !== context.origin ||
+        root.client_context !== context.client
+      ) {
+        throw unauthenticated();
+      }
+    } else {
+      this.match(root, context);
+    }
+    if (root.revoked_at) {
+      // Solo revelar suspensión si existe vínculo causal explícito (FK) entre la revocación de esta
+      // sesión y la medida full_block vigente; ante cualquier ambigüedad o revocación previa, fallar cerrado (401).
+      if (root.revoked_by_measure_id && this.accountPolicy) {
+        const active = await this.accountPolicy.getActiveInTx(client, userId);
+        if (
+          active?.mode === 'full_block' &&
+          active.measureId === root.revoked_by_measure_id
+        ) {
+          this.accountPolicy.throwSuspended(active);
+        }
+      }
+      throw unauthenticated();
+    }
+    if (this.accountPolicy) {
+      await this.accountPolicy.assertNotFullBlockedInTx(client, userId);
+    }
+    return root;
+  }
   async authorized<T>(
     access: string,
     context: BrowserContext,
@@ -278,22 +325,15 @@ export class SessionsService {
     return this.tx(async (client) => {
       const user = await this.repo.lockedUser(client, claims.userId);
       const root = await this.repo.session(client, claims.family);
-      if (!user?.email_verified_at) throw unauthenticated();
-      if (this.accountPolicy) {
-        await this.accountPolicy.assertNotFullBlockedInTx(
-          client,
-          claims.userId,
-        );
-      }
-      if (!this.alive(root, claims.userId)) throw unauthenticated();
-      if (readOnly) {
-        if (
-          root.client_origin !== context.origin ||
-          root.client_context !== context.client
-        )
-          throw unauthenticated();
-      } else this.match(root, context);
-      return work(client, user, root);
+      const verifiedRoot = await this.verifyAuthorizedRoot(
+        client,
+        user,
+        root,
+        claims.userId,
+        context,
+        readOnly,
+      );
+      return work(client, user!, verifiedRoot);
     });
   }
   async authorizedWithUsers<T>(
@@ -318,22 +358,15 @@ export class SessionsService {
       const lockedById = new Map(locked.map((row) => [row.id, row]));
       const user = lockedById.get(claims.userId);
       const root = await this.repo.session(client, claims.family);
-      if (!user?.email_verified_at) throw unauthenticated();
-      if (this.accountPolicy) {
-        await this.accountPolicy.assertNotFullBlockedInTx(
-          client,
-          claims.userId,
-        );
-      }
-      if (!this.alive(root, claims.userId)) throw unauthenticated();
-      if (readOnly) {
-        if (
-          root.client_origin !== context.origin ||
-          root.client_context !== context.client
-        )
-          throw unauthenticated();
-      } else this.match(root, context);
-      return work(client, user, root, lockedById);
+      const verifiedRoot = await this.verifyAuthorizedRoot(
+        client,
+        user,
+        root,
+        claims.userId,
+        context,
+        readOnly,
+      );
+      return work(client, user!, verifiedRoot, lockedById);
     });
   }
   async logout(refresh: string, context: BrowserContext) {
@@ -352,16 +385,15 @@ export class SessionsService {
     await this.tx(async (client) => {
       const user = await this.repo.lockedUser(client, claims.userId);
       const root = await this.repo.session(client, claims.family);
-      if (!user?.email_verified_at) throw unauthenticated();
-      if (this.accountPolicy) {
-        await this.accountPolicy.assertNotFullBlockedInTx(
-          client,
-          claims.userId,
-        );
-      }
-      if (!this.alive(root, claims.userId)) throw unauthenticated();
-      this.match(root, context);
-      await this.repo.revokeAll(client, user.id);
+      await this.verifyAuthorizedRoot(
+        client,
+        user,
+        root,
+        claims.userId,
+        context,
+        false,
+      );
+      await this.repo.revokeAll(client, user!.id);
     });
   }
   async forgot(email: string, ip: string) {
