@@ -25,6 +25,7 @@ export const notificationTarget = z.discriminatedUnion('kind', [
     kind: z.literal('tournament_invitation'),
     id: notificationId,
   }),
+  z.strictObject({ kind: z.literal('account'), id: notificationId }),
 ]);
 export const notificationEvent = z
   .strictObject({
@@ -48,11 +49,39 @@ export const notificationEvent = z
       'friend_request_accepted',
       'tournament_invitation',
       'tournament_invitation_accepted',
+      'account_restricted',
+      'account_restriction_lifted',
+      'content_moderated',
     ]),
     target: notificationTarget,
     recipientIds: z.array(notificationId),
   })
   .superRefine((event, context) => {
+    if (event.type === 'content_moderated') {
+      const validTarget =
+        event.target.kind === 'account' ||
+        (event.target.kind === 'tournament' &&
+          event.target.section === 'overview');
+      if (!validTarget) {
+        context.addIssue({
+          code: 'custom',
+          message: 'Destino incompatible con el evento.',
+        });
+      }
+      return;
+    }
+    if (
+      event.type === 'account_restricted' ||
+      event.type === 'account_restriction_lifted'
+    ) {
+      if (event.target.kind !== 'account') {
+        context.addIssue({
+          code: 'custom',
+          message: 'Destino incompatible con el evento.',
+        });
+      }
+      return;
+    }
     const participation =
       event.type === 'participation_ended' ||
       event.type === 'participation_expelled' ||

@@ -110,6 +110,24 @@ async function fixture() {
         return work(c, user);
       });
     },
+    async authorizedWithUsers<T>(
+      access: string,
+      ctx: BrowserContext,
+      _targetUserIds: readonly string[],
+      work: (c: PoolClient, user: Credentials) => Promise<T>,
+    ) {
+      return (this as unknown as SessionsService).authorized(access, ctx, work);
+    },
+    async assertActorNotRestricted(
+      _client: PoolClient,
+      _userId: string,
+      _message?: string,
+    ) {},
+    async assertTargetNotRestricted(
+      _client: PoolClient,
+      _targetUserId: string,
+      _message?: string,
+    ) {},
   } as unknown as SessionsService;
   const repo = new RollbackRepository(pool);
   const { tournaments, matches } = services(sessions, repo);
@@ -940,6 +958,28 @@ test('Liga PG concurrencia real: inicio, últimos resultados y retiro vs resulta
           throw error;
         }
       },
+      async authorizedWithUsers<T>(
+        access: string,
+        ctx: BrowserContext,
+        _targetUserIds: readonly string[],
+        work: (c: PoolClient, user: Credentials) => Promise<T>,
+      ) {
+        return (this as unknown as SessionsService).authorized(
+          access,
+          ctx,
+          work,
+        );
+      },
+      async assertActorNotRestricted(
+        _client: PoolClient,
+        _userId: string,
+        _message?: string,
+      ) {},
+      async assertTargetNotRestricted(
+        _client: PoolClient,
+        _targetUserId: string,
+        _message?: string,
+      ) {},
     } as unknown as SessionsService),
   );
   async function race(

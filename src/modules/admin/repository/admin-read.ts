@@ -8,6 +8,9 @@ export interface AdminDashboardCountsRow {
   readonly inProgressTournamentsCount: number;
   readonly disputedMatchesCount: number;
   readonly totalUsersCount: number;
+  readonly activeSuspensionsCount: number;
+  readonly activeRestrictedUsersCount: number;
+  readonly activeFullBlockUsersCount: number;
   readonly unreadNotificationsCount: number;
 }
 
@@ -35,6 +38,14 @@ export interface AdminUserListRow {
   readonly leagueName: string | null;
   readonly avatarKey: string | null;
   readonly emailVerified: boolean;
+  readonly activeMeasureId: string | null;
+  readonly activeMeasureNumber: string | null;
+  readonly activeMeasureMode: 'restricted' | 'full_block' | null;
+  readonly activeMeasureStartsAt: string | null;
+  readonly activeMeasureExpiresAt: string | null;
+  readonly activeMeasureReason: string | null;
+  readonly activeMeasurePrimaryCaseId: string | null;
+  readonly activeMeasurePrimaryCaseNumber: string | null;
   readonly openReportsCount: number;
   readonly tournamentsCount: number;
   readonly createdAt: string;
@@ -181,13 +192,17 @@ export class AdminReadRepository {
   async dashboardCounts(
     client: PoolClient,
     adminId: string,
+    now: Date = new Date(),
   ): Promise<AdminDashboardCountsRow> {
+    const nowIso = now.toISOString();
     const res = await client.query<{
       received_reports: string;
       in_review_reports: string;
       in_progress_tournaments: string;
       disputed_matches: string;
       total_users: string;
+      active_restricted: string;
+      active_full_block: string;
       unread_notifications: string;
     }>(
       `SELECT
@@ -196,12 +211,16 @@ export class AdminReadRepository {
          (SELECT count(*) FROM fcmatch.tournaments WHERE status = 'in_progress')::text AS in_progress_tournaments,
          (SELECT count(*) FROM fcmatch.matches WHERE status = 'disputed')::text AS disputed_matches,
          (SELECT count(*) FROM fcmatch.users)::text AS total_users,
+         (SELECT count(*) FROM fcmatch.admin_account_measures WHERE status = 'active' AND mode = 'restricted' AND expires_at > $2::timestamptz)::text AS active_restricted,
+         (SELECT count(*) FROM fcmatch.admin_account_measures WHERE status = 'active' AND mode = 'full_block' AND expires_at > $2::timestamptz)::text AS active_full_block,
          (SELECT count(*) FROM fcmatch.admin_notifications WHERE admin_id = $1::uuid AND read_at IS NULL)::text AS unread_notifications`,
-      [adminId],
+      [adminId, nowIso],
     );
     const r = res.rows[0]!;
     const received = Number(r.received_reports);
     const inReview = Number(r.in_review_reports);
+    const restricted = Number(r.active_restricted);
+    const fullBlock = Number(r.active_full_block);
     return {
       openReportsCount: received + inReview,
       receivedReportsCount: received,
@@ -209,6 +228,9 @@ export class AdminReadRepository {
       inProgressTournamentsCount: Number(r.in_progress_tournaments),
       disputedMatchesCount: Number(r.disputed_matches),
       totalUsersCount: Number(r.total_users),
+      activeSuspensionsCount: restricted + fullBlock,
+      activeRestrictedUsersCount: restricted,
+      activeFullBlockUsersCount: fullBlock,
       unreadNotificationsCount: Number(r.unread_notifications),
     };
   }
@@ -281,16 +303,24 @@ export class AdminReadRepository {
     client: PoolClient,
     filter: {
       q?: string;
-      accountStatus: 'all' | 'active' | 'email_unverified';
+      accountStatus:
+        | 'all'
+        | 'active'
+        | 'email_unverified'
+        | 'restricted'
+        | 'full_block'
+        | 'suspended';
       sortBy: 'createdAt' | 'username';
       sortDir: 'asc' | 'desc';
       limit: number;
       page?: number;
       afterCursor?: { readonly v: string; readonly id: string };
+      now?: Date;
     },
   ): Promise<{ rows: AdminUserListRow[]; total: number | null }> {
+    const nowIso = (filter.now ?? new Date()).toISOString();
     const basePredicates: string[] = [];
-    const baseValues: unknown[] = [];
+    const baseValues: unknown[] = [nowIso];
 
     if (filter.q) {
       if (/^\d{8}$/.test(filter.q)) {
@@ -305,10 +335,23 @@ export class AdminReadRepository {
     }
 
     if (filter.accountStatus === 'active') {
-      basePredicates.push(`u.email_verified_at IS NOT NULL`);
+      basePredicates.push(
+        `u.email_verified_at IS NOT NULL AND am.measure_id IS NULL`,
+      );
     } else if (filter.accountStatus === 'email_unverified') {
-      basePredicates.push(`u.email_verified_at IS NULL`);
+      basePredicates.push(
+        `u.email_verified_at IS NULL AND am.measure_id IS NULL`,
+      );
+    } else if (filter.accountStatus === 'restricted') {
+      basePredicates.push(`am.mode = 'restricted'`);
+    } else if (filter.accountStatus === 'full_block') {
+      basePredicates.push(`am.mode = 'full_block'`);
+    } else if (filter.accountStatus === 'suspended') {
+      basePredicates.push(`am.measure_id IS NOT NULL`);
     }
+
+    const activeJoin = `LEFT JOIN fcmatch.admin_account_measures am
+      ON am.user_id = u.id AND am.status = 'active' AND am.expires_at > $1::timestamptz`;
 
     const baseWhere =
       basePredicates.length > 0 ? `WHERE ${basePredicates.join(' AND ')}` : '';
@@ -316,7 +359,10 @@ export class AdminReadRepository {
     let total: number | null = null;
     if (!filter.afterCursor) {
       const countRes = await client.query<{ count: string }>(
-        `SELECT count(*)::text AS count FROM fcmatch.users u ${baseWhere}`,
+        `SELECT count(*)::text AS count
+         FROM fcmatch.users u
+         ${activeJoin}
+         ${baseWhere}`,
         baseValues,
       );
       total = Number(countRes.rows[0]!.count);
@@ -372,12 +418,23 @@ export class AdminReadRepository {
          u.league_name AS "leagueName",
          u.avatar_key AS "avatarKey",
          (u.email_verified_at IS NOT NULL) AS "emailVerified",
+         am.measure_id AS "activeMeasureId",
+         m.measure_number::text AS "activeMeasureNumber",
+         am.mode AS "activeMeasureMode",
+         to_char(am.starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "activeMeasureStartsAt",
+         to_char(am.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "activeMeasureExpiresAt",
+         am.reason AS "activeMeasureReason",
+         m.primary_case_id AS "activeMeasurePrimaryCaseId",
+         pac.case_number::text AS "activeMeasurePrimaryCaseNumber",
          (SELECT count(*)::int FROM fcmatch.admin_safety_cases ac
           WHERE ac.reported_user_id = u.id AND ac.status IN ('received', 'in_review')) AS "openReportsCount",
          (SELECT count(*)::int FROM fcmatch.tournament_members tm
           WHERE tm.user_id = u.id) AS "tournamentsCount",
          to_char(u.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"
        FROM fcmatch.users u
+       ${activeJoin}
+       LEFT JOIN fcmatch.admin_measures m ON m.id = am.measure_id
+       LEFT JOIN fcmatch.admin_safety_cases pac ON pac.id = m.primary_case_id
        ${whereClause}
        ORDER BY ${orderBy}
        ${paginationClause}`,
@@ -390,6 +447,7 @@ export class AdminReadRepository {
   async findUserDetail(
     client: PoolClient,
     userId: string,
+    now: Date = new Date(),
   ): Promise<AdminUserDetailRow | undefined> {
     // Proyección explícita: NUNCA expone email.
     const res = await client.query<AdminUserDetailRow>(
@@ -402,6 +460,14 @@ export class AdminReadRepository {
          u.league_name AS "leagueName",
          u.avatar_key AS "avatarKey",
          (u.email_verified_at IS NOT NULL) AS "emailVerified",
+         am.measure_id AS "activeMeasureId",
+         m.measure_number::text AS "activeMeasureNumber",
+         am.mode AS "activeMeasureMode",
+         to_char(am.starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "activeMeasureStartsAt",
+         to_char(am.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "activeMeasureExpiresAt",
+         am.reason AS "activeMeasureReason",
+         m.primary_case_id AS "activeMeasurePrimaryCaseId",
+         pac.case_number::text AS "activeMeasurePrimaryCaseNumber",
          (SELECT count(*)::int FROM fcmatch.admin_safety_cases ac
           WHERE ac.reported_user_id = u.id AND ac.status IN ('received', 'in_review')) AS "openReportsCount",
          (SELECT count(*)::int FROM fcmatch.admin_safety_cases ac
@@ -413,8 +479,12 @@ export class AdminReadRepository {
          to_char(u.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt",
          to_char(u.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "updatedAt"
        FROM fcmatch.users u
+       LEFT JOIN fcmatch.admin_account_measures am
+         ON am.user_id = u.id AND am.status = 'active' AND am.expires_at > $2::timestamptz
+       LEFT JOIN fcmatch.admin_measures m ON m.id = am.measure_id
+       LEFT JOIN fcmatch.admin_safety_cases pac ON pac.id = m.primary_case_id
        WHERE u.id = $1::uuid`,
-      [userId],
+      [userId, now.toISOString()],
     );
     return res.rows[0];
   }

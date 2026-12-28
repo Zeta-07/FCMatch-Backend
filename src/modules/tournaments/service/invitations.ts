@@ -9,6 +9,15 @@ import type {
   SocialUserSummary,
 } from '../../friends/service/friends.js';
 import { emit } from '../../notifications/service/notifications.js';
+import {
+  defaultContentModerationReadPort,
+  MODERATED_LEAGUE_NAME,
+  MODERATED_TOURNAMENT_DESCRIPTION,
+  MODERATED_TOURNAMENT_NAME,
+  type ContentModerationReadPort,
+  type TournamentContentModerationFlags,
+  type UserContentModerationFlags,
+} from '../../safety/service/content-moderation.js';
 import { TournamentsRepository } from '../repository/tournaments.js';
 import {
   TournamentInvitationsRepository,
@@ -100,11 +109,20 @@ const notFound = (message = 'Invitación no encontrada.') =>
 const forbidden = (message = 'No tienes permiso para realizar esta acción.') =>
   new ApiError(403, 'FORBIDDEN', message);
 
-function tournamentDetailView(row: TournamentRow) {
+function tournamentDetailView(
+  row: TournamentRow,
+  moderation?: TournamentContentModerationFlags,
+) {
   return {
     id: row.id,
-    name: row.name,
-    description: row.description,
+    name:
+      moderation?.nameHidden && row.name !== null
+        ? MODERATED_TOURNAMENT_NAME
+        : row.name,
+    description:
+      moderation?.descriptionHidden && row.description !== null
+        ? MODERATED_TOURNAMENT_DESCRIPTION
+        : row.description,
     badge: row.badge,
     format: row.format,
     maxParticipants: row.max_participants,
@@ -120,6 +138,8 @@ function tournamentDetailView(row: TournamentRow) {
 }
 
 export class TournamentInvitationsService {
+  private contentModeration: ContentModerationReadPort =
+    defaultContentModerationReadPort;
   constructor(
     private readonly repo: TournamentInvitationsRepository,
     private readonly tournamentsRepo: TournamentsRepository,
@@ -128,6 +148,10 @@ export class TournamentInvitationsService {
     private readonly storage: AvatarStorage | null,
     private readonly limits: SocialLimitsConfig,
   ) {}
+
+  setContentModeration(port: ContentModerationReadPort) {
+    this.contentModeration = port;
+  }
 
   private async userSummary(
     user: {
@@ -138,18 +162,25 @@ export class TournamentInvitationsService {
       avatarKey: string | null;
     },
     suppressed: boolean,
+    moderation?: UserContentModerationFlags,
   ): Promise<SocialUserSummary> {
+    const avatarSuppressed = suppressed || Boolean(moderation?.avatarHidden);
+    const leagueModerated = Boolean(moderation?.leagueNameHidden);
     let avatar: { url: string; expiresAt: string } | null = null;
-    if (!suppressed && user.avatarKey && this.storage) {
+    if (!avatarSuppressed && user.avatarKey && this.storage) {
       avatar = await this.storage.sign(user.avatarKey).catch(() => null);
     }
     return {
       publicId: user.publicId,
       publicNumber: String(user.publicNumber),
       username: user.username,
-      leagueName: user.leagueName,
+      leagueName: suppressed
+        ? null
+        : leagueModerated
+          ? MODERATED_LEAGUE_NAME
+          : user.leagueName,
       avatar,
-      avatarSuppressed: suppressed,
+      avatarSuppressed,
     };
   }
 
@@ -186,6 +217,32 @@ export class TournamentInvitationsService {
       !blockedWithOrganizer &&
       (row.already_member || hasSlot);
 
+    const hiddenUsers = await this.contentModeration.getHiddenUserFields(
+      client,
+      [
+        {
+          id: row.inviter_id,
+          avatarKey: row.inviter_avatar_key,
+          leagueName: row.inviter_league_name,
+        },
+        {
+          id: row.organizer_id,
+          avatarKey: row.organizer_avatar_key,
+          leagueName: row.organizer_league_name,
+        },
+        {
+          id: row.invitee_id,
+          avatarKey: row.invitee_avatar_key,
+          leagueName: row.invitee_league_name,
+        },
+      ],
+    );
+    const hiddenTournaments =
+      await this.contentModeration.getHiddenTournamentFields(client, [
+        { id: row.tournament_id, name: row.tournament_name, description: null },
+      ]);
+    const tournamentMod = hiddenTournaments.get(row.tournament_id);
+
     const inviter = await this.userSummary(
       {
         publicId: row.inviter_public_id,
@@ -195,6 +252,7 @@ export class TournamentInvitationsService {
         avatarKey: row.inviter_avatar_key,
       },
       row.inviter_id !== viewerId && blockedSet.has(row.inviter_id),
+      hiddenUsers.get(row.inviter_id),
     );
     const currentOrganizer = await this.userSummary(
       {
@@ -205,6 +263,7 @@ export class TournamentInvitationsService {
         avatarKey: row.organizer_avatar_key,
       },
       row.organizer_id !== viewerId && blockedSet.has(row.organizer_id),
+      hiddenUsers.get(row.organizer_id),
     );
     const invitee = await this.userSummary(
       {
@@ -215,13 +274,17 @@ export class TournamentInvitationsService {
         avatarKey: row.invitee_avatar_key,
       },
       row.invitee_id !== viewerId && blockedSet.has(row.invitee_id),
+      hiddenUsers.get(row.invitee_id),
     );
 
     return {
       id: row.id,
       status: row.status,
       tournamentId: row.tournament_id,
-      tournamentName: row.tournament_name,
+      tournamentName:
+        tournamentMod?.nameHidden && row.tournament_name !== null
+          ? MODERATED_TOURNAMENT_NAME
+          : row.tournament_name,
       tournamentFormat: row.tournament_format,
       tournamentStatus: row.tournament_status,
       occupiedSlots: row.occupied_slots,
@@ -488,6 +551,11 @@ export class TournamentInvitationsService {
       context,
       [targetId],
       async (client, actor) => {
+        await this.sessions.assertActorNotRestricted(
+          client,
+          actor.id,
+          'Tu cuenta tiene una restricción temporal y no puede enviar nuevas invitaciones personales.',
+        );
         if (actor.id === targetId) {
           throw new ApiError(
             422,
@@ -773,6 +841,11 @@ export class TournamentInvitationsService {
           existingMember?.is_participant && existingMember.status === 'active',
         );
         if (!alreadyParticipant) {
+          await this.sessions.assertActorNotRestricted(
+            client,
+            actor.id,
+            'Tu cuenta tiene una restricción temporal y no puede aceptar invitaciones para incorporarse a nuevos torneos.',
+          );
           if (
             tournament.max_participants === null ||
             tournament.participant_count >= tournament.max_participants
@@ -810,6 +883,15 @@ export class TournamentInvitationsService {
           client,
           tournament.id,
         ))!;
+        const updatedTournamentMod = (
+          await this.contentModeration.getHiddenTournamentFields(client, [
+            {
+              id: updatedTournament.id,
+              name: updatedTournament.name,
+              description: updatedTournament.description,
+            },
+          ])
+        ).get(updatedTournament.id);
         const updatedInvitation = (await this.repo.findById(
           client,
           id,
@@ -822,7 +904,10 @@ export class TournamentInvitationsService {
             actor.id,
             updatedInvitation,
           ),
-          tournament: tournamentDetailView(updatedTournament),
+          tournament: tournamentDetailView(
+            updatedTournament,
+            updatedTournamentMod,
+          ),
         };
       },
     );

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { ApiError } from '../../../shared/errors/api-error.js';
 import type { SocialLimitsConfig } from '../../../shared/config/social.js';
@@ -15,6 +14,7 @@ import type { TournamentsService } from '../../tournaments/service/tournaments.j
 import type { MatchesService } from '../../matches/service/matches.js';
 import type { CreateSafetyReportInput } from '../dto/safety.js';
 import { SafetyRepository } from '../repository/safety.js';
+import { contentVersionHash } from './content-moderation.js';
 
 export type BlockUserResult = {
   blocked: BlockedUserItem;
@@ -39,10 +39,6 @@ export interface SafetyReportProjectionPort {
       readonly createdAt: string;
     },
   ): Promise<void>;
-}
-
-function contentVersionHash(payload: Record<string, unknown>): string {
-  return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }
 
 const notFound = (message = 'Recurso no encontrado.') =>

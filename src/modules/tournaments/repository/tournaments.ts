@@ -10,7 +10,7 @@ const columns = `t.id, t.name, t.description, t.badge, t.format, t.max_participa
    t.advance_mode, t.start_date, t.status, t.publication_mode, t.organizer_id, t.invite_code, t.created_at, t.updated_at,
   (SELECT count(*)::integer FROM fcmatch.tournament_members p WHERE p.tournament_id = t.id AND p.is_participant AND p.status = 'active') AS participant_count`;
 const memberColumns = `m.id, m.tournament_id, m.user_id, m.is_participant, m.is_collaborator,
-   m.status, m.participation_status, m.created_at, m.updated_at, u.public_id, u.public_number::text AS public_number, u.username`;
+   m.status, m.participation_status, m.created_at, m.updated_at, u.public_id, u.public_number::text AS public_number, u.username, u.avatar_key`;
 
 export class TournamentsRepository {
   constructor(private readonly pool: Pool) {}
@@ -125,6 +125,18 @@ export class TournamentsRepository {
       ],
     );
     return (await this.get(client, id))!;
+  }
+
+  async memberUserId(
+    tournamentId: string,
+    memberId: string,
+  ): Promise<string | undefined> {
+    return (
+      await this.pool.query<{ user_id: string }>(
+        'SELECT user_id FROM fcmatch.tournament_members WHERE tournament_id = $1::uuid AND id = $2::uuid',
+        [tournamentId, memberId],
+      )
+    ).rows[0]?.user_id;
   }
 
   async member(

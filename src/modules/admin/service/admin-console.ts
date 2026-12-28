@@ -26,7 +26,9 @@ import {
   AdminReadRepository,
   type AdminAuditEventRow,
   type AdminMatchRow,
+  type AdminUserListRow,
 } from '../repository/admin-read.js';
+import { formatMeasureRef } from '../dto/admin-measures.js';
 import { safeAvatarUrl, type AdminUserSummaryRefDto } from './admin-cases.js';
 
 const USERS_CURSOR_DOMAIN = 'admin_users:v1';
@@ -53,7 +55,37 @@ export class AdminConsoleService {
     private readonly adminConfig: AdminAuthConfig,
     private readonly appConfig: Config,
     private readonly avatarStorage: AvatarStorage | null,
+    private readonly now: () => Date = () => new Date(),
   ) {}
+
+  private projectUserAccountState(row: AdminUserListRow) {
+    const activeMeasure =
+      row.activeMeasureId &&
+      row.activeMeasureNumber &&
+      row.activeMeasureMode &&
+      row.activeMeasureStartsAt &&
+      row.activeMeasureExpiresAt &&
+      row.activeMeasureReason
+        ? {
+            id: row.activeMeasureId,
+            measureRef: formatMeasureRef(row.activeMeasureNumber),
+            mode: row.activeMeasureMode,
+            startsAt: row.activeMeasureStartsAt,
+            expiresAt: row.activeMeasureExpiresAt,
+            reason: row.activeMeasureReason,
+            primaryCaseId: row.activeMeasurePrimaryCaseId,
+            primaryCaseRef: row.activeMeasurePrimaryCaseNumber
+              ? formatCaseRef(row.activeMeasurePrimaryCaseNumber)
+              : null,
+          }
+        : null;
+    const accountStatus = activeMeasure
+      ? activeMeasure.mode
+      : row.emailVerified
+        ? ('active' as const)
+        : ('email_unverified' as const);
+    return { accountStatus, activeMeasure };
+  }
 
   async verifyUserExists(
     client: Parameters<AdminReadRepository['userExists']>[0],
@@ -74,10 +106,15 @@ export class AdminConsoleService {
       access,
       context,
       async (client, owner) => {
-        const counts = await this.repo.dashboardCounts(client, owner.id);
+        const currentNow = this.now();
+        const counts = await this.repo.dashboardCounts(
+          client,
+          owner.id,
+          currentNow,
+        );
         return {
           ...counts,
-          observedAt: new Date().toISOString(),
+          observedAt: currentNow.toISOString(),
         };
       },
       {
@@ -208,6 +245,7 @@ export class AdminConsoleService {
           limit,
           ...(page !== null ? { page } : {}),
           ...(afterCursor ? { afterCursor } : {}),
+          now: this.now(),
         });
 
         const hasNext = rows.length > limit;
@@ -230,21 +268,24 @@ export class AdminConsoleService {
             : null;
 
         const items = await Promise.all(
-          pageRows.map(async (row) => ({
-            id: row.id,
-            publicId: row.publicId,
-            publicNumber: row.publicNumber,
-            username: row.username,
-            leagueName: row.leagueName,
-            avatarUrl: await safeAvatarUrl(this.avatarStorage, row.avatarKey),
-            accountStatus: row.emailVerified
-              ? ('active' as const)
-              : ('email_unverified' as const),
-            emailVerified: row.emailVerified,
-            openReportsCount: row.openReportsCount,
-            tournamentsCount: row.tournamentsCount,
-            createdAt: row.createdAt,
-          })),
+          pageRows.map(async (row) => {
+            const { accountStatus, activeMeasure } =
+              this.projectUserAccountState(row);
+            return {
+              id: row.id,
+              publicId: row.publicId,
+              publicNumber: row.publicNumber,
+              username: row.username,
+              leagueName: row.leagueName,
+              avatarUrl: await safeAvatarUrl(this.avatarStorage, row.avatarKey),
+              accountStatus,
+              activeMeasure,
+              emailVerified: row.emailVerified,
+              openReportsCount: row.openReportsCount,
+              tournamentsCount: row.tournamentsCount,
+              createdAt: row.createdAt,
+            };
+          }),
         );
 
         return {
@@ -275,10 +316,12 @@ export class AdminConsoleService {
       access,
       context,
       async (client) => {
-        const row = await this.repo.findUserDetail(client, userId);
+        const row = await this.repo.findUserDetail(client, userId, this.now());
         if (!row) {
           throw new ApiError(404, 'NOT_FOUND', 'Usuario no encontrado.');
         }
+        const { accountStatus, activeMeasure } =
+          this.projectUserAccountState(row);
         return {
           id: row.id,
           publicId: row.publicId,
@@ -286,9 +329,8 @@ export class AdminConsoleService {
           username: row.username,
           leagueName: row.leagueName,
           avatarUrl: await safeAvatarUrl(this.avatarStorage, row.avatarKey),
-          accountStatus: row.emailVerified
-            ? ('active' as const)
-            : ('email_unverified' as const),
+          accountStatus,
+          activeMeasure,
           emailVerified: row.emailVerified,
           openReportsCount: row.openReportsCount,
           totalReportsCount: row.totalReportsCount,

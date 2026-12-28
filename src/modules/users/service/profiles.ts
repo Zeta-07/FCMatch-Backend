@@ -19,6 +19,13 @@ import {
   type ViewerRelationship,
   type VisibilityPolicy,
 } from './visibility.js';
+import type { AccountRestrictionNotice } from './account-policy.js';
+import {
+  defaultContentModerationReadPort,
+  MODERATED_LEAGUE_NAME,
+  type ContentModerationReadPort,
+  type UserContentModerationFlags,
+} from '../../safety/service/content-moderation.js';
 
 const unavailable = () =>
   new ApiError(
@@ -39,6 +46,8 @@ const cursorData = z.strictObject({
   mode: z.literal('unified').optional(),
 });
 export class ProfilesService {
+  private contentModeration: ContentModerationReadPort =
+    defaultContentModerationReadPort;
   constructor(
     private readonly repo: ProfilesRepository,
     private readonly sessions: SessionsService,
@@ -50,6 +59,9 @@ export class ProfilesService {
   ) {}
   setVisibilityPolicy(policy: VisibilityPolicy) {
     this.visibility = policy;
+  }
+  setContentModeration(port: ContentModerationReadPort) {
+    this.contentModeration = port;
   }
   private async safe<T>(work: () => Promise<T>): Promise<T> {
     try {
@@ -71,15 +83,22 @@ export class ProfilesService {
     own = false,
     numeric = false,
     relationship?: ViewerRelationship,
+    moderation?: UserContentModerationFlags,
+    accountRestriction?: AccountRestrictionNotice | null,
   ) {
+    const avatarSuppressed = Boolean(moderation?.avatarHidden);
+    const leagueNameModerated = Boolean(moderation?.leagueNameHidden);
     const profile = {
       publicId: row.public_id,
       ...(numeric ? { publicNumber: String(row.public_number) } : {}),
       username: row.username,
-      leagueName: row.league_name,
-      avatar: row.avatar_key
-        ? await this.requiredStorage().sign(row.avatar_key)
-        : null,
+      leagueName: leagueNameModerated ? MODERATED_LEAGUE_NAME : row.league_name,
+      avatar:
+        !avatarSuppressed && row.avatar_key
+          ? await this.requiredStorage().sign(row.avatar_key)
+          : null,
+      ...(avatarSuppressed ? { avatarSuppressed: true } : {}),
+      ...(leagueNameModerated ? { leagueNameModerated: true } : {}),
       statistics: null,
       history: [],
       ...(relationship ? { relationship } : {}),
@@ -89,6 +108,7 @@ export class ProfilesService {
           profile,
           email: row.email,
           emailVerifiedAt: row.email_verified_at!.toISOString(),
+          ...(accountRestriction !== undefined ? { accountRestriction } : {}),
         }
       : profile;
   }
@@ -98,14 +118,43 @@ export class ProfilesService {
   }
   async own(access: string, context: BrowserContext, numeric = false) {
     return this.safe(async () => {
-      const row = await this.sessions.authorized(
+      const result = await this.sessions.authorized(
         access,
         context,
-        (client, user) => this.repo.own(client, user.id),
+        async (client, user) => {
+          const row = await this.repo.own(client, user.id);
+          if (!row) return undefined;
+          const hidden = await this.contentModeration.getHiddenUserFields(
+            client,
+            [
+              {
+                id: row.id,
+                avatarKey: row.avatar_key,
+                leagueName: row.league_name,
+              },
+            ],
+          );
+          const restriction = await this.sessions.ownRestrictionNotice(
+            client,
+            user.id,
+          );
+          return {
+            row,
+            moderation: hidden.get(row.id),
+            restriction,
+          };
+        },
         true,
       );
-      if (!row) throw unauthenticated();
-      return this.view(row, true, numeric);
+      if (!result) throw unauthenticated();
+      return this.view(
+        result.row,
+        true,
+        numeric,
+        undefined,
+        result.moderation,
+        result.restriction,
+      );
     });
   }
   async publicProfile(
@@ -115,13 +164,32 @@ export class ProfilesService {
   ) {
     return this.safe(async () => {
       if (!viewer) {
-        const row = await this.repo.transaction((client) =>
-          /^[1-9][0-9]{7}$/.test(id)
-            ? this.repo.byPublicNumber(client, id)
-            : this.repo.publicProfile(client, id),
+        const result = await this.repo.transaction(async (client) => {
+          const row = /^[1-9][0-9]{7}$/.test(id)
+            ? await this.repo.byPublicNumber(client, id)
+            : await this.repo.publicProfile(client, id);
+          if (!row) return undefined;
+          const hidden = await this.contentModeration.getHiddenUserFields(
+            client,
+            [
+              {
+                id: row.id,
+                avatarKey: row.avatar_key,
+                leagueName: row.league_name,
+              },
+            ],
+          );
+          return { row, moderation: hidden.get(row.id) };
+        });
+        if (!result)
+          throw new ApiError(404, 'NOT_FOUND', 'Perfil no encontrado.');
+        return this.view(
+          result.row,
+          false,
+          numeric,
+          undefined,
+          result.moderation,
         );
-        if (!row) throw new ApiError(404, 'NOT_FOUND', 'Perfil no encontrado.');
-        return this.view(row, false, numeric);
       }
       const result = await this.sessions.authorized(
         viewer.access,
@@ -147,11 +215,31 @@ export class ProfilesService {
             user.id,
             [row.id],
           );
-          return { row, relationship: relationships.get(row.id) };
+          const hidden = await this.contentModeration.getHiddenUserFields(
+            client,
+            [
+              {
+                id: row.id,
+                avatarKey: row.avatar_key,
+                leagueName: row.league_name,
+              },
+            ],
+          );
+          return {
+            row,
+            relationship: relationships.get(row.id),
+            moderation: hidden.get(row.id),
+          };
         },
         true,
       );
-      return this.view(result.row, false, numeric, result.relationship);
+      return this.view(
+        result.row,
+        false,
+        numeric,
+        result.relationship,
+        result.moderation,
+      );
     });
   }
   async patch(
@@ -164,13 +252,38 @@ export class ProfilesService {
     numeric = false,
   ) {
     return this.safe(async () => {
-      const row = await this.sessions.authorized(
+      const result = await this.sessions.authorized(
         access,
         context,
-        (client, user) =>
-          this.safe(() => this.repo.patch(client, user.id, input)),
+        async (client, user) => {
+          const row = await this.safe(() =>
+            this.repo.patch(client, user.id, input),
+          );
+          const hidden = await this.contentModeration.getHiddenUserFields(
+            client,
+            [
+              {
+                id: row.id,
+                avatarKey: row.avatar_key,
+                leagueName: row.league_name,
+              },
+            ],
+          );
+          const restriction = await this.sessions.ownRestrictionNotice(
+            client,
+            user.id,
+          );
+          return { row, moderation: hidden.get(row.id), restriction };
+        },
       );
-      return this.view(row, true, numeric);
+      return this.view(
+        result.row,
+        true,
+        numeric,
+        undefined,
+        result.moderation,
+        result.restriction,
+      );
     });
   }
   private mac(value: string) {
@@ -214,7 +327,7 @@ export class ProfilesService {
           );
         }
       }
-      const { rows, relationships } = await this.sessions.authorized(
+      const { rows, relationships, hidden } = await this.sessions.authorized(
         access,
         context,
         async (client, user) => {
@@ -233,7 +346,15 @@ export class ProfilesService {
             user.id,
             visible.map((row) => row.id),
           );
-          return { rows: found, relationships: rels };
+          const moderated = await this.contentModeration.getHiddenUserFields(
+            client,
+            visible.map((row) => ({
+              id: row.id,
+              avatarKey: row.avatar_key,
+              leagueName: row.league_name,
+            })),
+          );
+          return { rows: found, relationships: rels, hidden: moderated };
         },
         true,
       );
@@ -255,7 +376,13 @@ export class ProfilesService {
       return {
         items: await Promise.all(
           page.map((row) =>
-            this.view(row, false, numeric, relationships.get(row.id)),
+            this.view(
+              row,
+              false,
+              numeric,
+              relationships.get(row.id),
+              hidden.get(row.id),
+            ),
           ),
         ),
         nextCursor,
@@ -284,13 +411,35 @@ export class ProfilesService {
           const rels = await this.visibility.relationships(client, user.id, [
             row.id,
           ]);
-          return { row, relationship: rels.get(row.id) };
+          const moderated = await this.contentModeration.getHiddenUserFields(
+            client,
+            [
+              {
+                id: row.id,
+                avatarKey: row.avatar_key,
+                leagueName: row.league_name,
+              },
+            ],
+          );
+          return {
+            row,
+            relationship: rels.get(row.id),
+            moderation: moderated.get(row.id),
+          };
         },
         true,
       );
       return {
         items: found
-          ? [await this.view(found.row, false, numeric, found.relationship)]
+          ? [
+              await this.view(
+                found.row,
+                false,
+                numeric,
+                found.relationship,
+                found.moderation,
+              ),
+            ]
           : [],
         nextCursor: null,
       };
@@ -412,7 +561,34 @@ export class ProfilesService {
           return (await this.repo.own(client, user.id))!;
         },
       );
-      return this.view(row, true, numeric);
+      const meta = await this.sessions.authorized(
+        access,
+        context,
+        async (client, user) => ({
+          moderation: (
+            await this.contentModeration.getHiddenUserFields(client, [
+              {
+                id: row.id,
+                avatarKey: row.avatar_key,
+                leagueName: row.league_name,
+              },
+            ])
+          ).get(row.id),
+          restriction: await this.sessions.ownRestrictionNotice(
+            client,
+            user.id,
+          ),
+        }),
+        true,
+      );
+      return this.view(
+        row,
+        true,
+        numeric,
+        undefined,
+        meta.moderation,
+        meta.restriction,
+      );
     });
   }
 

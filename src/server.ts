@@ -9,6 +9,9 @@ import { loadSessionSecret } from './shared/config/sessions.js';
 import { AccessTokens } from './modules/users/service/access-token.js';
 import { SessionsRepository } from './modules/users/repository/sessions.js';
 import { SessionsService } from './modules/users/service/sessions.js';
+import { AccountPolicyRepository } from './modules/users/repository/account-policy.js';
+import { AccountPolicyService } from './modules/users/service/account-policy.js';
+import { ContentModerationService } from './modules/safety/service/content-moderation.js';
 import { createMailTransport } from './shared/mail/transport.js';
 import { createVerificationDelivery } from './modules/users/service/verification-mail.js';
 import { ProfilesRepository } from './modules/users/repository/profiles.js';
@@ -41,6 +44,8 @@ import { AdminCasesRepository } from './modules/admin/repository/admin-cases.js'
 import { AdminCasesService } from './modules/admin/service/admin-cases.js';
 import { AdminReadRepository } from './modules/admin/repository/admin-read.js';
 import { AdminConsoleService } from './modules/admin/service/admin-console.js';
+import { AdminMeasuresRepository } from './modules/admin/repository/admin-measures.js';
+import { AdminMeasuresService } from './modules/admin/service/admin-measures.js';
 import { scheduleAdminAuthCleanup } from './jobs/admin-auth.js';
 
 const config = loadConfig();
@@ -62,8 +67,9 @@ const service = new RegistrationService(
   ),
   identityConfig.abuseSecret,
 );
+const sessionsRepo = new SessionsRepository(database);
 const sessions = new SessionsService(
-  new SessionsRepository(database),
+  sessionsRepo,
   passwords,
   new AccessTokens(jwtSecret, identityConfig.apiOrigin),
   identityConfig.abuseSecret,
@@ -76,6 +82,13 @@ const sessions = new SessionsService(
     'reset',
   ),
 );
+const accountPolicy = new AccountPolicyService(
+  new AccountPolicyRepository(),
+  sessionsRepo,
+  config.SUPPORT_CONTACT_EMAIL || null,
+);
+sessions.setAccountPolicy(accountPolicy);
+const contentModeration = new ContentModerationService();
 const storage = createAvatarStorage(config);
 if (storage) await storage.verify();
 const profiles = new ProfilesService(
@@ -112,7 +125,10 @@ const friends = new FriendsService(
 );
 const visibilityPolicy = friends.visibilityPolicy();
 profiles.setVisibilityPolicy(visibilityPolicy);
+profiles.setContentModeration(contentModeration);
 tournaments.setVisibilityPolicy(visibilityPolicy);
+tournaments.setContentModeration(contentModeration);
+friends.setContentModeration(contentModeration);
 const invitations = new TournamentInvitationsService(
   new TournamentInvitationsRepository(database),
   tournamentsRepo,
@@ -121,6 +137,7 @@ const invitations = new TournamentInvitationsService(
   storage,
   socialLimits,
 );
+invitations.setContentModeration(contentModeration);
 const adminAuditService = new AdminAuditService(
   new AdminAuditRepository(database),
 );
@@ -141,12 +158,20 @@ const adminAuth = adminAuthConfig
         ),
         adminAuthConfig,
       );
+      const measures = new AdminMeasuresService(
+        new AdminMeasuresRepository(database),
+        authService,
+        adminAuditService,
+        accountPolicy,
+        adminAuthConfig,
+      );
       const cases = new AdminCasesService(
         adminCasesRepo,
         authService,
         adminAuditService,
         adminAuthConfig,
         storage,
+        measures,
       );
       const notifications = new AdminNotificationsService(
         adminNotificationsRepo,
@@ -166,6 +191,7 @@ const adminAuth = adminAuthConfig
         cases,
         notifications,
         console: consoleService,
+        measures,
       };
     })()
   : undefined;
@@ -181,7 +207,12 @@ const safety = new SafetyService(
 );
 const stopCompetitionJobs = scheduleCompetitionJobs(matches);
 const stopAdminAuthCleanup = adminAuth
-  ? scheduleAdminAuthCleanup(adminAuth.service, 300_000, adminAuth.cases)
+  ? scheduleAdminAuthCleanup(
+      adminAuth.service,
+      300_000,
+      adminAuth.cases,
+      adminAuth.measures,
+    )
   : undefined;
 const server = createApp(config, database, {
   service,
