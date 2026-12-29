@@ -24,6 +24,7 @@
     "db:migrate": "node --env-file=.env --import tsx scripts/migrate.ts",
     "admin:provision": "node --env-file=.env --import tsx scripts/admin-cli.ts provision",
     "admin:recover": "node --env-file=.env --import tsx scripts/admin-cli.ts recover",
+    "retention:recover": "node --env-file=.env --import tsx scripts/admin-retention-recover.ts",
     "infra:mail": "node --import tsx scripts/mail-local.ts",
     "infra:check": "node --env-file=.env --import tsx scripts/check-connections.ts",
     "api:lint": "redocly lint docs/openapi.yaml",

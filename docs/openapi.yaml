@@ -3955,6 +3955,122 @@ paths:
           $ref: '#/components/responses/InvalidInput'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+  /admin/reports/{id}/evidences:
+    get:
+      operationId: listAdminCaseEvidences
+      tags: [Administración - Evidencia retenida]
+      x-implementation-status: implemented
+      summary: Listar metadatos de la evidencia retenida de un expediente
+      description: >-
+        Lectura pasiva de metadatos paginados desde Base de datos. Nunca devuelve URL,
+        clave privada, bucket, identidad del denunciante ni enlaces deportivos. El estado
+        mostrado se calcula con el reloj de Base de datos y exige un intento verificado.
+      security:
+        - AdminAccessToken: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminResourceId'
+        - $ref: '#/components/parameters/AdminPage'
+        - $ref: '#/components/parameters/AdminSublistLimit'
+        - $ref: '#/components/parameters/AdminCursor'
+        - name: state
+          in: query
+          schema:
+            type: string
+            enum:
+              [
+                all,
+                pending,
+                available,
+                not_retained,
+                purge_pending,
+                purged,
+                unavailable,
+              ]
+            default: all
+        - name: kind
+          in: query
+          schema:
+            type: string
+            enum: [all, avatar, match_evidence]
+            default: all
+        - name: sortDir
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+      responses:
+        '200':
+          description: Ventana paginada de evidencia retenida del expediente.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminRetainedEvidencePage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /admin/reports/{id}/evidences/{evidenceId}/access:
+    post:
+      operationId: grantAdminRetainedEvidenceAccess
+      tags: [Administración - Evidencia retenida]
+      x-implementation-status: implemented
+      summary: Conceder acceso GET temporal y auditado a la copia retenida
+      description: >-
+        Sin cuerpo de contenido. Requiere sesión del propietario, capacidad específica
+        admin.evidence.access, reautenticación reciente y CSRF. Registra la concesión en
+        auditoría y solo responde tras confirmar su commit. La URL firmada solo permite GET
+        de la copia verificada durante como máximo 60 segundos y se acota por sesión,
+        reautenticación y retención restantes. No admite Idempotency-Key ni reintentos automáticos.
+      security:
+        - AdminAccessToken: []
+          AdminCsrf: []
+      parameters:
+        - $ref: '#/components/parameters/AdminOrigin'
+        - $ref: '#/components/parameters/AdminResourceId'
+        - name: evidenceId
+          in: path
+          required: true
+          description: Identificador UUID de la copia lógica dentro del expediente.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Concesión temporal GET emitida tras confirmar la auditoría.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminEvidenceAccessResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/AdminUnsupportedMedia'
+        '422':
+          $ref: '#/components/responses/InvalidInput'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
   /admin/reports/{id}/measures:
     get:
       operationId: listAdminSafetyCaseMeasures
@@ -8147,6 +8263,14 @@ components:
           minimum: 0
         contentModeration:
           $ref: '#/components/schemas/AdminCaseContentModerationState'
+        retainedEvidence:
+          description: >-
+            Proyección aditiva de la conservación de evidencia denunciada (solo avatar o
+            evidencia de partido). En expedientes legados de imagen sin copia indica
+            No se pudo conservar sin fabricar un identificador de copia.
+          oneOf:
+            - $ref: '#/components/schemas/AdminCaseRetainedEvidenceSummary'
+            - type: 'null'
         closedAt:
           type: [string, 'null']
           format: date-time
@@ -9186,6 +9310,112 @@ components:
         primaryCaseRef:
           type: [string, 'null']
         createdAt:
+          type: string
+          format: date-time
+    AdminCaseRetainedEvidenceSummary:
+      type: object
+      additionalProperties: false
+      required: [state, canView]
+      properties:
+        state:
+          type: string
+          enum:
+            [
+              pending,
+              available,
+              not_retained,
+              purge_pending,
+              purged,
+              unavailable,
+            ]
+        canView:
+          type: boolean
+    AdminRetainedEvidenceItem:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          id,
+          kind,
+          state,
+          createdAt,
+          retentionExpiresAt,
+          contentType,
+          sizeBytes,
+          canAccess,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum: [avatar, match_evidence]
+        state:
+          type: string
+          enum:
+            [
+              pending,
+              available,
+              not_retained,
+              purge_pending,
+              purged,
+              unavailable,
+            ]
+        createdAt:
+          type: string
+          format: date-time
+        retentionExpiresAt:
+          type: [string, 'null']
+          format: date-time
+        contentType:
+          type: [string, 'null']
+        sizeBytes:
+          type: [integer, 'null']
+          minimum: 1
+        canAccess:
+          type: boolean
+          description: Derivado por Backend según estado efectivo e interruptor de concesión.
+    AdminRetainedEvidencePage:
+      type: object
+      additionalProperties: false
+      required:
+        [mode, limit, total, page, totalPages, nextCursor, hasNext, items]
+      properties:
+        mode:
+          type: string
+          enum: [page, cursor]
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+        total:
+          type: [integer, 'null']
+          minimum: 0
+        page:
+          type: [integer, 'null']
+          minimum: 1
+        totalPages:
+          type: [integer, 'null']
+          minimum: 0
+        nextCursor:
+          type: [string, 'null']
+        hasNext:
+          type: boolean
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminRetainedEvidenceItem'
+    AdminEvidenceAccessResponse:
+      type: object
+      additionalProperties: false
+      required: [url, expiresAt]
+      properties:
+        url:
+          type: string
+          minLength: 10
+          description: URL firmada exclusivamente para GET de la copia verificada.
+        expiresAt:
           type: string
           format: date-time
     AdminAccountMeasurePage:

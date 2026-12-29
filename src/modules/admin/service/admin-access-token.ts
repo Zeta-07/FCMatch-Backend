@@ -107,6 +107,7 @@ export class AdminAccessTokens {
         adminId: parsed.sub,
         familyId: parsed.sid,
         role: parsed.role,
+        expiresAtMs: parsed.exp * 1000,
       };
     } catch {
       throw adminUnauthenticated();

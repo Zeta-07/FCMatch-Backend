@@ -1139,6 +1139,10 @@ export type AdminSafetyCaseDetail = {
     linkedMeasureRef: string | null;
     linkedMeasuresCount: number;
     contentModeration: AdminCaseContentModerationState;
+    /**
+     * Proyección aditiva de la conservación de evidencia denunciada (solo avatar o evidencia de partido). En expedientes legados de imagen sin copia indica No se pudo conservar sin fabricar un identificador de copia.
+     */
+    retainedEvidence?: AdminCaseRetainedEvidenceSummary | null;
     closedAt: string | null;
     reopenedCount: number;
     reportCreatedAt: string;
@@ -1484,6 +1488,44 @@ export type AdminAccountMeasureItem = {
     primaryCaseId: string | null;
     primaryCaseRef: string | null;
     createdAt: string;
+};
+
+export type AdminCaseRetainedEvidenceSummary = {
+    state: 'pending' | 'available' | 'not_retained' | 'purge_pending' | 'purged' | 'unavailable';
+    canView: boolean;
+};
+
+export type AdminRetainedEvidenceItem = {
+    id: string;
+    kind: 'avatar' | 'match_evidence';
+    state: 'pending' | 'available' | 'not_retained' | 'purge_pending' | 'purged' | 'unavailable';
+    createdAt: string;
+    retentionExpiresAt: string | null;
+    contentType: string | null;
+    sizeBytes: number | null;
+    /**
+     * Derivado por Backend según estado efectivo e interruptor de concesión.
+     */
+    canAccess: boolean;
+};
+
+export type AdminRetainedEvidencePage = {
+    mode: 'page' | 'cursor';
+    limit: number;
+    total: number | null;
+    page: number | null;
+    totalPages: number | null;
+    nextCursor: string | null;
+    hasNext: boolean;
+    items: Array<AdminRetainedEvidenceItem>;
+};
+
+export type AdminEvidenceAccessResponse = {
+    /**
+     * URL firmada exclusivamente para GET de la copia verificada.
+     */
+    url: string;
+    expiresAt: string;
 };
 
 export type AdminAccountMeasurePage = {
@@ -7473,6 +7515,136 @@ export type ReopenAdminSafetyCaseResponses = {
 };
 
 export type ReopenAdminSafetyCaseResponse = ReopenAdminSafetyCaseResponses[keyof ReopenAdminSafetyCaseResponses];
+
+export type ListAdminCaseEvidencesData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+    };
+    query?: {
+        /**
+         * Página 1-indexada acotada (1..500). No combinable con cursor.
+         */
+        page?: number;
+        /**
+         * Tamaño de página para sublistas de detalle entre 1 y 50.
+         */
+        limit?: number;
+        /**
+         * Cursor opaco firmado HMAC-SHA256 ligado a filtros y orden. No combinable con page.
+         */
+        cursor?: string;
+        state?: 'all' | 'pending' | 'available' | 'not_retained' | 'purge_pending' | 'purged' | 'unavailable';
+        kind?: 'all' | 'avatar' | 'match_evidence';
+        sortDir?: 'asc' | 'desc';
+    };
+    url: '/admin/reports/{id}/evidences';
+};
+
+export type ListAdminCaseEvidencesErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+};
+
+export type ListAdminCaseEvidencesError = ListAdminCaseEvidencesErrors[keyof ListAdminCaseEvidencesErrors];
+
+export type ListAdminCaseEvidencesResponses = {
+    /**
+     * Ventana paginada de evidencia retenida del expediente.
+     */
+    200: AdminRetainedEvidencePage;
+};
+
+export type ListAdminCaseEvidencesResponse = ListAdminCaseEvidencesResponses[keyof ListAdminCaseEvidencesResponses];
+
+export type GrantAdminRetainedEvidenceAccessData = {
+    body?: never;
+    headers: {
+        /**
+         * Origen exclusivo ADMIN_ORIGIN configurado; las rutas /admin rechazan orígenes de Web Cliente y móvil.
+         */
+        Origin: string;
+    };
+    path: {
+        id: string;
+        /**
+         * Identificador UUID de la copia lógica dentro del expediente.
+         */
+        evidenceId: string;
+    };
+    query?: never;
+    url: '/admin/reports/{id}/evidences/{evidenceId}/access';
+};
+
+export type GrantAdminRetainedEvidenceAccessErrors = {
+    /**
+     * UNAUTHENTICATED; acceso o credenciales no válidos, sin confirmar existencia de cuenta.
+     */
+    401: ApiError;
+    /**
+     * ORIGIN_NOT_ALLOWED o CSRF_INVALID; rechazar antes de ejecutar la operación.
+     */
+    403: ApiError;
+    /**
+     * NOT_FOUND; perfil no encontrado.
+     */
+    404: ApiError;
+    /**
+     * USERNAME_UNAVAILABLE; no devuelve ni permite consultar conflictos por correo.
+     */
+    409: ApiError;
+    /**
+     * UNSUPPORTED_MEDIA_TYPE; las mutaciones administrativas requieren application/json.
+     */
+    415: ApiError;
+    /**
+     * VALIDATION_ERROR; entrada inválida, sin reproducir secretos en details.
+     */
+    422: ApiError;
+    /**
+     * RATE_LIMITED; límite de solicitudes sin distinción de existencia de cuenta.
+     */
+    429: ApiError;
+    /**
+     * SERVICE_UNAVAILABLE; fallo de infraestructura, sin detalles de conexión ni cuenta.
+     */
+    503: ApiError;
+};
+
+export type GrantAdminRetainedEvidenceAccessError = GrantAdminRetainedEvidenceAccessErrors[keyof GrantAdminRetainedEvidenceAccessErrors];
+
+export type GrantAdminRetainedEvidenceAccessResponses = {
+    /**
+     * Concesión temporal GET emitida tras confirmar la auditoría.
+     */
+    200: AdminEvidenceAccessResponse;
+};
+
+export type GrantAdminRetainedEvidenceAccessResponse = GrantAdminRetainedEvidenceAccessResponses[keyof GrantAdminRetainedEvidenceAccessResponses];
 
 export type ListAdminSafetyCaseMeasuresData = {
     body?: never;

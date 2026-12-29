@@ -71,6 +71,7 @@ export const ADMIN_CAPABILITIES = [
   'admin.measures.read',
   'admin.measures.manage',
   'admin.content.moderate',
+  'admin.evidence.access',
 ] as const;
 
 export type AdminCapability = (typeof ADMIN_CAPABILITIES)[number];
@@ -143,7 +144,16 @@ export class AdminAuthService {
     private readonly tokens: AdminAccessTokens,
     private readonly config: AdminAuthConfig,
     private readonly now = () => Date.now(),
-  ) {}
+    grantedCapabilities: readonly string[] = ADMIN_CAPABILITIES,
+  ) {
+    this.grantedCapabilities = new Set(
+      grantedCapabilities.filter((capability) =>
+        ADMIN_CAPABILITY_SET.has(capability),
+      ),
+    );
+  }
+
+  private readonly grantedCapabilities: ReadonlySet<string>;
 
   private async tx<T>(
     work: (client: PoolClient) => Promise<T>,
@@ -1002,6 +1012,7 @@ export class AdminAuthService {
       client: PoolClient,
       owner: AdminAccountRow,
       root: AdminSessionRow,
+      meta: { readonly accessTokenExpiresAtMs: number },
     ) => Promise<T>,
     options: AdminAuthorizedOptions = {},
   ): Promise<T> {
@@ -1025,7 +1036,11 @@ export class AdminAuthService {
         this.verifyCsrfMatch(root, context);
       }
 
-      if (requiredCapability && !ADMIN_CAPABILITY_SET.has(requiredCapability)) {
+      if (
+        requiredCapability &&
+        (!ADMIN_CAPABILITY_SET.has(requiredCapability) ||
+          !this.grantedCapabilities.has(requiredCapability))
+      ) {
         throw new ApiError(
           403,
           'ADMIN_FORBIDDEN',
@@ -1068,7 +1083,9 @@ export class AdminAuthService {
         }
       }
 
-      return work(client, owner!, root);
+      return work(client, owner!, root, {
+        accessTokenExpiresAtMs: claims.expiresAtMs,
+      });
     });
   }
 
@@ -1102,7 +1119,7 @@ export class AdminAuthService {
           authMethod: root.auth_method,
           totpConfigured: Boolean(activeFactor),
           remainingRecoveryCodes: remainingCodes,
-          capabilities: ADMIN_CAPABILITIES,
+          capabilities: [...this.grantedCapabilities],
         };
       },
       {

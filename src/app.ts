@@ -31,6 +31,7 @@ import type { AdminCasesService } from './modules/admin/service/admin-cases.js';
 import type { AdminConsoleService } from './modules/admin/service/admin-console.js';
 import type { AdminNotificationsService } from './modules/admin/service/admin-notifications.js';
 import type { AdminMeasuresService } from './modules/admin/service/admin-measures.js';
+import type { AdminEvidenceService } from './modules/admin/service/admin-evidence.js';
 import { adminConsoleRoutes } from './modules/admin/routes/admin-console.js';
 
 // Una única API; cada módulo se habilita mediante composición explícita.
@@ -55,6 +56,7 @@ export function createApp(
       cases?: AdminCasesService;
       notifications?: AdminNotificationsService;
       measures?: AdminMeasuresService;
+      evidence?: AdminEvidenceService;
     };
   },
 ) {
@@ -186,6 +188,7 @@ export function createApp(
           identity.adminAuth.notifications,
           identity.adminAuth.config,
           identity.adminAuth.measures,
+          identity.adminAuth.evidence,
         ),
       );
     }

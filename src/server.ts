@@ -46,12 +46,26 @@ import { AdminReadRepository } from './modules/admin/repository/admin-read.js';
 import { AdminConsoleService } from './modules/admin/service/admin-console.js';
 import { AdminMeasuresRepository } from './modules/admin/repository/admin-measures.js';
 import { AdminMeasuresService } from './modules/admin/service/admin-measures.js';
+import { AdminEvidenceRepository } from './modules/admin/repository/admin-evidence.js';
+import { AdminEvidenceService } from './modules/admin/service/admin-evidence.js';
+import { FilePurgeJournal } from './modules/admin/service/evidence-purge-journal.js';
+import { loadEvidenceRetentionConfig } from './shared/config/evidence-retention.js';
+import { createRetainedEvidenceStorage } from './shared/storage/retained-evidence.js';
 import { scheduleAdminAuthCleanup } from './jobs/admin-auth.js';
+import { scheduleAdminEvidenceWorker } from './jobs/admin-evidence.js';
 
 const config = loadConfig();
 const identityConfig = loadIdentityConfig(config);
 const jwtSecret = loadSessionSecret(identityConfig);
 const adminAuthConfig = loadAdminAuthConfig(config, identityConfig, jwtSecret);
+const retentionConfig = loadEvidenceRetentionConfig(config);
+const retainedStorage = createRetainedEvidenceStorage(
+  config,
+  retentionConfig.retentionBucket,
+);
+const retainedJournal = retentionConfig.purgeJournalPath
+  ? new FilePurgeJournal(retentionConfig.purgeJournalPath)
+  : null;
 const passwords = await createPasswordCrypto();
 const mail = createMailTransport(config);
 const database = createPool(config.DATABASE_URL);
@@ -173,6 +187,16 @@ const adminAuth = adminAuthConfig
         storage,
         measures,
       );
+      const evidence = new AdminEvidenceService(
+        new AdminEvidenceRepository(database),
+        authService,
+        adminAuditService,
+        adminAuthConfig,
+        retentionConfig,
+        retainedStorage,
+        retainedJournal,
+      );
+      cases.setEvidenceService(evidence);
       const notifications = new AdminNotificationsService(
         adminNotificationsRepo,
         authService,
@@ -192,9 +216,12 @@ const adminAuth = adminAuthConfig
         notifications,
         console: consoleService,
         measures,
+        evidence,
       };
     })()
   : undefined;
+profiles.setDeletionCoordinator(adminAuth?.evidence ?? null);
+matches.setDeletionCoordinator(adminAuth?.evidence ?? null);
 const safety = new SafetyService(
   new SafetyRepository(),
   sessions,
@@ -213,6 +240,9 @@ const stopAdminAuthCleanup = adminAuth
       adminAuth.cases,
       adminAuth.measures,
     )
+  : undefined;
+const stopAdminEvidenceWorker = adminAuth?.evidence
+  ? scheduleAdminEvidenceWorker(adminAuth.evidence, 15_000)
   : undefined;
 const server = createApp(config, database, {
   service,
@@ -245,10 +275,12 @@ function shutdown() {
     void Promise.all([
       stopCompetitionJobs(),
       stopAdminAuthCleanup ? stopAdminAuthCleanup() : Promise.resolve(),
+      stopAdminEvidenceWorker ? stopAdminEvidenceWorker() : Promise.resolve(),
     ]).then(() => {
       mail.close();
       storage?.close();
       evidenceStorage?.close();
+      retainedStorage?.close();
       void database.end().then(() => {
         clearTimeout(timeout);
         process.exit(0);

@@ -9,6 +9,7 @@ import {
 } from './registration.js';
 import type { BrowserContext } from '../../../shared/types/browser-context.js';
 import type { AvatarStorage } from '../../../shared/storage/avatars.js';
+import type { DeletionCoordinator } from '../../../shared/types/deletion-coordinator.js';
 import { ApiError } from '../../../shared/errors/api-error.js';
 import { unauthenticated } from './access-token.js';
 import { validateAvatar } from './avatar-image.js';
@@ -48,6 +49,7 @@ const cursorData = z.strictObject({
 export class ProfilesService {
   private contentModeration: ContentModerationReadPort =
     defaultContentModerationReadPort;
+  private deletionCoordinator: DeletionCoordinator | null = null;
   constructor(
     private readonly repo: ProfilesRepository,
     private readonly sessions: SessionsService,
@@ -62,6 +64,9 @@ export class ProfilesService {
   }
   setContentModeration(port: ContentModerationReadPort) {
     this.contentModeration = port;
+  }
+  setDeletionCoordinator(coordinator: DeletionCoordinator | null) {
+    this.deletionCoordinator = coordinator;
   }
   private async safe<T>(work: () => Promise<T>): Promise<T> {
     try {
@@ -446,7 +451,12 @@ export class ProfilesService {
     });
   }
   async cleanup(userId: string) {
-    await cleanupAvatarObjects(this.repo, this.requiredStorage(), userId);
+    await cleanupAvatarObjects(
+      this.repo,
+      this.requiredStorage(),
+      userId,
+      this.deletionCoordinator,
+    );
   }
   async replace(
     access: string,

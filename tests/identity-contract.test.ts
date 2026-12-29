@@ -273,6 +273,8 @@ test('contrato API: conserva identidad/notificaciones/torneos y declara Fase 3 p
       'listAdminSafetyCaseMeasures',
       'hideAdminCaseContent',
       'restoreAdminContentAction',
+      'listAdminCaseEvidences',
+      'grantAdminRetainedEvidenceAccess',
     ].sort(),
   );
   assert.equal(new Set(ids).size, ids.length);
@@ -593,6 +595,52 @@ test('contrato Etapa 3 AdminWeb: Idempotency-Key obligatoria en mutaciones sensi
   ]) {
     assert.ok(notificationTypes?.includes(type), `Falta tipo ${type}`);
   }
+});
+
+test('contrato Etapa 4 AdminWeb: evidencia retenida sin referencias privadas y acceso auditado sin cuerpo', () => {
+  const itemFields = fields(schema('AdminRetainedEvidenceItem'));
+  for (const forbidden of [
+    'objectKey',
+    'sourceKey',
+    'bucket',
+    'etag',
+    'url',
+    'email',
+    'reporterRef',
+    'reporterUserId',
+    'sourceId',
+    'storageKey',
+  ]) {
+    assert.ok(
+      !itemFields.includes(forbidden),
+      `AdminRetainedEvidenceItem expone ${forbidden}`,
+    );
+  }
+  assert.ok(
+    fields(schema('AdminCaseRetainedEvidenceSummary')).includes('canView'),
+  );
+  const access = operation(
+    '/admin/reports/{id}/evidences/{evidenceId}/access',
+    'post',
+  );
+  assert.equal(access.requestBody, undefined);
+  assert.ok(access.responses['200']);
+  assert.ok(access.responses['403']);
+  assert.ok(access.responses['409']);
+  assert.ok(access.responses['415']);
+  assert.ok(access.responses['503']);
+  assert.ok(
+    !(access.parameters ?? []).some((p) =>
+      p.$ref?.endsWith('/AdminIdempotencyKey'),
+    ),
+  );
+  assert.ok(!fields(schema('AdminEvidenceAccessResponse')).includes('key'));
+  const list = operation('/admin/reports/{id}/evidences', 'get');
+  assert.ok(list.responses['200']);
+  assert.ok(
+    (list.parameters ?? []).some((p) => p.name === 'state'),
+    'Falta filtro de estado efectivo',
+  );
 });
 
 test('contrato identidad: declarar operaciones planned no las implementa ni modifica health', async () => {

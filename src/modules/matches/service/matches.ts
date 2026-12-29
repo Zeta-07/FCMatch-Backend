@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import { createHash, randomBytes } from 'node:crypto';
 import { ApiError } from '../../../shared/errors/api-error.js';
 import type { BrowserContext } from '../../../shared/types/browser-context.js';
+import type { DeletionCoordinator } from '../../../shared/types/deletion-coordinator.js';
 import {
   createEvidenceKey,
   validateEvidenceImages,
@@ -50,12 +51,41 @@ const invalid = () =>
 
 export class MatchesService {
   private readonly groupsRepo = new GroupsRepository();
+  private deletionCoordinator: DeletionCoordinator | null = null;
   constructor(
     private readonly repo: MatchesRepository,
     private readonly sessions: SessionsService,
     private readonly tournaments: TournamentsService,
     private readonly storage: EvidenceStorage | null,
   ) {}
+
+  setDeletionCoordinator(coordinator: DeletionCoordinator | null) {
+    this.deletionCoordinator = coordinator;
+  }
+
+  private async deleteWithCoordination(key: string): Promise<void> {
+    const storage = this.storage!;
+    let claim: { token: string } | null = null;
+    if (this.deletionCoordinator) {
+      try {
+        claim = await this.deletionCoordinator.claimForDelete(key);
+      } catch {
+        console.error(
+          'No se pudo persistir la coordinación de borrado de evidencia; prevalece el borrado ordinario.',
+        );
+      }
+    }
+    await storage.delete(key);
+    if (this.deletionCoordinator && claim) {
+      try {
+        await this.deletionCoordinator.markDeleted(key, claim.token);
+      } catch {
+        console.error(
+          'No se pudo confirmar la coordinación de borrado de evidencia.',
+        );
+      }
+    }
+  }
 
   private async safe<T>(work: () => Promise<T>): Promise<T> {
     try {
@@ -1863,20 +1893,21 @@ export class MatchesService {
   }
   async cleanupEvidence() {
     if (!this.storage) return { deleted: 0 };
-    const storage = this.storage;
     let deleted = 0;
-    await this.repo.transaction(async (c) => {
-      for (const e of await this.repo.garbage(c)) {
-        await storage.delete(e.object_key);
-        await this.repo.deleted(c, e.id);
-        deleted++;
-      }
-      for (const key of await this.repo.orphanUploads(c)) {
-        await storage.delete(key);
-        await this.repo.consumeUploads(c, [key]);
-        deleted++;
-      }
-    });
+    const garbage = await this.repo.transaction((c) => this.repo.garbage(c));
+    for (const e of garbage) {
+      await this.deleteWithCoordination(e.object_key);
+      await this.repo.transaction((c) => this.repo.deleted(c, e.id));
+      deleted++;
+    }
+    const orphans = await this.repo.transaction((c) =>
+      this.repo.orphanUploads(c),
+    );
+    for (const key of orphans) {
+      await this.deleteWithCoordination(key);
+      await this.repo.transaction((c) => this.repo.consumeUploads(c, [key]));
+      deleted++;
+    }
     return { deleted };
   }
   async recoverGroupTransitions() {
