@@ -79,7 +79,14 @@ import {
 import { generateTotpCodeForTimestamp } from '../../src/modules/admin/service/totp-crypto.js';
 import { createAvatarStorage } from '../../src/shared/storage/avatars.js';
 
-const base = loadConfig();
+const rawStorageProvider = process.env['STORAGE_PROVIDER'] ?? 'disabled';
+assert.ok(
+  rawStorageProvider === 's3-local' || rawStorageProvider === 'disabled',
+);
+const base = loadConfig({
+  ...process.env,
+  STORAGE_PROVIDER: 's3-local',
+});
 const ADMIN_ORIGIN = 'http://localhost:4400';
 const WEB_ORIGIN = 'http://localhost:4200';
 const MOBILE_ORIGIN = 'http://localhost:8100';
