@@ -5,6 +5,7 @@
 *.md text eol=lf
 *.yaml text eol=lf
 *.yml text eol=lf
+migrations/*.cjs text eol=lf
 migrations/1795363200000_notifications.cjs text eol=lf
 migrations/1796652800000_admin_auth_foundation.cjs text eol=lf
 
