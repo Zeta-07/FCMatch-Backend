@@ -11,6 +11,7 @@ export interface EvidenceRetentionConfig {
   readonly retentionSeconds: number | null;
   readonly retentionConfigVersion: string;
   readonly purgeJournalPath: string | null;
+  readonly purgeCheckpointPath: string | null;
   readonly retentionBucket: string | null;
   readonly copyMaxAttempts: number;
   readonly copyLeaseSeconds: number;
@@ -109,6 +110,10 @@ export function loadEvidenceRetentionConfig(
     source,
     'ADMIN_RETENTION_JOURNAL_PATH',
   );
+  const purgeCheckpointPath = parseOptionalPath(
+    source,
+    'ADMIN_RETENTION_CHECKPOINT_PATH',
+  );
   const retentionBucket = parseOptionalBucket(source, 'ADMIN_RETENTION_BUCKET');
   const rawVersion = source['ADMIN_RETENTION_CONFIG_VERSION'];
   const retentionConfigVersion =
@@ -158,6 +163,7 @@ export function loadEvidenceRetentionConfig(
     retentionSeconds,
     retentionConfigVersion,
     purgeJournalPath,
+    purgeCheckpointPath,
     retentionBucket,
     copyMaxAttempts: 4,
     copyLeaseSeconds: 30,
@@ -197,7 +203,12 @@ export function computeEvidenceUrlTtlSeconds(
     remaining(input.retentionExpiresAtMs),
   ];
   const seconds = Math.min(...limits);
-  return Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+  if (!Number.isFinite(seconds) || seconds <= 0) return 0;
+  const whole = Math.floor(seconds);
+  const urlExpiresAtMs = (referenceSecond + whole) * 1000;
+  // Garantiza al menos 1 segundo completo de vigencia útil tras redondear signingDate a segundos.
+  if (urlExpiresAtMs - input.nowMs < 1000) return 0;
+  return whole;
 }
 
 function floorExpiry(expiresAtMs: number): number {

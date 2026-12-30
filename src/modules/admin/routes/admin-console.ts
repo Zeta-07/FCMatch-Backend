@@ -1,4 +1,5 @@
 import express from 'express';
+import { rateLimit } from 'express-rate-limit';
 import type { AdminAuthConfig } from '../../../shared/config/admin-auth.js';
 import {
   ADMIN_REFRESH_COOKIE,
@@ -172,11 +173,30 @@ export function adminConsoleRoutes(
     );
   }
 
+  const evidenceAccessLimit = rateLimit({
+    windowMs: 60_000,
+    limit: 30,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (_req, res) =>
+      res
+        .status(429)
+        .set('Retry-After', '60')
+        .json({
+          error: {
+            code: 'RATE_LIMITED',
+            message: 'Demasiadas solicitudes. Inténtalo más tarde.',
+            details: [],
+          },
+        }),
+  });
+
   // Etapa 4: evidencia retenida (metadatos y acceso auditado GET de corta duración)
   if (evidenceController) {
     router.get('/reports/:id/evidences', evidenceController.listEvidences);
     router.post(
       '/reports/:id/evidences/:evidenceId/access',
+      evidenceAccessLimit,
       ...emptyMutation,
       evidenceController.issueAccess,
     );

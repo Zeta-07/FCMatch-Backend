@@ -17,7 +17,10 @@ import { AdminAuthService } from '../src/modules/admin/service/admin-auth.js';
 import { AdminAccessTokens } from '../src/modules/admin/service/admin-access-token.js';
 import { AdminEvidenceRepository } from '../src/modules/admin/repository/admin-evidence.js';
 import { AdminEvidenceService } from '../src/modules/admin/service/admin-evidence.js';
-import { FilePurgeJournal } from '../src/modules/admin/service/evidence-purge-journal.js';
+import {
+  FilePurgeJournal,
+  derivePurgeJournalSecret,
+} from '../src/modules/admin/service/evidence-purge-journal.js';
 import { createPasswordCrypto } from '../src/modules/users/service/password.js';
 
 const config = loadConfig();
@@ -43,6 +46,21 @@ assert.equal(retention.captureEnabled, false);
 assert.equal(retention.accessEnabled, false);
 assert.ok(retention.purgeJournalPath, 'Falta registro de purgas externo.');
 
+const expectedMinSeqRaw =
+  process.env['ADMIN_RETENTION_EXPECTED_MIN_SEQ']?.trim();
+const expectedHeadHashRaw =
+  process.env['ADMIN_RETENTION_EXPECTED_HEAD_HASH']?.trim();
+const expectedAnchor =
+  expectedMinSeqRaw &&
+  /^\d+$/.test(expectedMinSeqRaw) &&
+  expectedHeadHashRaw &&
+  /^[a-f0-9]{64}$/.test(expectedHeadHashRaw)
+    ? {
+        minSeq: Number.parseInt(expectedMinSeqRaw, 10),
+        headHash: expectedHeadHashRaw,
+      }
+    : undefined;
+
 const pool = createPool(database.href);
 const storage = new S3RetainedEvidenceStorage(
   config,
@@ -65,9 +83,12 @@ try {
     adminConfig,
     retention,
     storage,
-    new FilePurgeJournal(retention.purgeJournalPath),
+    new FilePurgeJournal(retention.purgeJournalPath, {
+      checkpointSecret: derivePurgeJournalSecret(adminConfig.recoverySecret),
+      checkpointPath: retention.purgeCheckpointPath,
+    }),
   );
-  const result = await service.reconcileAfterRestore();
+  const result = await service.reconcileAfterRestore(expectedAnchor);
   console.info(
     JSON.stringify({
       ok: result.ok,

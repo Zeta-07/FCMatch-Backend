@@ -39,6 +39,7 @@ interface Schema {
 
 interface Operation {
   operationId: string;
+  tags?: string[];
   'x-implementation-status': 'planned' | 'implemented';
   security?: Record<string, string[]>[];
   parameters?: { $ref?: string; name?: string; schema?: Schema }[];
@@ -46,10 +47,11 @@ interface Operation {
     $ref?: string;
     content?: Record<string, { schema: Schema }>;
   };
-  responses: Record<string, { $ref?: string }>;
+  responses: Record<string, { $ref?: string; description?: string }>;
 }
 
 interface Contract {
+  tags?: { name: string; description?: string }[];
   paths: Record<string, Record<string, Operation>>;
   security: Record<string, string[]>[];
   components: {
@@ -635,7 +637,32 @@ test('contrato Etapa 4 AdminWeb: evidencia retenida sin referencias privadas y a
     ),
   );
   assert.ok(!fields(schema('AdminEvidenceAccessResponse')).includes('key'));
+  assert.ok(
+    fields(schema('AdminEvidenceAccessResponse')).includes('ttlSeconds'),
+  );
+  assert.equal(
+    (schema('AdminEvidenceAccessResponse').required ?? []).includes(
+      'ttlSeconds',
+    ),
+    false,
+  );
+  assert.ok(
+    (contract.tags ?? []).some(
+      (t) => t.name === 'Administración — Evidencia retenida',
+    ),
+    'Tag Administración — Evidencia retenida debe estar declarado en raíz',
+  );
+  assert.deepEqual(access.tags, ['Administración — Evidencia retenida']);
+  const conflict409 = access.responses['409'] as {
+    description?: string;
+    content?: {
+      'application/json'?: { examples?: Record<string, unknown> };
+    };
+  };
+  assert.match(conflict409.description ?? '', /FEATURE_NOT_ENABLED/);
+  assert.match(conflict409.description ?? '', /EVIDENCE_UNAVAILABLE/);
   const list = operation('/admin/reports/{id}/evidences', 'get');
+  assert.deepEqual(list.tags, ['Administración — Evidencia retenida']);
   assert.ok(list.responses['200']);
   assert.ok(
     (list.parameters ?? []).some((p) => p.name === 'state'),

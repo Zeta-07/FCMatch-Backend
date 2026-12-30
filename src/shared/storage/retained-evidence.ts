@@ -99,7 +99,12 @@ function classifyS3Error(error: unknown): RetentionStorageError {
   const code = value?.Code ?? value?.code ?? value?.name ?? '';
   if (status === 404 || code === 'NoSuchKey' || code === 'NotFound')
     return new RetentionStorageError('not_found');
-  if (status === 412 || code === 'PreconditionFailed')
+  if (
+    status === 412 ||
+    status === 409 ||
+    code === 'PreconditionFailed' ||
+    code === 'ConditionalRequestConflict'
+  )
     return new RetentionStorageError('precondition_failed');
   if (
     status === 401 ||
@@ -356,17 +361,31 @@ export class S3RetainedEvidenceStorage implements RetainedEvidenceStorage {
 
   async fenceObject(objectKey: string): Promise<{ fenced: true }> {
     validateRetainedKey(objectKey);
+    const isValidTombstone = (head: RetentionObjectHead | null): boolean =>
+      Boolean(
+        head &&
+        head.tombstone &&
+        head.size === 0 &&
+        head.metadata['fcmatch-retention-tombstone'] === '1',
+      );
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      try {
-        await this.client.send(
-          new DeleteObjectCommand({
-            Bucket: this.retentionBucket,
-            Key: objectKey,
-          }),
-        );
-      } catch (error) {
-        const classified = classifyS3Error(error);
-        if (classified.kind !== 'not_found') throw classified;
+      const existing = await this.headObject(objectKey);
+      // Preserva cualquier tombstone válido existente sin borrarlo ni abrir ventanas de carrera.
+      if (isValidTombstone(existing)) {
+        return { fenced: true };
+      }
+      if (existing !== null) {
+        try {
+          await this.client.send(
+            new DeleteObjectCommand({
+              Bucket: this.retentionBucket,
+              Key: objectKey,
+            }),
+          );
+        } catch (error) {
+          const classified = classifyS3Error(error);
+          if (classified.kind !== 'not_found') throw classified;
+        }
       }
       try {
         await this.client.send(
@@ -386,12 +405,7 @@ export class S3RetainedEvidenceStorage implements RetainedEvidenceStorage {
         throw classified;
       }
       const head = await this.headObject(objectKey);
-      if (
-        head &&
-        head.tombstone &&
-        head.size === 0 &&
-        head.metadata['fcmatch-retention-tombstone'] === '1'
-      ) {
+      if (isValidTombstone(head)) {
         return { fenced: true };
       }
       if (!head) continue;

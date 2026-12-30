@@ -1526,6 +1526,10 @@ export type AdminEvidenceAccessResponse = {
      */
     url: string;
     expiresAt: string;
+    /**
+     * Vigencia efectiva entera en segundos otorgada por Backend (aditivo; acota el temporizador del cliente ante desfase de reloj).
+     */
+    ttlSeconds?: number;
 };
 
 export type AdminAccountMeasurePage = {
@@ -7614,7 +7618,7 @@ export type GrantAdminRetainedEvidenceAccessErrors = {
      */
     404: ApiError;
     /**
-     * USERNAME_UNAVAILABLE; no devuelve ni permite consultar conflictos por correo.
+     * Concesión desactivada (`FEATURE_NOT_ENABLED`) o copia no disponible, vencida, en purga o eliminada (`EVIDENCE_UNAVAILABLE`).
      */
     409: ApiError;
     /**

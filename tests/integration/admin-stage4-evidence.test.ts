@@ -64,7 +64,10 @@ import { AdminMeasuresRepository } from '../../src/modules/admin/repository/admi
 import { AdminMeasuresService } from '../../src/modules/admin/service/admin-measures.js';
 import { AdminEvidenceRepository } from '../../src/modules/admin/repository/admin-evidence.js';
 import { AdminEvidenceService } from '../../src/modules/admin/service/admin-evidence.js';
-import { FilePurgeJournal } from '../../src/modules/admin/service/evidence-purge-journal.js';
+import {
+  FilePurgeJournal,
+  derivePurgeJournalSecret,
+} from '../../src/modules/admin/service/evidence-purge-journal.js';
 import {
   RetentionStorageError,
   S3RetainedEvidenceStorage,
@@ -164,6 +167,8 @@ after(async () => {
   if (pool) await pool.end();
   for (const path of createdJournals) {
     await rm(path, { force: true }).catch(() => undefined);
+    await rm(`${path}.checkpoint.json`, { force: true }).catch(() => undefined);
+    await rm(`${path}.lock`, { force: true }).catch(() => undefined);
   }
 });
 
@@ -466,6 +471,7 @@ interface StackOptions {
   faults?: Faults;
   journalPath?: string;
   faultStorage?: boolean;
+  reuseOwner?: boolean;
 }
 
 async function setupStack(options: StackOptions = {}) {
@@ -507,7 +513,10 @@ async function setupStack(options: StackOptions = {}) {
     ADMIN_RETENTION_CONFIG_VERSION: 'synthetic-v1',
   };
   const retention = loadEvidenceRetentionConfig(appConfig, retentionSource);
-  const journal = new FilePurgeJournal(journalPath);
+  const journal = new FilePurgeJournal(journalPath, {
+    checkpointSecret: derivePurgeJournalSecret(adminConfig.recoverySecret),
+    checkpointPath: retention.purgeCheckpointPath,
+  });
   const realRetainedStorage = new S3RetainedEvidenceStorage(appConfig, null);
   const faults = options.faults ?? {};
   const retainedStorage: RetainedEvidenceStorage = options.faultStorage
@@ -588,7 +597,10 @@ async function setupStack(options: StackOptions = {}) {
   );
   invitations.setContentModeration(contentModeration);
   const audit = new AdminAuditService(new AdminAuditRepository(pool));
-  const auditFail = { evidenceAccess: false };
+  const auditFail: {
+    evidenceAccess: boolean;
+    onEvidenceAccess: (() => void) | undefined;
+  } = { evidenceAccess: false, onEvidenceAccess: undefined };
   const originalRecord = audit.record.bind(audit);
   audit.record = async (...args: Parameters<AdminAuditService['record']>) => {
     if (
@@ -597,7 +609,11 @@ async function setupStack(options: StackOptions = {}) {
     ) {
       throw new Error('audit_unavailable');
     }
-    return originalRecord(...args);
+    const recorded = await originalRecord(...args);
+    if (args[1]?.action === 'admin_evidence_access_granted') {
+      auditFail.onEvidenceAccess?.();
+    }
+    return recorded;
   };
   const authService = new AdminAuthService(
     new AdminAuthRepository(pool),
@@ -688,40 +704,43 @@ async function setupStack(options: StackOptions = {}) {
     },
   });
   let manualSecret = '';
-  const provisioned = await authService.provisionOwner({
-    email: 'owner@fcmatch.test',
-    displayName: 'Propietario FCMatch',
-    password: 'OwnerStrongPassword!2026',
-    verifyInitialCode: async (prov) => {
-      manualSecret = prov.manualSecret;
-      const secret = OTPAuth.Secret.fromBase32(prov.manualSecret);
-      return generateTotpCodeForTimestamp(
-        Buffer.from(secret.buffer),
-        nowRef.ms,
-      );
-    },
-  });
-  const totpSecret = Buffer.from(
-    OTPAuth.Secret.fromBase32(manualSecret).buffer,
-  );
-  nowRef.ms += 30_000;
+  let recoveryCodes: readonly string[] = [];
+  let totpSecret: Buffer = Buffer.alloc(0);
   const admin = new AdminClient(app);
-  await admin.csrf();
-  const step1 = await admin.post('/auth/login', {
-    email: 'owner@fcmatch.test',
-    password: 'OwnerStrongPassword!2026',
-  });
-  assert.equal(step1.status, 200);
-  const step2 = await admin.post('/auth/verify-totp', {
-    code: generateTotpCodeForTimestamp(totpSecret, nowRef.ms),
-  });
-  assert.equal(step2.status, 200);
+  if (!options.reuseOwner) {
+    const provisioned = await authService.provisionOwner({
+      email: 'owner@fcmatch.test',
+      displayName: 'Propietario FCMatch',
+      password: 'OwnerStrongPassword!2026',
+      verifyInitialCode: async (prov) => {
+        manualSecret = prov.manualSecret;
+        const secret = OTPAuth.Secret.fromBase32(prov.manualSecret);
+        return generateTotpCodeForTimestamp(
+          Buffer.from(secret.buffer),
+          nowRef.ms,
+        );
+      },
+    });
+    recoveryCodes = provisioned.recoveryCodes;
+    totpSecret = Buffer.from(OTPAuth.Secret.fromBase32(manualSecret).buffer);
+    nowRef.ms += 30_000;
+    await admin.csrf();
+    const step1 = await admin.post('/auth/login', {
+      email: 'owner@fcmatch.test',
+      password: 'OwnerStrongPassword!2026',
+    });
+    assert.equal(step1.status, 200);
+    const step2 = await admin.post('/auth/verify-totp', {
+      code: generateTotpCodeForTimestamp(totpSecret, nowRef.ms),
+    });
+    assert.equal(step2.status, 200);
+  }
   return {
     app,
     admin,
     nowRef,
     totpSecret,
-    recoveryCodes: provisioned.recoveryCodes,
+    recoveryCodes,
     journalPath,
     faults,
     retention,
@@ -962,6 +981,10 @@ async function fastForwardJobs() {
   );
 }
 
+function waitMs(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function reportAndCase(
   actor: { client: PlayerClient },
   targetType: string,
@@ -974,7 +997,7 @@ async function reportAndCase(
 }
 
 test('Etapa 4 CA4-01/02: elegibilidad, copia exacta byte a byte, listado, acceso auditado, TTL efectivo y autorización', async () => {
-  const stack = await setupStack();
+  const stack = await setupStack({ ttlSeconds: 15 });
   const {
     app,
     admin: initialAdmin,
@@ -1235,12 +1258,7 @@ test('Etapa 4 CA4-01/02: elegibilidad, copia exacta byte a byte, listado, acceso
   );
   assert.equal(invalidUuid.status, 422);
 
-  // TTL acotado por retención (~15 s); los demás límites se verifican en la prueba unitaria determinista.
-  await pool.query(
-    `UPDATE fcmatch.admin_retained_evidences SET expires_at = clock_timestamp() + interval '15 seconds'
-     WHERE id = $1::uuid`,
-    [avatarEvidence.id],
-  );
+  // TTL acotado por retención (15 s configurados al crear la copia); los demás límites se verifican en la prueba unitaria determinista.
   const retentionLimited = await admin.post(accessPath);
   assert.equal(retentionLimited.status, 200);
   const retentionRemaining =
@@ -1250,11 +1268,19 @@ test('Etapa 4 CA4-01/02: elegibilidad, copia exacta byte a byte, listado, acceso
     `TTL retención ${retentionRemaining}`,
   );
   assert.ok(retentionRemaining > 0);
+  assert.ok(
+    Number.isInteger(retentionLimited.body.ttlSeconds) &&
+      retentionLimited.body.ttlSeconds >= 1 &&
+      retentionLimited.body.ttlSeconds <= 15,
+  );
 
   // Concesión real con URL firmada solo GET y descarga exacta de bytes.
   const granted = await admin.post(accessPath);
   assert.equal(granted.status, 200, JSON.stringify(granted.body));
-  assert.equal(Object.keys(granted.body).sort().join(','), 'expiresAt,url');
+  assert.equal(
+    Object.keys(granted.body).sort().join(','),
+    'expiresAt,ttlSeconds,url',
+  );
   assert.match(granted.body.url, /X-Amz-Signature=/);
   const url = new URL(granted.body.url);
   assert.equal(url.searchParams.get('X-Amz-SignedHeaders'), 'host');
@@ -1291,18 +1317,31 @@ test('Etapa 4 CA4-01/02: elegibilidad, copia exacta byte a byte, listado, acceso
   assert.equal(auditFailed.body.url, undefined);
   stack.auditFail.evidenceAccess = false;
 
-  // Vencimiento exacto: a partir de expires_at se deniega acceso incluso sin purga.
-  await pool.query(
-    `UPDATE fcmatch.admin_retained_evidences SET expires_at = created_at + interval '1 microsecond'
-     WHERE id = $1::uuid`,
-    [avatarEvidence.id],
+  // Vencimiento exacto: a partir de expires_at se deniega acceso incluso sin purga (con TTL sintético de 1 s).
+  const shortExpireStack = await setupStack({
+    ttlSeconds: 1,
+    reuseOwner: true,
+  });
+  const shortHome = await seedPlayer(shortExpireStack.app, 'ShortExpHome04');
+  const shortOwner = await seedPlayer(shortExpireStack.app, 'ShortExpOwn04');
+  await seedAvatarObject(shortOwner, webpAlt);
+  const shortCase = await reportAndCase(
+    shortHome,
+    'avatar',
+    shortOwner.publicId,
   );
-  const expired = await admin.post(accessPath);
+  await shortExpireStack.evidenceService.processDue();
+  const shortListBefore = await admin.get(
+    `/reports/${shortCase.caseId}/evidences`,
+  );
+  const shortEvId = shortListBefore.body.items[0].id as string;
+  await waitMs(1_150);
+  const expired = await admin.post(
+    `/reports/${shortCase.caseId}/evidences/${shortEvId}/access`,
+  );
   assert.equal(expired.status, 409);
   assert.equal(expired.body.error.code, 'EVIDENCE_UNAVAILABLE');
-  const expiredList = await admin.get(
-    `/reports/${avatarCase.caseId}/evidences`,
-  );
+  const expiredList = await admin.get(`/reports/${shortCase.caseId}/evidences`);
   assert.equal(expiredList.body.items[0].state, 'purge_pending');
   assert.equal(expiredList.body.items[0].canAccess, false);
 
@@ -1376,6 +1415,7 @@ test('Etapa 4 CA4-04: arranque apagado, apagado con purga pendiente, ejecución 
   const stack = await setupStack({
     capture: true,
     access: false,
+    ttlSeconds: 2,
     faults: { failReadSource: 'transient' },
     faultStorage: true,
   });
@@ -1446,10 +1486,7 @@ test('Etapa 4 CA4-04: arranque apagado, apagado con purga pendiente, ejecución 
     stack.retainedStorage,
     stack.journal,
   );
-  await pool.query(
-    `UPDATE fcmatch.admin_retained_evidences SET expires_at = created_at + interval '1 microsecond' WHERE case_id = $1::uuid`,
-    [pendingCase.caseId],
-  );
+  await waitMs(2_150);
   await disabledService.processDue();
   const purged = await pool.query(
     'SELECT status, reason, source_key AS "sourceKey", purged_at AS "purgedAt" FROM fcmatch.admin_retained_evidences WHERE case_id = $1::uuid',
@@ -1745,7 +1782,24 @@ test('Etapa 4 CA4-03: concurrencia, timeout antes/después de escribir, bytes al
   assert.equal(latePublish, false);
 
   // Purga: primero falla el fence (no se marca purged), luego aparece escritura tardía,
-  // se borra y se demuestra control con tombstone condicional.
+  // se borra y se demuestra control con tombstone condicional (con TTL sintético de 1 s).
+  const shortPurgeStack = await setupStack({
+    capture: true,
+    access: true,
+    ttlSeconds: 1,
+    faults: {},
+    faultStorage: true,
+    reuseOwner: true,
+  });
+  const purgeHome = await seedPlayer(shortPurgeStack.app, 'PurgeRaceH04');
+  const purgeOwner = await seedPlayer(shortPurgeStack.app, 'PurgeRaceO04');
+  await seedAvatarObject(purgeOwner, webpAlt);
+  const purgeCase = await reportAndCase(
+    purgeHome,
+    'avatar',
+    purgeOwner.publicId,
+  );
+  await shortPurgeStack.evidenceService.processDue();
   const purgeEvidence = await pool.query<{
     id: string;
     attemptId: string;
@@ -1755,29 +1809,26 @@ test('Etapa 4 CA4-03: concurrencia, timeout antes/después de escribir, bytes al
      FROM fcmatch.admin_retained_evidences e
      JOIN fcmatch.admin_evidence_storage_attempts a ON a.id = e.active_attempt_id
      WHERE e.case_id = $1::uuid`,
-    [raceCase.caseId],
+    [purgeCase.caseId],
   );
   const purgeRow = purgeEvidence.rows[0]!;
-  const listForAccess = `/reports/${raceCase.caseId}/evidences/${purgeRow.id}/access`;
-  await pool.query(
-    `UPDATE fcmatch.admin_retained_evidences SET expires_at = created_at + interval '1 microsecond' WHERE id = $1::uuid`,
-    [purgeRow.id],
-  );
-  const expiredAccess = await admin.post(listForAccess);
+  const listForAccess = `/reports/${purgeCase.caseId}/evidences/${purgeRow.id}/access`;
+  await waitMs(1_150);
+  const expiredAccess = await stack.admin.post(listForAccess);
   assert.equal(expiredAccess.status, 409);
   // Ausencia aparente seguida de escritura tardía: el primer fence falla y deja
   // bytes materializados; la evidencia no puede marcarse purgada.
   await s3Delete(purgeRow.key);
   let injected = false;
-  stack.faults.failFence = 1;
-  stack.faults.lateWriteOnFenceFailure = async (key) => {
+  shortPurgeStack.faults.failFence = 1;
+  shortPurgeStack.faults.lateWriteOnFenceFailure = async (key) => {
     if (key === purgeRow.key && !injected) {
       injected = true;
       await s3Put(key, webpAlt, 'image/webp', false);
     }
   };
-  await evidenceService.processDue();
-  delete stack.faults.lateWriteOnFenceFailure;
+  await shortPurgeStack.evidenceService.processDue();
+  delete shortPurgeStack.faults.lateWriteOnFenceFailure;
   const stillPending = await pool.query(
     'SELECT status, purged_at AS "purgedAt" FROM fcmatch.admin_retained_evidences WHERE id = $1::uuid',
     [purgeRow.id],
@@ -1786,7 +1837,7 @@ test('Etapa 4 CA4-03: concurrencia, timeout antes/después de escribir, bytes al
   assert.equal(stillPending.rows[0]!.purgedAt, null);
   assert.equal((await s3Head(purgeRow.key))?.ContentLength, webpAlt.length);
   await fastForwardJobs();
-  await evidenceService.processDue();
+  await shortPurgeStack.evidenceService.processDue();
   const purged = await pool.query(
     'SELECT status, purged_at AS "purgedAt", source_key AS "sourceKey" FROM fcmatch.admin_retained_evidences WHERE id = $1::uuid',
     [purgeRow.id],
@@ -1799,7 +1850,7 @@ test('Etapa 4 CA4-03: concurrencia, timeout antes/después de escribir, bytes al
   assert.equal(fencedHead?.Metadata?.['fcmatch-retention-tombstone'], '1');
   await assert.rejects(
     () =>
-      stack.retainedStorage.putFencedCopy(
+      shortPurgeStack.retainedStorage.putFencedCopy(
         purgeRow.key,
         webpAlt,
         'image/webp',
@@ -1820,11 +1871,14 @@ test('Etapa 4 CA4-03: concurrencia, timeout antes/después de escribir, bytes al
   assert.ok(
     (purgeMarks.rows.find((r) => r.markType === 'attempt')?.count ?? 0) >= 1,
   );
-  const deniedAfterPurge = await admin.post(listForAccess);
+  const deniedAfterPurge = await stack.admin.post(listForAccess);
   assert.equal(deniedAfterPurge.status, 409);
-  const purgedList = await admin.get(`/reports/${raceCase.caseId}/evidences`);
+  const purgedList = await stack.admin.get(
+    `/reports/${purgeCase.caseId}/evidences`,
+  );
   assert.equal(purgedList.body.items[0].state, 'purged');
   assert.equal(purgedList.body.items[0].canAccess, false);
+  void raceCase;
 
   // Origen desaparecido o cambiado antes de copiar: not_retained sin reconstrucción.
   const missingOwner = await seedPlayer(app, 'Missing04');
@@ -1860,35 +1914,39 @@ test('Etapa 4 CA4-03: concurrencia, timeout antes/después de escribir, bytes al
   assert.equal(changedRow.rows[0]!.reason, 'source_changed');
 
   // Purga no controlable permanece en purge_pending y bloquea acceso.
-  const neverOwner = await seedPlayer(app, 'NeverFence04');
+  const neverOwner = await seedPlayer(shortPurgeStack.app, 'NeverFence04');
   await seedAvatarObject(neverOwner, webpAlt);
-  const neverCase = await reportAndCase(home, 'avatar', neverOwner.publicId);
-  await evidenceService.processDue();
+  const neverCase = await reportAndCase(
+    purgeHome,
+    'avatar',
+    neverOwner.publicId,
+  );
+  await shortPurgeStack.evidenceService.processDue();
   const neverRow = await pool.query<{ id: string }>(
     'SELECT id FROM fcmatch.admin_retained_evidences WHERE case_id = $1::uuid',
     [neverCase.caseId],
   );
-  await pool.query(
-    `UPDATE fcmatch.admin_retained_evidences SET expires_at = created_at + interval '1 microsecond' WHERE id = $1::uuid`,
-    [neverRow.rows[0]!.id],
-  );
-  stack.faults.neverFence = true;
-  await evidenceService.processDue();
-  stack.faults.neverFence = false;
+  await waitMs(1_150);
+  shortPurgeStack.faults.neverFence = true;
+  await shortPurgeStack.evidenceService.processDue();
+  shortPurgeStack.faults.neverFence = false;
   const neverState = await pool.query(
     'SELECT status, purged_at AS "purgedAt" FROM fcmatch.admin_retained_evidences WHERE id = $1::uuid',
     [neverRow.rows[0]!.id],
   );
   assert.equal(neverState.rows[0]!.status, 'purge_pending');
   assert.equal(neverState.rows[0]!.purgedAt, null);
-  const neverList = await admin.get(`/reports/${neverCase.caseId}/evidences`);
+  const neverList = await stack.admin.get(
+    `/reports/${neverCase.caseId}/evidences`,
+  );
   assert.equal(neverList.body.items[0].state, 'purge_pending');
   assert.equal(neverList.body.items[0].canAccess, false);
+  void admin;
   void png;
 });
 
 test('Etapa 4 CA4-04: simulacro de restauración con registro externo, ausencia verificada y fail-closed si falta o es incompleto', async () => {
-  const stack = await setupStack();
+  const stack = await setupStack({ ttlSeconds: 2 });
   const {
     app,
     admin,
@@ -1937,11 +1995,8 @@ test('Etapa 4 CA4-04: simulacro de restauración con registro externo, ausencia 
   const copyBytes = await s3GetBytes(copyKey);
   assert.deepEqual(copyBytes, webpAlt);
 
-  // Purga verificada.
-  await pool.query(
-    `UPDATE fcmatch.admin_retained_evidences SET expires_at = created_at + interval '1 microsecond' WHERE id = $1::uuid`,
-    [evidenceRow.id],
-  );
+  // Purga verificada (espera vencimiento natural de 2 s sin mutar expires_at).
+  await waitMs(2_150);
   await evidenceService.processDue();
   const purged = await pool.query(
     'SELECT status FROM fcmatch.admin_retained_evidences WHERE id = $1::uuid',
@@ -1951,7 +2006,12 @@ test('Etapa 4 CA4-04: simulacro de restauración con registro externo, ausencia 
   assert.equal((await s3Head(copyKey))?.ContentLength, 0);
   const journalRead = await journal.readAll();
   assert.equal(journalRead.ok, true);
+  let anchor!: { minSeq: number; headHash: string };
   if (journalRead.ok) {
+    anchor = {
+      minSeq: journalRead.headSeq,
+      headHash: journalRead.headHash,
+    };
     assert.ok(
       journalRead.entries.some(
         (e) =>
@@ -2076,7 +2136,7 @@ test('Etapa 4 CA4-04: simulacro de restauración con registro externo, ausencia 
     retainedStorage,
     journal,
   );
-  const recovered = await recovery.reconcileAfterRestore();
+  const recovered = await recovery.reconcileAfterRestore(anchor);
   assert.equal(recovered.ok, true);
   assert.equal(recovered.appliedEvidence, 1);
   assert.ok(recovered.fencedKeys >= 1);
@@ -2135,7 +2195,10 @@ test('Etapa 4 CA4-04: simulacro de restauración con registro externo, ausencia 
     stack2.retainedStorage,
     stack2.journal,
   );
-  const failed = await recovery2.reconcileAfterRestore();
+  const failed = await recovery2.reconcileAfterRestore({
+    minSeq: 1,
+    headHash: 'a'.repeat(64),
+  });
   assert.equal(failed.ok, false);
   assert.equal(failed.accessClosed, true);
   assert.equal(failed.reason, 'truncated');
@@ -2162,8 +2225,14 @@ test('Etapa 4: independencia entre expedientes del mismo objeto, copia perdida f
   const owner = await seedPlayer(app, 'IndepOwner04');
   await seedAvatarObject(owner, webpAlt);
 
-  // Dos expedientes para los mismos bytes: destinos distintos y purga independiente.
-  const caseOne = await reportAndCase(home, 'avatar', owner.publicId);
+  // Dos expedientes para los mismos bytes: destinos distintos y purga independiente (TTL 1 s vs 45 s).
+  const shortOne = await setupStack({ ttlSeconds: 1, reuseOwner: true });
+  const caseOne = await reportAndCase(
+    await seedPlayer(shortOne.app, 'IndepShortH04'),
+    'avatar',
+    owner.publicId,
+  );
+  await shortOne.evidenceService.processDue();
   const caseTwo = await reportAndCase(away, 'avatar', owner.publicId);
   await evidenceService.processDue();
   const rows = await pool.query<{
@@ -2185,11 +2254,8 @@ test('Etapa 4: independencia entre expedientes del mismo objeto, copia perdida f
   assert.notEqual(rowOne.attemptKey, rowTwo.attemptKey);
   assert.deepEqual(await s3GetBytes(rowOne.attemptKey), webpAlt);
   assert.deepEqual(await s3GetBytes(rowTwo.attemptKey), webpAlt);
-  await pool.query(
-    `UPDATE fcmatch.admin_retained_evidences SET expires_at = created_at + interval '1 microsecond' WHERE id = $1::uuid`,
-    [rowOne.id],
-  );
-  await evidenceService.processDue();
+  await waitMs(1_150);
+  await shortOne.evidenceService.processDue();
   const afterFirstPurge = await pool.query(
     'SELECT id, status FROM fcmatch.admin_retained_evidences WHERE case_id IN ($1::uuid,$2::uuid) ORDER BY case_id',
     [caseOne.caseId, caseTwo.caseId],
@@ -2582,4 +2648,368 @@ test('Etapa 4: constraints, migración repetible, fixture legado y EXPLAIN con v
     );
   }
   assert.doesNotThrow(() => JSON.stringify(dueJobsPlan.plan));
+
+  // Segunda ejecución real de migraciones up: idempotente (0 pendientes).
+  const repeatedMigrations = await runner({
+    databaseUrl,
+    dir: 'migrations',
+    direction: 'up',
+    migrationsTable: 'schema_migrations',
+    advisoryLockMode: 'wait',
+    singleTransaction: true,
+    checkOrder: true,
+    log: () => {},
+  });
+  assert.equal(repeatedMigrations.length, 0);
+});
+
+test('Etapa 4 AUD4-01..AUD4-12: regresiones deterministas de auditoría técnica y seguridad', async () => {
+  const stack = await setupStack({ ttlSeconds: 45 });
+  const {
+    app,
+    admin,
+    evidenceService,
+    evidenceRepo,
+    retainedStorage,
+    journal,
+  } = stack;
+  const home = await seedPlayer(app, 'Aud4Home01');
+  const ownerA = await seedPlayer(app, 'Aud4OwnA01');
+  const ownerB = await seedPlayer(app, 'Aud4OwnB01');
+  await seedAvatarObject(ownerA, webpAlt);
+  await seedAvatarObject(ownerB, webpAlt);
+
+  const caseA = await reportAndCase(home, 'avatar', ownerA.publicId);
+  const caseB = await reportAndCase(home, 'avatar', ownerB.publicId);
+  await evidenceService.processDue();
+
+  const evA = (await evidenceRepo.transaction((c) =>
+    evidenceRepo.findEvidenceByCaseId(c, caseA.caseId),
+  ))!;
+  const evB = (await evidenceRepo.transaction((c) =>
+    evidenceRepo.findEvidenceByCaseId(c, caseB.caseId),
+  ))!;
+  assert.equal(evA.status, 'available');
+  assert.equal(evB.status, 'available');
+  const attA = (
+    await evidenceRepo.transaction((c) => evidenceRepo.listAttempts(c, evA.id))
+  )[0]!;
+  const attB = (
+    await evidenceRepo.transaction((c) => evidenceRepo.listAttempts(c, evB.id))
+  )[0]!;
+
+  // AUD4-10: expires_at es inmutable (23514) y active_attempt_id compuesto rechaza intento ajeno (23503).
+  await assert.rejects(
+    () =>
+      pool.query(
+        `UPDATE fcmatch.admin_retained_evidences SET expires_at = expires_at + interval '10 seconds' WHERE id = $1::uuid`,
+        [evA.id],
+      ),
+    (err: unknown) => (err as { code?: string }).code === '23514',
+  );
+  await assert.rejects(
+    () =>
+      pool.query(
+        `UPDATE fcmatch.admin_retained_evidences SET active_attempt_id = $2::uuid WHERE id = $1::uuid`,
+        [evA.id, attB.id],
+      ),
+    (err: unknown) => (err as { code?: string }).code === '23503',
+  );
+
+  // AUD4-02: imposible insertar nuevo intento fuera de pending (23514) o cerrar purged con intento sin cercar (23514).
+  await assert.rejects(
+    () =>
+      pool.query(
+        `INSERT INTO fcmatch.admin_evidence_storage_attempts (evidence_id, generation, store, object_key)
+         VALUES ($1::uuid, 9, 'retention', $2)`,
+        [evA.id, `admin-retained/${'f'.repeat(64)}`],
+      ),
+    (err: unknown) => (err as { code?: string }).code === '23514',
+  );
+
+  // AUD4-04: tombstone en S3 jamás se confunde con evidencia disponible + URL residual tras tombstone devuelve 0 bytes.
+  const grantedB = await admin.post(
+    `/reports/${caseB.caseId}/evidences/${evB.id}/access`,
+  );
+  assert.equal(grantedB.status, 200);
+  await retainedStorage.fenceObject(attB.objectKey);
+  const residualAfterTombstone = await fetch(grantedB.body.url);
+  assert.equal(residualAfterTombstone.status, 200);
+  assert.equal((await residualAfterTombstone.arrayBuffer()).byteLength, 0);
+  const accessOnTombstone = await admin.post(
+    `/reports/${caseB.caseId}/evidences/${evB.id}/access`,
+  );
+  assert.equal(accessOnTombstone.status, 409);
+  assert.equal(accessOnTombstone.body.error.code, 'EVIDENCE_UNAVAILABLE');
+  const evBAfterTombstone = (await evidenceRepo.transaction((c) =>
+    evidenceRepo.findEvidenceById(c, evB.id),
+  ))!;
+  assert.equal(evBAfterTombstone.status, 'purge_pending');
+
+  // AUD4-02: con intento attB aún sin marcar fenced en BD, finalizeEvidencePurgeInTx y SQL directo rechazan purged.
+  const prematureFinalize = await evidenceRepo.transaction((c) =>
+    evidenceRepo.finalizeEvidencePurgeInTx(c, {
+      evidenceId: evB.id,
+      attemptId: attB.id,
+      reason: 'copy_missing_outside',
+    }),
+  );
+  assert.equal(prematureFinalize.purged, false);
+  await assert.rejects(
+    () =>
+      pool.query(
+        `UPDATE fcmatch.admin_retained_evidences
+         SET status = 'purged', purged_at = clock_timestamp(), source_key = NULL
+         WHERE id = $1::uuid`,
+        [evB.id],
+      ),
+    (err: unknown) => (err as { code?: string }).code === '23514',
+  );
+
+  // AUD4-05: re-reclamar clave borrada en admin_storage_delete_claims es idempotente (0 error 23514)
+  // y un intento fenced no puede ser reactivado ni modificado por markAttemptSent ni SQL (23514).
+  const claimKey = `avatars/${randomBytes(16).toString('hex')}.webp`;
+  const firstClaim = await evidenceRepo.claimForDelete(claimKey);
+  await evidenceRepo.markDeleted(claimKey, firstClaim.token);
+  await waitMs(10);
+  const secondClaim = await evidenceRepo.claimForDelete(claimKey);
+  assert.equal(secondClaim.token, firstClaim.token);
+  await evidenceRepo.transaction((c) =>
+    evidenceRepo.markAttemptFenced(c, attB.id),
+  );
+  await evidenceRepo.transaction((c) =>
+    evidenceRepo.markAttemptSent(c, attB.id),
+  );
+  await assert.rejects(
+    () =>
+      pool.query(
+        `UPDATE fcmatch.admin_evidence_storage_attempts
+         SET deletion_state = 'pending', deleted_at = NULL
+         WHERE id = $1::uuid`,
+        [attB.id],
+      ),
+    (err: unknown) => (err as { code?: string }).code === '23514',
+  );
+
+  // AUD4-03: worker obsoleto (gen=1 vencido) en markNotRetained NO puede destruir una captura propiedad de gen=2,
+  // y prepareAttemptSend vs publishAvailable no generan deadlock 40P01.
+  const ownerStale = await seedPlayer(app, 'Aud4Stale01');
+  await seedAvatarObject(ownerStale, webpAlt);
+  const caseStale = await reportAndCase(home, 'avatar', ownerStale.publicId);
+  const evStale = (await evidenceRepo.transaction((c) =>
+    evidenceRepo.findEvidenceByCaseId(c, caseStale.caseId),
+  ))!;
+  const gen1List = await evidenceRepo.claimDueJobs('copy', 20, 1);
+  const jobGen1 = gen1List.find((j) => j.evidenceId === evStale.id)!;
+  assert.equal(jobGen1.generation, 1);
+  await pool.query(
+    `UPDATE fcmatch.admin_evidence_jobs SET lease_until = clock_timestamp() - interval '5 seconds' WHERE id = $1::uuid`,
+    [jobGen1.id],
+  );
+  const gen2List = await evidenceRepo.claimDueJobs('copy', 20, 60);
+  const jobGen2 = gen2List.find((j) => j.evidenceId === evStale.id)!;
+  assert.equal(jobGen2.generation, 2);
+  const staleResult = await evidenceRepo.markNotRetained({
+    evidenceId: evStale.id,
+    jobId: jobGen1.id,
+    generation: jobGen1.generation,
+    reason: 'source_missing',
+  });
+  assert.equal(staleResult, false);
+  const evStaleAfter = (await evidenceRepo.transaction((c) =>
+    evidenceRepo.findEvidenceById(c, evStale.id),
+  ))!;
+  assert.equal(evStaleAfter.status, 'pending');
+  const reservedStale = await evidenceRepo.reserveAttemptForJob({
+    evidenceId: evStale.id,
+    sourceStore: evStale.sourceStore,
+    sourceKey: evStale.sourceKey!,
+    jobId: jobGen2.id,
+    generation: jobGen2.generation,
+    objectKey: `admin-retained/${randomBytes(32).toString('hex')}`,
+  });
+  assert.ok(reservedStale);
+  const shaAlt = createHash('sha256').update(webpAlt).digest('hex');
+  await Promise.all([
+    evidenceRepo.prepareAttemptSend({
+      jobId: jobGen2.id,
+      generation: jobGen2.generation,
+      evidenceId: evStale.id,
+      attemptId: reservedStale.id,
+      sourceStore: evStale.sourceStore,
+      sourceKey: evStale.sourceKey!,
+      sha256: shaAlt,
+      contentType: 'image/webp',
+      sizeBytes: webpAlt.length,
+      leaseSeconds: 60,
+    }),
+    evidenceRepo.publishAvailable({
+      evidenceId: evStale.id,
+      attemptId: reservedStale.id,
+      jobId: jobGen2.id,
+      generation: jobGen2.generation,
+      sha256: shaAlt,
+      contentType: 'image/webp',
+      sizeBytes: webpAlt.length,
+      captureEnabled: true,
+      configAllowed: true,
+    }),
+  ]);
+
+  // AUD4-06: revalidación post-auditoría impide entregar URL ya vencida + rate limit dedicado devuelve 429 con Retry-After.
+  stack.auditFail.onEvidenceAccess = () => {
+    stack.nowRef.ms += 120_000;
+  };
+  const postAuditExpired = await admin.post(
+    `/reports/${caseA.caseId}/evidences/${evA.id}/access`,
+  );
+  stack.auditFail.onEvidenceAccess = undefined;
+  stack.nowRef.ms -= 120_000;
+  assert.equal(postAuditExpired.status, 409);
+  assert.equal(postAuditExpired.body.error.code, 'EVIDENCE_UNAVAILABLE');
+  assert.equal(postAuditExpired.body.url, undefined);
+
+  let hit429 = false;
+  let retryAfter = '';
+  for (let i = 0; i < 35; i += 1) {
+    const res = await admin.post(
+      `/reports/${caseA.caseId}/evidences/${evA.id}/access`,
+    );
+    if (res.status === 429) {
+      hit429 = true;
+      retryAfter = String(res.headers['retry-after'] ?? '');
+      assert.equal(res.body.error.code, 'RATE_LIMITED');
+      break;
+    }
+  }
+  assert.equal(hit429, true, 'Debe aplicarse rate limit dedicado en /access');
+  assert.match(retryAfter, /^\d+$/);
+
+  // AUD4-01: restauración fail-closed ante ausencia de anclaje, truncamiento de cola,
+  // journal truncado + checkpoint obsoleto, archivo vacío y journal detrás de la BD.
+  await journal.append({
+    type: 'attempt_fenced',
+    evidenceId: evA.id,
+    attemptId: attA.id,
+    store: 'retention',
+    objectKey: attA.objectKey,
+    reason: 'retention_expired',
+    recordedAt: new Date().toISOString(),
+  });
+  const e2Entry = await journal.append({
+    type: 'evidence_purged',
+    evidenceId: evA.id,
+    caseId: caseA.caseId,
+    reason: 'retention_expired',
+    purgedAt: new Date().toISOString(),
+    recordedAt: new Date().toISOString(),
+  });
+  const cpAt2 = await (
+    await import('node:fs/promises')
+  ).readFile(journal.checkpointPath, 'utf8');
+  await journal.append({
+    type: 'attempt_fenced',
+    evidenceId: evB.id,
+    attemptId: attB.id,
+    store: 'retention',
+    objectKey: attB.objectKey,
+    reason: 'retention_expired',
+    recordedAt: new Date().toISOString(),
+  });
+  const e4Entry = await journal.append({
+    type: 'evidence_purged',
+    evidenceId: evB.id,
+    caseId: caseB.caseId,
+    reason: 'retention_expired',
+    purgedAt: new Date().toISOString(),
+    recordedAt: new Date().toISOString(),
+  });
+  const { readFile: readFs } = await import('node:fs/promises');
+  const fullJournalRaw = await readFs(stack.journalPath, 'utf8');
+  const fullCpRaw = await readFs(journal.checkpointPath, 'utf8');
+  const disabledRecovery = new AdminEvidenceService(
+    evidenceRepo,
+    stack.authService,
+    stack.audit,
+    stack.adminConfig,
+    loadEvidenceRetentionConfig(
+      { ...base, NODE_ENV: 'test' },
+      {
+        ADMIN_RETENTION_CAPTURE_ENABLED: 'false',
+        ADMIN_RETENTION_ACCESS_ENABLED: 'false',
+        ADMIN_RETENTION_TTL_SECONDS: '45',
+        ADMIN_RETENTION_JOURNAL_PATH: stack.journalPath,
+      },
+    ),
+    retainedStorage,
+    journal,
+  );
+
+  // a) Sin anclaje esperado -> anchor_required + fail-closed.
+  const noAnchor = await disabledRecovery.reconcileAfterRestore();
+  assert.equal(noAnchor.ok, false);
+  assert.equal(noAnchor.reason, 'anchor_required');
+  assert.equal(noAnchor.accessClosed, true);
+
+  // b) Truncamiento limpio de cola (solo 2 líneas, checkpoint en 4) -> truncated_against_checkpoint.
+  const truncated2Lines = `${fullJournalRaw.trimEnd().split('\n').slice(0, 2).join('\n')}\n`;
+  await writeFile(stack.journalPath, truncated2Lines, 'utf8');
+  const tailTrunc = await disabledRecovery.reconcileAfterRestore({
+    minSeq: e4Entry.seq,
+    headHash: e4Entry.hash,
+  });
+  assert.equal(tailTrunc.ok, false);
+  assert.equal(tailTrunc.reason, 'truncated_against_checkpoint');
+  assert.equal(tailTrunc.accessClosed, true);
+
+  // c) Journal truncado JUNTO CON checkpoint obsoleto (seq=2 vs anclaje seq=4) -> checkpoint_obsolete.
+  await writeFile(journal.checkpointPath, cpAt2, 'utf8');
+  const obsoletePair = await disabledRecovery.reconcileAfterRestore({
+    minSeq: e4Entry.seq,
+    headHash: e4Entry.hash,
+  });
+  assert.equal(obsoletePair.ok, false);
+  assert.equal(obsoletePair.reason, 'checkpoint_obsolete');
+  assert.equal(obsoletePair.accessClosed, true);
+
+  // d) Archivo vacío (0 bytes) -> empty + fail-closed.
+  await writeFile(stack.journalPath, '', 'utf8');
+  const emptyFile = await disabledRecovery.reconcileAfterRestore({
+    minSeq: e4Entry.seq,
+    headHash: e4Entry.hash,
+  });
+  assert.equal(emptyFile.ok, false);
+  assert.equal(emptyFile.reason, 'empty');
+  assert.equal(emptyFile.accessClosed, true);
+
+  // e) Journal+checkpoint en seq=2 cuando la BD ya contiene marca de purga de evB -> journal_behind_db.
+  await writeFile(stack.journalPath, truncated2Lines, 'utf8');
+  await writeFile(journal.checkpointPath, cpAt2, 'utf8');
+  await evidenceRepo.transaction((c) =>
+    evidenceRepo.recordPurgeMarkInTx(c, {
+      evidenceId: evB.id,
+      attemptId: attB.id,
+      store: 'retention',
+      markType: 'attempt',
+      objectKey: attB.objectKey,
+      reason: 'retention_expired',
+    }),
+  );
+  const behindDb = await disabledRecovery.reconcileAfterRestore({
+    minSeq: e2Entry.seq,
+    headHash: e2Entry.hash,
+  });
+  assert.equal(behindDb.ok, false);
+  assert.equal(behindDb.reason, 'journal_behind_db');
+  assert.equal(behindDb.accessClosed, true);
+
+  // Restaurar journal completo y confirmar limpieza final con anclaje real.
+  await writeFile(stack.journalPath, fullJournalRaw, 'utf8');
+  await writeFile(journal.checkpointPath, fullCpRaw, 'utf8');
+  const finalRecover = await disabledRecovery.reconcileAfterRestore({
+    minSeq: e4Entry.seq,
+    headHash: e4Entry.hash,
+  });
+  assert.equal(finalRecover.ok, true);
+  assert.equal(finalRecover.accessClosed, false);
 });

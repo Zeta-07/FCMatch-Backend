@@ -445,6 +445,52 @@ export class AdminEvidenceRepository implements DeletionCoordinator {
     return { rows: rows.rows, total };
   }
 
+  async isAccessRowFreshInTx(
+    client: PoolClient,
+    caseId: string,
+    evidenceId: string,
+  ): Promise<boolean> {
+    const fresh = await client.query<{ ok: boolean }>(
+      `SELECT (
+         e.status = 'available'
+         AND e.expires_at > clock_timestamp()
+         AND e.case_id = $2::uuid
+         AND a.reconcile_state = 'verified'
+         AND a.send_state IN ('sent', 'ambiguous')
+         AND a.deletion_state <> 'fenced'
+         AND a.verified_at IS NOT NULL
+       ) AS ok
+       FROM fcmatch.admin_retained_evidences e
+       LEFT JOIN fcmatch.admin_evidence_storage_attempts a
+         ON a.id = e.active_attempt_id AND a.evidence_id = e.id
+       WHERE e.id = $1::uuid`,
+      [evidenceId, caseId],
+    );
+    return Boolean(fresh.rows[0]?.ok);
+  }
+
+  async hasRemainingValidityInTx(
+    client: PoolClient,
+    expiresAtIso: string,
+  ): Promise<boolean> {
+    const res = await client.query<{ ok: boolean }>(
+      `SELECT ($1::timestamptz > clock_timestamp()) AS ok`,
+      [expiresAtIso],
+    );
+    return Boolean(res.rows[0]?.ok);
+  }
+
+  async isTimestampExpiredInTx(
+    client: PoolClient,
+    timestampIso: string,
+  ): Promise<boolean> {
+    const res = await client.query<{ expired: boolean }>(
+      `SELECT ($1::timestamptz <= clock_timestamp()) AS expired`,
+      [timestampIso],
+    );
+    return Boolean(res.rows[0]?.expired);
+  }
+
   async findAccessRow(
     client: PoolClient,
     caseId: string,
@@ -680,6 +726,79 @@ export class AdminEvidenceRepository implements DeletionCoordinator {
     return res.rows;
   }
 
+  async listAttemptsForEvidences(
+    client: PoolClient,
+    evidenceIds: readonly string[],
+  ): Promise<EvidenceStorageAttemptRow[]> {
+    if (evidenceIds.length === 0) return [];
+    const res = await client.query<EvidenceStorageAttemptRow>(
+      `SELECT ${ATTEMPT_COLUMNS}
+       FROM fcmatch.admin_evidence_storage_attempts a
+       WHERE a.evidence_id = ANY($1::uuid[])
+       ORDER BY a.evidence_id ASC, a.reserved_at ASC, a.id ASC`,
+      [[...evidenceIds]],
+    );
+    return res.rows;
+  }
+
+  async reserveAttemptForJob(input: {
+    readonly evidenceId: string;
+    readonly sourceStore: string;
+    readonly sourceKey: string;
+    readonly jobId: string;
+    readonly generation: number;
+    readonly objectKey: string;
+  }): Promise<EvidenceStorageAttemptRow | null> {
+    return this.transaction(async (client) => {
+      // Orden canónico global: evidence -> job.
+      const current = await this.lockEvidence(client, input.evidenceId);
+      if (!current || current.status !== 'pending') return null;
+      const jobRow = await this.lockJob(client, input.jobId);
+      if (
+        !jobRow ||
+        jobRow.status !== 'running' ||
+        jobRow.generation !== input.generation
+      ) {
+        return null;
+      }
+      const live = await client.query<{
+        ok: boolean;
+        unclaimed: boolean;
+        leased: boolean;
+      }>(
+        `SELECT
+           (e.expires_at > clock_timestamp() AND e.status = 'pending') AS ok,
+           NOT EXISTS (
+             SELECT 1 FROM fcmatch.admin_storage_delete_claims c
+             WHERE c.store = $2 AND c.object_key = $3
+           ) AS unclaimed,
+           EXISTS (
+             SELECT 1 FROM fcmatch.admin_evidence_jobs j
+             WHERE j.id = $4::uuid AND j.status = 'running'
+               AND j.generation = $5 AND j.lease_until > clock_timestamp()
+           ) AS leased
+         FROM fcmatch.admin_retained_evidences e
+         WHERE e.id = $1::uuid`,
+        [
+          input.evidenceId,
+          input.sourceStore,
+          input.sourceKey,
+          input.jobId,
+          input.generation,
+        ],
+      );
+      const state = live.rows[0];
+      if (!state || !state.ok || !state.unclaimed || !state.leased) return null;
+      const attempt = await this.createAttemptInTx(client, {
+        evidenceId: input.evidenceId,
+        generation: input.generation,
+        objectKey: input.objectKey,
+      });
+      await this.attachAttemptToJobInTx(client, input.jobId, attempt.id);
+      return attempt;
+    });
+  }
+
   async prepareAttemptSend(input: {
     readonly jobId: string;
     readonly generation: number;
@@ -693,16 +812,17 @@ export class AdminEvidenceRepository implements DeletionCoordinator {
     readonly leaseSeconds: number;
   }): Promise<boolean> {
     return this.transaction(async (client) => {
+      // Orden canónico global: evidence -> job.
       await this.lockEvidence(client, input.evidenceId);
       await this.lockJob(client, input.jobId);
       const live = await client.query<{
         active: boolean;
         claimed: boolean;
-        expired: boolean;
+        unexpired: boolean;
         leased: boolean;
       }>(
         `SELECT
-           (e.expires_at > clock_timestamp()) AS expired,
+           (e.expires_at > clock_timestamp()) AS unexpired,
            EXISTS (
              SELECT 1 FROM fcmatch.admin_storage_delete_claims c
              WHERE c.store = $2 AND c.object_key = $3
@@ -727,7 +847,7 @@ export class AdminEvidenceRepository implements DeletionCoordinator {
       if (
         !state ||
         !state.active ||
-        !state.expired ||
+        !state.unexpired ||
         state.claimed ||
         !state.leased
       )
@@ -739,7 +859,7 @@ export class AdminEvidenceRepository implements DeletionCoordinator {
              content_type = $3,
              size_bytes = $4,
              last_checked_at = clock_timestamp()
-         WHERE id = $1::uuid`,
+         WHERE id = $1::uuid AND deletion_state <> 'fenced'`,
         [input.attemptId, input.sha256, input.contentType, input.sizeBytes],
       );
       if (attemptRes.rowCount !== 1) return false;
@@ -757,7 +877,7 @@ export class AdminEvidenceRepository implements DeletionCoordinator {
     await client.query(
       `UPDATE fcmatch.admin_evidence_storage_attempts
        SET send_state = 'sent', last_checked_at = clock_timestamp()
-       WHERE id = $1::uuid AND reconcile_state <> 'deleted'`,
+       WHERE id = $1::uuid AND deletion_state <> 'fenced' AND reconcile_state <> 'deleted'`,
       [attemptId],
     );
   }
@@ -833,6 +953,8 @@ export class AdminEvidenceRepository implements DeletionCoordinator {
     readonly configAllowed: boolean;
   }): Promise<boolean> {
     return this.transaction(async (client) => {
+      // Orden canónico global: evidence -> job.
+      const evidence = await this.lockEvidence(client, input.evidenceId);
       const job = await this.lockJob(client, input.jobId);
       if (
         !job ||
@@ -846,37 +968,34 @@ export class AdminEvidenceRepository implements DeletionCoordinator {
         [input.jobId],
       );
       if (!lease.rows[0]?.ok) return false;
+      if (!evidence || evidence.status !== 'pending') return false;
       if (!input.captureEnabled || !input.configAllowed) {
-        const evidence = await this.lockEvidence(client, input.evidenceId);
-        if (evidence && evidence.status === 'pending') {
-          await client.query(
-            `UPDATE fcmatch.admin_retained_evidences
-             SET status = 'not_retained',
-                 reason = 'capture_disabled',
-                 source_key = NULL,
-                 active_attempt_id = NULL
-             WHERE id = $1::uuid AND status = 'pending'`,
-            [input.evidenceId],
-          );
-          await client.query(
-            `INSERT INTO fcmatch.admin_evidence_jobs (
-               operation, evidence_id, target_key, status, next_attempt_at
-             ) VALUES ('purge', $1::uuid, 'cleanup', 'queued', now())
-             ON CONFLICT (operation, evidence_id, target_key)
-             DO UPDATE SET status = 'queued', next_attempt_at = now(), lease_until = NULL
-             WHERE fcmatch.admin_evidence_jobs.status <> 'running'`,
-            [input.evidenceId],
-          );
-          await this.finishJobInTx(client, {
-            jobId: input.jobId,
-            generation: input.generation,
-            status: 'succeeded',
-          });
-        }
+        await client.query(
+          `UPDATE fcmatch.admin_retained_evidences
+           SET status = 'not_retained',
+               reason = 'capture_disabled',
+               source_key = NULL,
+               active_attempt_id = NULL
+           WHERE id = $1::uuid AND status = 'pending'`,
+          [input.evidenceId],
+        );
+        await client.query(
+          `INSERT INTO fcmatch.admin_evidence_jobs (
+             operation, evidence_id, target_key, status, next_attempt_at
+           ) VALUES ('purge', $1::uuid, 'cleanup', 'queued', now())
+           ON CONFLICT (operation, evidence_id, target_key)
+           DO UPDATE SET status = 'queued', next_attempt_at = now(), lease_until = NULL
+           WHERE fcmatch.admin_evidence_jobs.status <> 'running'`,
+          [input.evidenceId],
+        );
+        await this.finishJobInTx(client, {
+          jobId: input.jobId,
+          generation: input.generation,
+          status: 'succeeded',
+          requireActiveLease: true,
+        });
         return false;
       }
-      const evidence = await this.lockEvidence(client, input.evidenceId);
-      if (!evidence || evidence.status !== 'pending') return false;
       const live = await client.query<{ ok: boolean }>(
         `SELECT (
            EXISTS (SELECT 1 FROM fcmatch.admin_safety_cases c WHERE c.id = $2::uuid)
@@ -925,8 +1044,24 @@ export class AdminEvidenceRepository implements DeletionCoordinator {
     readonly keepJobSucceeded?: boolean;
   }): Promise<boolean> {
     return this.transaction(async (client) => {
+      // Orden canónico global: evidence -> job, verificando lease y generación vigentes antes de mutar.
       const evidence = await this.lockEvidence(client, input.evidenceId);
-      if (!evidence || evidence.status !== 'pending') return false;
+      const job = await this.lockJob(client, input.jobId);
+      if (
+        !evidence ||
+        evidence.status !== 'pending' ||
+        !job ||
+        job.status !== 'running' ||
+        job.generation !== input.generation
+      ) {
+        return false;
+      }
+      const lease = await client.query<{ ok: boolean }>(
+        `SELECT (lease_until IS NOT NULL AND lease_until > clock_timestamp()) AS ok
+         FROM fcmatch.admin_evidence_jobs WHERE id = $1::uuid`,
+        [input.jobId],
+      );
+      if (!lease.rows[0]?.ok) return false;
       await client.query(
         `UPDATE fcmatch.admin_retained_evidences
          SET status = 'not_retained',
@@ -962,11 +1097,17 @@ export class AdminEvidenceRepository implements DeletionCoordinator {
         );
       }
       if (!input.keepJobSucceeded) {
-        await this.finishJobInTx(client, {
+        const finished = await this.finishJobInTx(client, {
           jobId: input.jobId,
           generation: input.generation,
           status: 'succeeded',
+          requireActiveLease: true,
         });
+        if (!finished) {
+          throw new Error(
+            'Lease perdido al registrar evidencia no conservada.',
+          );
+        }
       }
       return true;
     });
@@ -1068,6 +1209,17 @@ export class AdminEvidenceRepository implements DeletionCoordinator {
       throw new Error('Evidencia retenida inexistente.');
     }
     if (evidence.status === 'purge_pending') {
+      const unfenced = await this.countUnfencedAttempts(
+        client,
+        input.evidenceId,
+      );
+      if (unfenced > 0) {
+        return {
+          insertedMark: false,
+          purgedAt: new Date().toISOString(),
+          purged: false,
+        };
+      }
       const updated = await client.query<{ purgedAt: string }>(
         `UPDATE fcmatch.admin_retained_evidences
          SET status = 'purged',
@@ -1104,6 +1256,48 @@ export class AdminEvidenceRepository implements DeletionCoordinator {
       purgedAt: new Date().toISOString(),
       purged: false,
     };
+  }
+
+  async finalizePurgeWithJob(input: {
+    readonly evidenceId: string;
+    readonly jobId: string;
+    readonly generation: number;
+    readonly attemptId: string | null;
+    readonly reason: RetainedEvidenceReason;
+  }): Promise<{ purged: boolean; purgedAt: string | null }> {
+    return this.transaction(async (client) => {
+      // Orden canónico global: evidence -> job.
+      const current = await this.lockEvidence(client, input.evidenceId);
+      const jobRow = await this.lockJob(client, input.jobId);
+      if (
+        !current ||
+        current.status !== 'purge_pending' ||
+        !jobRow ||
+        jobRow.status !== 'running' ||
+        jobRow.generation !== input.generation
+      ) {
+        return { purged: false, purgedAt: null };
+      }
+      const lease = await client.query<{ ok: boolean }>(
+        `SELECT (lease_until IS NOT NULL AND lease_until > clock_timestamp()) AS ok
+         FROM fcmatch.admin_evidence_jobs WHERE id = $1::uuid`,
+        [input.jobId],
+      );
+      if (!lease.rows[0]?.ok) return { purged: false, purgedAt: null };
+      const result = await this.finalizeEvidencePurgeInTx(client, {
+        evidenceId: input.evidenceId,
+        attemptId: input.attemptId,
+        reason: input.reason,
+      });
+      if (!result.purged) return { purged: false, purgedAt: null };
+      const ok = await this.succeedJobInTx(
+        client,
+        input.jobId,
+        input.generation,
+      );
+      if (!ok) throw new Error('Lease perdido al finalizar la purga.');
+      return { purged: true, purgedAt: result.purgedAt };
+    });
   }
 
   async listPendingPurgeEvidenceIds(
@@ -1160,26 +1354,36 @@ export class AdminEvidenceRepository implements DeletionCoordinator {
 
   async claimForDelete(objectKey: string): Promise<DeleteClaim> {
     const token = randomUUID();
-    await this.transaction(async (client) => {
-      await client.query(
+    const resolved = await this.transaction(async (client) => {
+      const inserted = await client.query<{ token: string }>(
         `INSERT INTO fcmatch.admin_storage_delete_claims (
            store, object_key, claim_token, claimed_at, claim_expires_at
          ) VALUES ('primary', $1, $2::uuid, clock_timestamp(), clock_timestamp() + interval '120 seconds')
          ON CONFLICT (store, object_key) DO UPDATE SET
            claim_token = EXCLUDED.claim_token,
            claimed_at = clock_timestamp(),
-           claim_expires_at = clock_timestamp() + interval '120 seconds'`,
+           claim_expires_at = clock_timestamp() + interval '120 seconds'
+         WHERE fcmatch.admin_storage_delete_claims.deleted_at IS NULL
+         RETURNING claim_token::text AS token`,
         [objectKey, token],
       );
+      if (inserted.rows[0]) return inserted.rows[0].token;
+      const existing = await client.query<{ token: string }>(
+        `SELECT claim_token::text AS token
+         FROM fcmatch.admin_storage_delete_claims
+         WHERE store = 'primary' AND object_key = $1`,
+        [objectKey],
+      );
+      return existing.rows[0]?.token ?? token;
     });
-    return { token };
+    return { token: resolved };
   }
 
   async markDeleted(objectKey: string, token: string): Promise<void> {
     await this.transaction(async (client) => {
       await client.query(
         `UPDATE fcmatch.admin_storage_delete_claims
-         SET deleted_at = clock_timestamp()
+         SET deleted_at = COALESCE(deleted_at, clock_timestamp())
          WHERE store = 'primary' AND object_key = $1 AND claim_token = $2::uuid`,
         [objectKey, token],
       );
@@ -1215,26 +1419,93 @@ export class AdminEvidenceRepository implements DeletionCoordinator {
     return res.rows;
   }
 
+  async listPurgeMarksAndPurgedIdsInTx(client: PoolClient): Promise<{
+    readonly purgedEvidenceIds: string[];
+    readonly evidenceMarkIds: string[];
+    readonly attemptMarkKeys: Array<{
+      readonly evidenceId: string;
+      readonly objectKey: string;
+    }>;
+  }> {
+    const [purgedRes, marksRes] = await Promise.all([
+      client.query<{ id: string }>(
+        `SELECT id FROM fcmatch.admin_retained_evidences WHERE status = 'purged'`,
+      ),
+      client.query<{
+        evidenceId: string;
+        markType: 'evidence' | 'attempt';
+        objectKey: string;
+      }>(
+        `SELECT evidence_id AS "evidenceId", mark_type AS "markType", object_key AS "objectKey"
+         FROM fcmatch.admin_evidence_purge_marks`,
+      ),
+    ]);
+    const evidenceMarkIds: string[] = [];
+    const attemptMarkKeys: Array<{
+      readonly evidenceId: string;
+      readonly objectKey: string;
+    }> = [];
+    for (const row of marksRes.rows) {
+      if (row.markType === 'evidence') evidenceMarkIds.push(row.evidenceId);
+      else
+        attemptMarkKeys.push({
+          evidenceId: row.evidenceId,
+          objectKey: row.objectKey,
+        });
+    }
+    return {
+      purgedEvidenceIds: purgedRes.rows.map((r) => r.id),
+      evidenceMarkIds,
+      attemptMarkKeys,
+    };
+  }
+
   async forceFailClosedAccessInTx(
     client: PoolClient,
     input: {
       readonly reason: RetainedEvidenceReason;
     },
   ): Promise<number> {
-    const res = await client.query<{ id: string }>(
-      `UPDATE fcmatch.admin_retained_evidences e
-       SET status = CASE WHEN e.status = 'pending' THEN 'purge_pending' ELSE 'purge_pending' END,
-           reason = $1,
-           active_attempt_id = NULL,
-           purge_requested_at = COALESCE(e.purge_requested_at, clock_timestamp())
-       WHERE e.status IN ('pending', 'available')
-       RETURNING e.id`,
+    const res = await client.query<{ count: string }>(
+      `WITH updated AS (
+         UPDATE fcmatch.admin_retained_evidences e
+         SET status = 'purge_pending',
+             reason = $1,
+             active_attempt_id = NULL,
+             purge_requested_at = COALESCE(e.purge_requested_at, clock_timestamp())
+         WHERE e.status IN ('pending', 'available')
+         RETURNING e.id
+       ),
+       jobs AS (
+         INSERT INTO fcmatch.admin_evidence_jobs (
+           operation, evidence_id, target_key, status, next_attempt_at
+         )
+         SELECT 'purge', id, 'purge', 'queued', now() FROM updated
+         ON CONFLICT (operation, evidence_id, target_key)
+         DO UPDATE SET status = CASE
+           WHEN fcmatch.admin_evidence_jobs.status = 'running' THEN fcmatch.admin_evidence_jobs.status
+           WHEN fcmatch.admin_evidence_jobs.status = 'succeeded' THEN 'succeeded'
+           ELSE 'queued'
+         END,
+         next_attempt_at = CASE
+           WHEN fcmatch.admin_evidence_jobs.status IN ('running', 'succeeded')
+             THEN fcmatch.admin_evidence_jobs.next_attempt_at
+           ELSE now()
+         END
+         RETURNING 1
+       )
+       SELECT count(*)::text AS count FROM updated`,
       [input.reason],
     );
-    for (const row of res.rows) {
-      await this.ensurePurgeJobInTx(client, row.id, 'purge');
-    }
-    return res.rows.length;
+    return Number(res.rows[0]?.count ?? 0);
+  }
+
+  async hasRemainingValidity(expiresAtIso: string): Promise<boolean> {
+    const res = await this.pool.query<{ valid: boolean }>(
+      `SELECT ($1::timestamptz > clock_timestamp()) AS valid`,
+      [expiresAtIso],
+    );
+    return res.rows[0]?.valid === true;
   }
 
   async markRestoredEvidencePurgedInTx(

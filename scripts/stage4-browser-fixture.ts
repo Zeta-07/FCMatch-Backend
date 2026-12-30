@@ -63,7 +63,10 @@ import { AdminMeasuresRepository } from '../src/modules/admin/repository/admin-m
 import { AdminMeasuresService } from '../src/modules/admin/service/admin-measures.js';
 import { AdminEvidenceRepository } from '../src/modules/admin/repository/admin-evidence.js';
 import { AdminEvidenceService } from '../src/modules/admin/service/admin-evidence.js';
-import { FilePurgeJournal } from '../src/modules/admin/service/evidence-purge-journal.js';
+import {
+  FilePurgeJournal,
+  derivePurgeJournalSecret,
+} from '../src/modules/admin/service/evidence-purge-journal.js';
 import { generateTotpCodeForTimestamp } from '../src/modules/admin/service/totp-crypto.js';
 import { scheduleAdminEvidenceWorker } from '../src/jobs/admin-evidence.js';
 
@@ -99,6 +102,12 @@ assert.equal(retention.captureEnabled, true);
 assert.equal(retention.accessEnabled, true);
 assert.ok(retention.purgeJournalPath);
 await rm(retention.purgeJournalPath, { force: true });
+await rm(
+  retention.purgeCheckpointPath ??
+    `${retention.purgeJournalPath}.checkpoint.json`,
+  { force: true },
+);
+await rm(`${retention.purgeJournalPath}.lock`, { force: true });
 
 const pool = createPool(databaseUrl.href);
 await runner({
@@ -220,7 +229,10 @@ const retainedStorage = new S3RetainedEvidenceStorage(
   config,
   retention.retentionBucket,
 );
-const journal = new FilePurgeJournal(retention.purgeJournalPath);
+const journal = new FilePurgeJournal(retention.purgeJournalPath, {
+  checkpointSecret: derivePurgeJournalSecret(adminConfig.recoverySecret),
+  checkpointPath: retention.purgeCheckpointPath,
+});
 const profiles = new ProfilesService(
   new ProfilesRepository(pool),
   sessions,

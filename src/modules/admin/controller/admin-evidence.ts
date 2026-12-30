@@ -59,7 +59,11 @@ export function adminEvidenceController(
       }
       res.set('Cache-Control', 'no-store');
       res.set('Referrer-Policy', 'no-referrer');
-      res.json({ url: result.url, expiresAt: result.expiresAt });
+      res.json({
+        url: result.url,
+        expiresAt: result.expiresAt,
+        ttlSeconds: result.ttlSeconds,
+      });
     },
   };
 }

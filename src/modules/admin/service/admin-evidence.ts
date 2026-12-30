@@ -37,6 +37,7 @@ import {
 } from '../repository/admin-evidence.js';
 import {
   FilePurgeJournal,
+  type PurgeJournalExpectedAnchor,
   type PurgeJournalPayload,
 } from './evidence-purge-journal.js';
 
@@ -278,6 +279,7 @@ export class AdminEvidenceService implements DeletionCoordinator {
   ): Promise<{
     readonly url: string;
     readonly expiresAt: string;
+    readonly ttlSeconds: number;
     readonly cspOrigin: string | null;
   }> {
     // Fase 1: autorización, capacidad específica, reautenticación y vínculo caso-evidencia.
@@ -379,6 +381,7 @@ export class AdminEvidenceService implements DeletionCoordinator {
     }
 
     // Fase 3: transacción final revalida todo y confirma la auditoría antes de responder.
+    const txStartedAtMs = this.now().getTime();
     const issued = await this.adminAuth.authorized(
       access,
       context,
@@ -405,27 +408,16 @@ export class AdminEvidenceService implements DeletionCoordinator {
             'Evidencia retenida no encontrada en el expediente.',
           );
         }
-        const fresh = await client.query<{ ok: boolean }>(
-          `SELECT (
-             e.status = 'available'
-             AND e.expires_at > clock_timestamp()
-             AND e.case_id = $2::uuid
-             AND a.reconcile_state = 'verified'
-             AND a.send_state IN ('sent', 'ambiguous')
-             AND a.deletion_state <> 'fenced'
-             AND a.verified_at IS NOT NULL
-           ) AS ok
-           FROM fcmatch.admin_retained_evidences e
-           LEFT JOIN fcmatch.admin_evidence_storage_attempts a
-             ON a.id = e.active_attempt_id AND a.evidence_id = e.id
-           WHERE e.id = $1::uuid`,
-          [evidenceId, caseId],
+        const fresh = await this.repo.isAccessRowFreshInTx(
+          client,
+          caseId,
+          evidenceId,
         );
         if (
           !row.activeAttemptId ||
           !row.attemptObjectKey ||
           row.attemptObjectKey !== precheck.objectKey ||
-          !fresh.rows[0]?.ok
+          !fresh
         ) {
           throw new ApiError(
             409,
@@ -498,10 +490,22 @@ export class AdminEvidenceService implements DeletionCoordinator {
             ttlSeconds,
           },
         });
+        // Revalidación previa al COMMIT: si se agotó la vigencia al registrar auditoría, revertir y no emitir URL.
+        if (
+          !(await this.repo.hasRemainingValidityInTx(client, signed.expiresAt))
+        ) {
+          throw new ApiError(
+            409,
+            'EVIDENCE_UNAVAILABLE',
+            'La evidencia retenida ya no tiene vigencia utilizable para emitir acceso.',
+          );
+        }
         return {
           url: signed.url,
           expiresAt: signed.expiresAt,
+          ttlSeconds,
           cspOrigin: storage.origin,
+          rootNowMs: nowMs,
         };
       },
       {
@@ -511,7 +515,25 @@ export class AdminEvidenceService implements DeletionCoordinator {
         requiredCapability: 'admin.evidence.access',
       },
     );
-    return issued;
+    // Revalidación post-COMMIT: nunca entregar una URL cuya vigencia real ya venció
+    // (sin sufrir desfase inicial de reloj entre Node.js y PostgreSQL).
+    const elapsedMs = Math.max(0, this.now().getTime() - txStartedAtMs);
+    const remainingMs =
+      Date.parse(issued.expiresAt) - (issued.rootNowMs + elapsedMs);
+    const dbStillValid = await this.repo.hasRemainingValidity(issued.expiresAt);
+    if (!Number.isFinite(remainingMs) || remainingMs <= 0 || !dbStillValid) {
+      throw new ApiError(
+        409,
+        'EVIDENCE_UNAVAILABLE',
+        'La evidencia retenida ya no tiene vigencia utilizable tras confirmar la auditoría.',
+      );
+    }
+    return {
+      url: issued.url,
+      expiresAt: issued.expiresAt,
+      ttlSeconds: issued.ttlSeconds,
+      cspOrigin: issued.cspOrigin,
+    };
   }
 
   async processDue(): Promise<{
@@ -597,9 +619,19 @@ export class AdminEvidenceService implements DeletionCoordinator {
     } catch {
       return false;
     }
+    // Orden WAL fuera de locks de PostgreSQL: 1) fence en S3, 2) journal+checkpoint idempotente, 3) tx corta en BD.
+    await this.appendJournal({
+      type: 'attempt_fenced',
+      evidenceId: evidence.id,
+      attemptId: attempt.id,
+      store: 'retention',
+      objectKey: attempt.objectKey,
+      reason,
+      recordedAt: this.now().toISOString(),
+    });
     await this.repo.transaction(async (client) => {
       await this.repo.markAttemptFenced(client, attempt.id);
-      const mark = await this.repo.recordPurgeMarkInTx(client, {
+      await this.repo.recordPurgeMarkInTx(client, {
         evidenceId: evidence.id,
         attemptId: attempt.id,
         store: 'retention',
@@ -607,17 +639,6 @@ export class AdminEvidenceService implements DeletionCoordinator {
         objectKey: attempt.objectKey,
         reason,
       });
-      if (mark.inserted) {
-        await this.appendJournal({
-          type: 'attempt_fenced',
-          evidenceId: evidence.id,
-          attemptId: attempt.id,
-          store: 'retention',
-          objectKey: attempt.objectKey,
-          reason,
-          recordedAt: this.now().toISOString(),
-        });
-      }
     });
     return true;
   }
@@ -681,16 +702,16 @@ export class AdminEvidenceService implements DeletionCoordinator {
       const attempts = evidence
         ? await this.repo.listAttempts(client, job.evidenceId)
         : [];
-      const live = evidence
-        ? await client.query<{ expired: boolean }>(
-            `SELECT ($1::timestamptz <= clock_timestamp()) AS expired`,
-            [evidence.expiresAt.toISOString()],
+      const expired = evidence
+        ? await this.repo.isTimestampExpiredInTx(
+            client,
+            evidence.expiresAt.toISOString(),
           )
-        : { rows: [] as { expired: boolean }[] };
+        : false;
       return {
         evidence,
         attempts,
-        expired: Boolean(live.rows[0]?.expired),
+        expired,
       };
     });
     if (!snapshot.evidence) {
@@ -973,57 +994,13 @@ export class AdminEvidenceService implements DeletionCoordinator {
 
     const newKey = `admin-retained/${randomBytes(32).toString('hex')}`;
     const sourceKey = evidence.sourceKey;
-    const createdAttempt = await this.repo.transaction(async (client) => {
-      const current = await this.repo.lockEvidence(client, evidence.id);
-      if (!current || current.status !== 'pending') return null;
-      const jobRow = await this.repo.lockJob(client, job.id);
-      if (
-        !jobRow ||
-        jobRow.status !== 'running' ||
-        jobRow.generation !== job.generation
-      )
-        return false;
-      const live = await client.query<{ ok: boolean; unclaimed: boolean }>(
-        `SELECT
-           (e.expires_at > clock_timestamp() AND e.status = 'pending') AS ok,
-           NOT EXISTS (
-             SELECT 1 FROM fcmatch.admin_storage_delete_claims c
-             WHERE c.store = $2 AND c.object_key = $3
-           ) AS unclaimed,
-           EXISTS (
-             SELECT 1 FROM fcmatch.admin_evidence_jobs j
-             WHERE j.id = $4::uuid AND j.status = 'running'
-               AND j.generation = $5 AND j.lease_until > clock_timestamp()
-           ) AS leased
-         FROM fcmatch.admin_retained_evidences e
-         WHERE e.id = $1::uuid`,
-        [
-          evidence.id,
-          evidence.sourceStore,
-          evidence.sourceKey,
-          job.id,
-          job.generation,
-        ],
-      );
-      const state = live.rows[0] as
-        { ok: boolean; unclaimed: boolean; leased?: boolean } | undefined;
-      if (!state || !state.ok || !state.unclaimed) return null;
-      const leased = await client.query<{ ok: boolean }>(
-        `SELECT EXISTS (
-           SELECT 1 FROM fcmatch.admin_evidence_jobs j
-           WHERE j.id = $1::uuid AND j.status = 'running'
-             AND j.generation = $2 AND j.lease_until > clock_timestamp()
-         ) AS ok`,
-        [job.id, job.generation],
-      );
-      if (!leased.rows[0]?.ok) return null;
-      const attempt = await this.repo.createAttemptInTx(client, {
-        evidenceId: evidence.id,
-        generation: job.generation,
-        objectKey: newKey,
-      });
-      await this.repo.attachAttemptToJobInTx(client, job.id, attempt.id);
-      return attempt;
+    const createdAttempt = await this.repo.reserveAttemptForJob({
+      evidenceId: evidence.id,
+      sourceStore: evidence.sourceStore,
+      sourceKey,
+      jobId: job.id,
+      generation: job.generation,
+      objectKey: newKey,
     });
     if (!createdAttempt) {
       const claimedNow = await this.repo.transaction((client) =>
@@ -1231,9 +1208,19 @@ export class AdminEvidenceService implements DeletionCoordinator {
           return;
         }
       }
+      // Orden WAL fuera de locks de PostgreSQL: 1) fence en S3, 2) journal+checkpoint idempotente, 3) tx corta en BD.
+      await this.appendJournal({
+        type: 'attempt_fenced',
+        evidenceId: evidence.id,
+        attemptId: attempt.id,
+        store: 'retention',
+        objectKey: attempt.objectKey,
+        reason,
+        recordedAt: this.now().toISOString(),
+      });
       await this.repo.transaction(async (client) => {
         await this.repo.markAttemptFenced(client, attempt.id);
-        const mark = await this.repo.recordPurgeMarkInTx(client, {
+        await this.repo.recordPurgeMarkInTx(client, {
           evidenceId: evidence.id,
           attemptId: attempt.id,
           store: 'retention',
@@ -1241,17 +1228,6 @@ export class AdminEvidenceService implements DeletionCoordinator {
           objectKey: attempt.objectKey,
           reason,
         });
-        if (mark.inserted || attempt.deletionState !== 'fenced') {
-          await this.appendJournal({
-            type: 'attempt_fenced',
-            evidenceId: evidence.id,
-            attemptId: attempt.id,
-            store: 'retention',
-            objectKey: attempt.objectKey,
-            reason,
-            recordedAt: this.now().toISOString(),
-          });
-        }
       });
     }
     if (evidence.status === 'not_retained') {
@@ -1267,51 +1243,56 @@ export class AdminEvidenceService implements DeletionCoordinator {
       ),
     );
     if (!renew) return;
-    const finalized = await this.repo.transaction(async (client) => {
-      const jobRow = await this.repo.lockJob(client, job.id);
-      if (
-        !jobRow ||
-        jobRow.status !== 'running' ||
-        jobRow.generation !== job.generation
-      )
-        return false;
-      const lease = await client.query<{ ok: boolean }>(
-        `SELECT (lease_until IS NOT NULL AND lease_until > clock_timestamp()) AS ok
-         FROM fcmatch.admin_evidence_jobs WHERE id = $1::uuid`,
-        [job.id],
+    const readyCheck = await this.repo.transaction(async (client) => {
+      const current = await this.repo.findEvidenceById(client, evidence.id);
+      const unfenced = await this.repo.countUnfencedAttempts(
+        client,
+        evidence.id,
       );
-      if (!lease.rows[0]?.ok) return false;
-      const current = await this.repo.lockEvidence(client, evidence.id);
-      if (!current || current.status !== 'purge_pending') return false;
-      const result = await this.repo.finalizeEvidencePurgeInTx(client, {
-        evidenceId: evidence.id,
-        attemptId: snapshot.attempts[0]?.id ?? null,
-        reason,
-      });
-      if (!result.purged) return false;
-      await this.appendJournal({
-        type: 'evidence_purged',
-        evidenceId: evidence.id,
-        caseId: evidence.caseId,
-        reason,
-        purgedAt: result.purgedAt,
-        recordedAt: this.now().toISOString(),
-      });
-      const ok = await this.repo.succeedJobInTx(client, job.id, job.generation);
-      if (!ok) throw new Error('Lease perdido al finalizar la purga.');
-      return true;
+      return {
+        status: current?.status ?? null,
+        unfenced,
+      };
     });
-    if (!finalized) {
+    if (readyCheck.status !== 'purge_pending') {
+      await this.finishSucceeded(job);
+      return;
+    }
+    if (readyCheck.unfenced > 0) {
+      await this.scheduleRetry(job, 'unfenced_attempts_pending');
+      return;
+    }
+    const purgedAtIso = this.now().toISOString();
+    // Registrar evidence_purged en el journal externo ANTES de la tx final (sin E/S de disco bajo locks PG).
+    await this.appendJournal({
+      type: 'evidence_purged',
+      evidenceId: evidence.id,
+      caseId: evidence.caseId,
+      reason,
+      purgedAt: purgedAtIso,
+      recordedAt: purgedAtIso,
+    });
+    const finalized = await this.repo.finalizePurgeWithJob({
+      evidenceId: evidence.id,
+      jobId: job.id,
+      generation: job.generation,
+      attemptId: snapshot.attempts[0]?.id ?? null,
+      reason,
+    });
+    if (!finalized.purged) {
       // Sin lease o cambio concurrente: otro ciclo reconcilia.
     }
   }
 
   /**
    * Procedimiento sintético de recuperación tras restaurar un respaldo anterior a purgas.
-   * Debe ejecutarse con captura y acceso suspendidos, sin tráfico. Aplica el registro
-   * externo de purgas, concilia todos los intentos y verifica ausencia antes de permitir lectura.
+   * Debe ejecutarse con captura y acceso suspendidos, sin tráfico. Exige un anclaje
+   * independiente esperado (minSeq + headHash), verifica el checkpoint HMAC del journal
+   * y contrasta marcas existentes en BD antes de permitir lectura.
    */
-  async reconcileAfterRestore(): Promise<{
+  async reconcileAfterRestore(
+    expectedAnchor?: PurgeJournalExpectedAnchor,
+  ): Promise<{
     readonly ok: boolean;
     readonly reason?: string;
     readonly accessClosed: boolean;
@@ -1351,7 +1332,18 @@ export class AdminEvidenceService implements DeletionCoordinator {
         fencedKeys: 0,
       };
     }
-    const read = await this.journal.readAll();
+    if (!expectedAnchor) {
+      const failedClosed = await failClosed();
+      return {
+        ok: false,
+        reason: 'anchor_required',
+        accessClosed: true,
+        failedClosed,
+        appliedEvidence: 0,
+        fencedKeys: 0,
+      };
+    }
+    const read = await this.journal.readAll(expectedAnchor);
     if (!read.ok) {
       const failedClosed = await failClosed();
       return {
@@ -1396,22 +1388,58 @@ export class AdminEvidenceService implements DeletionCoordinator {
         { type: 'attempt_fenced' }
       >;
     }>;
+
+    // Contraste contra marcas existentes en la BD restaurada: si la BD ya registra purgas
+    // ausentes del journal, el journal+checkpoint está obsoleto o truncado -> fail-closed.
+    const dbState = await this.repo.transaction((client) =>
+      this.repo.listPurgeMarksAndPurgedIdsInTx(client),
+    );
+    const journalPurgedSet = new Set(
+      evidencePurgedEntries.map((entry) => entry.payload.evidenceId),
+    );
+    const journalAttemptKeySet = new Set(
+      attemptEntries.map(
+        (entry) => `${entry.payload.evidenceId}:${entry.payload.objectKey}`,
+      ),
+    );
+    const missingPurgedInJournal =
+      dbState.purgedEvidenceIds.some((id) => !journalPurgedSet.has(id)) ||
+      dbState.evidenceMarkIds.some((id) => !journalPurgedSet.has(id)) ||
+      dbState.attemptMarkKeys.some(
+        (mark) =>
+          !journalAttemptKeySet.has(`${mark.evidenceId}:${mark.objectKey}`),
+      );
+    if (missingPurgedInJournal) {
+      const failedClosed = await failClosed();
+      return {
+        ok: false,
+        reason: 'journal_behind_db',
+        accessClosed: true,
+        failedClosed,
+        appliedEvidence: 0,
+        fencedKeys: 0,
+      };
+    }
+
     const touchedIds = [
       ...new Set([
         ...evidencePurgedEntries.map((e) => e.payload.evidenceId),
         ...attemptEntries.map((e) => e.payload.evidenceId),
       ]),
     ];
-    const restoredRows = await this.repo.transaction((client) =>
-      this.repo.listJournalApplicableEvidence(client, touchedIds),
+    const { restoredRows, restoredAttempts } = await this.repo.transaction(
+      async (client) => {
+        const rows = await this.repo.listJournalApplicableEvidence(
+          client,
+          touchedIds,
+        );
+        const attempts = await this.repo.listAttemptsForEvidences(
+          client,
+          rows.map((r) => r.id),
+        );
+        return { restoredRows: rows, restoredAttempts: attempts };
+      },
     );
-    const restoredAttempts = await this.repo.transaction(async (client) => {
-      const result: EvidenceStorageAttemptRow[] = [];
-      for (const row of restoredRows) {
-        result.push(...(await this.repo.listAttempts(client, row.id)));
-      }
-      return result;
-    });
     const keysToFence = new Map<
       string,
       { evidenceId: string; attemptId: string | null }

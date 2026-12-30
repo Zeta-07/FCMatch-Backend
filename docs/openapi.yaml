@@ -51,6 +51,8 @@ tags:
     description: Historial administrativo por cursor HMAC y bandeja privada de avisos del propietario con secuencia serializada.
   - name: Administración — Medidas y Moderación
     description: Suspensiones temporales de cuenta, evaluación de impacto deportivo, levantamiento y ocultamiento/restauración de contenido por versión exacta (Etapa 3).
+  - name: Administración — Evidencia retenida
+    description: Conservación privada de evidencia denunciada, metadatos paginados y acceso GET temporal auditado con reautenticación reciente (Etapa 4).
 security:
   - AccessToken: []
 paths:
@@ -3958,7 +3960,7 @@ paths:
   /admin/reports/{id}/evidences:
     get:
       operationId: listAdminCaseEvidences
-      tags: [Administración - Evidencia retenida]
+      tags: [Administración — Evidencia retenida]
       x-implementation-status: implemented
       summary: Listar metadatos de la evidencia retenida de un expediente
       description: >-
@@ -4023,7 +4025,7 @@ paths:
   /admin/reports/{id}/evidences/{evidenceId}/access:
     post:
       operationId: grantAdminRetainedEvidenceAccess
-      tags: [Administración - Evidencia retenida]
+      tags: [Administración — Evidencia retenida]
       x-implementation-status: implemented
       summary: Conceder acceso GET temporal y auditado a la copia retenida
       description: >-
@@ -4062,7 +4064,26 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          $ref: '#/components/responses/Conflict'
+          description: Concesión desactivada (`FEATURE_NOT_ENABLED`) o copia no disponible, vencida, en purga o eliminada (`EVIDENCE_UNAVAILABLE`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+              examples:
+                featureDisabled:
+                  summary: Concesión desactivada
+                  value:
+                    error:
+                      code: FEATURE_NOT_ENABLED
+                      message: La concesión de acceso a evidencia retenida no está habilitada.
+                      details: []
+                evidenceUnavailable:
+                  summary: Evidencia no disponible
+                  value:
+                    error:
+                      code: EVIDENCE_UNAVAILABLE
+                      message: La evidencia retenida no admite acceso en este momento.
+                      details: []
         '415':
           $ref: '#/components/responses/AdminUnsupportedMedia'
         '422':
@@ -9418,6 +9439,11 @@ components:
         expiresAt:
           type: string
           format: date-time
+        ttlSeconds:
+          type: integer
+          minimum: 1
+          maximum: 60
+          description: Vigencia efectiva entera en segundos otorgada por Backend (aditivo; acota el temporizador del cliente ante desfase de reloj).
     AdminAccountMeasurePage:
       type: object
       additionalProperties: false

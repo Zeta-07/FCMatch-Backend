@@ -48,7 +48,10 @@ import { AdminMeasuresRepository } from './modules/admin/repository/admin-measur
 import { AdminMeasuresService } from './modules/admin/service/admin-measures.js';
 import { AdminEvidenceRepository } from './modules/admin/repository/admin-evidence.js';
 import { AdminEvidenceService } from './modules/admin/service/admin-evidence.js';
-import { FilePurgeJournal } from './modules/admin/service/evidence-purge-journal.js';
+import {
+  FilePurgeJournal,
+  derivePurgeJournalSecret,
+} from './modules/admin/service/evidence-purge-journal.js';
 import { loadEvidenceRetentionConfig } from './shared/config/evidence-retention.js';
 import { createRetainedEvidenceStorage } from './shared/storage/retained-evidence.js';
 import { scheduleAdminAuthCleanup } from './jobs/admin-auth.js';
@@ -63,9 +66,15 @@ const retainedStorage = createRetainedEvidenceStorage(
   config,
   retentionConfig.retentionBucket,
 );
-const retainedJournal = retentionConfig.purgeJournalPath
-  ? new FilePurgeJournal(retentionConfig.purgeJournalPath)
-  : null;
+const retainedJournal =
+  retentionConfig.purgeJournalPath && adminAuthConfig
+    ? new FilePurgeJournal(retentionConfig.purgeJournalPath, {
+        checkpointSecret: derivePurgeJournalSecret(
+          adminAuthConfig.recoverySecret,
+        ),
+        checkpointPath: retentionConfig.purgeCheckpointPath,
+      })
+    : null;
 const passwords = await createPasswordCrypto();
 const mail = createMailTransport(config);
 const database = createPool(config.DATABASE_URL);
