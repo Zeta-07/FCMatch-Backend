@@ -37,6 +37,14 @@ export interface SafetyReportProjectionPort {
       readonly tournamentId: string | null;
       readonly matchId: string | null;
       readonly createdAt: string;
+      readonly retentionCandidate?: {
+        readonly kind: 'avatar' | 'match_evidence';
+        readonly sourceId: string;
+        readonly sourceKey: string;
+        readonly sourceVersion: string;
+        readonly contentType: string | null;
+        readonly sizeBytes: number | null;
+      };
     },
   ): Promise<void>;
 }
@@ -114,6 +122,16 @@ export class SafetyService {
       let matchId: string | null = null;
       let contentVersion: string;
       let contextSnapshot: Record<string, unknown>;
+      let retentionCandidate:
+        | {
+            readonly kind: 'avatar' | 'match_evidence';
+            readonly sourceId: string;
+            readonly sourceKey: string;
+            readonly sourceVersion: string;
+            readonly contentType: string | null;
+            readonly sizeBytes: number | null;
+          }
+        | undefined;
 
       if (
         input.targetType === 'user' ||
@@ -172,6 +190,16 @@ export class SafetyService {
           leagueName: target.leagueName,
           avatarKeyRef: target.avatarKey,
         };
+        if (input.targetType === 'avatar' && target.avatarKey) {
+          retentionCandidate = {
+            kind: 'avatar',
+            sourceId: target.avatarKey,
+            sourceKey: target.avatarKey,
+            sourceVersion: contentVersion,
+            contentType: null,
+            sizeBytes: null,
+          };
+        }
       } else if (
         input.targetType === 'tournament_name' ||
         input.targetType === 'tournament_description'
@@ -253,6 +281,14 @@ export class SafetyService {
           size: evidence.size,
           uploadedAt: evidence.createdAt,
         };
+        retentionCandidate = {
+          kind: 'match_evidence',
+          sourceId: evidence.evidenceId,
+          sourceKey: evidence.objectKey,
+          sourceVersion: contentVersion,
+          contentType: evidence.contentType,
+          sizeBytes: evidence.size,
+        };
       }
 
       // Los duplicados por (denunciante, objeto, content_version) no consumen cuota (decisión 20/12/2026).
@@ -320,6 +356,7 @@ export class SafetyService {
             tournamentId,
             matchId,
             createdAt: created.created_at.toISOString(),
+            ...(retentionCandidate ? { retentionCandidate } : {}),
           });
         }
         return {

@@ -39,6 +39,7 @@ interface Schema {
 
 interface Operation {
   operationId: string;
+  tags?: string[];
   'x-implementation-status': 'planned' | 'implemented';
   security?: Record<string, string[]>[];
   parameters?: { $ref?: string; name?: string; schema?: Schema }[];
@@ -46,10 +47,11 @@ interface Operation {
     $ref?: string;
     content?: Record<string, { schema: Schema }>;
   };
-  responses: Record<string, { $ref?: string }>;
+  responses: Record<string, { $ref?: string; description?: string }>;
 }
 
 interface Contract {
+  tags?: { name: string; description?: string }[];
   paths: Record<string, Record<string, Operation>>;
   security: Record<string, string[]>[];
   components: {
@@ -273,6 +275,8 @@ test('contrato API: conserva identidad/notificaciones/torneos y declara Fase 3 p
       'listAdminSafetyCaseMeasures',
       'hideAdminCaseContent',
       'restoreAdminContentAction',
+      'listAdminCaseEvidences',
+      'grantAdminRetainedEvidenceAccess',
     ].sort(),
   );
   assert.equal(new Set(ids).size, ids.length);
@@ -593,6 +597,77 @@ test('contrato Etapa 3 AdminWeb: Idempotency-Key obligatoria en mutaciones sensi
   ]) {
     assert.ok(notificationTypes?.includes(type), `Falta tipo ${type}`);
   }
+});
+
+test('contrato Etapa 4 AdminWeb: evidencia retenida sin referencias privadas y acceso auditado sin cuerpo', () => {
+  const itemFields = fields(schema('AdminRetainedEvidenceItem'));
+  for (const forbidden of [
+    'objectKey',
+    'sourceKey',
+    'bucket',
+    'etag',
+    'url',
+    'email',
+    'reporterRef',
+    'reporterUserId',
+    'sourceId',
+    'storageKey',
+  ]) {
+    assert.ok(
+      !itemFields.includes(forbidden),
+      `AdminRetainedEvidenceItem expone ${forbidden}`,
+    );
+  }
+  assert.ok(
+    fields(schema('AdminCaseRetainedEvidenceSummary')).includes('canView'),
+  );
+  const access = operation(
+    '/admin/reports/{id}/evidences/{evidenceId}/access',
+    'post',
+  );
+  assert.equal(access.requestBody, undefined);
+  assert.ok(access.responses['200']);
+  assert.ok(access.responses['403']);
+  assert.ok(access.responses['409']);
+  assert.ok(access.responses['415']);
+  assert.ok(access.responses['503']);
+  assert.ok(
+    !(access.parameters ?? []).some((p) =>
+      p.$ref?.endsWith('/AdminIdempotencyKey'),
+    ),
+  );
+  assert.ok(!fields(schema('AdminEvidenceAccessResponse')).includes('key'));
+  assert.ok(
+    fields(schema('AdminEvidenceAccessResponse')).includes('ttlSeconds'),
+  );
+  assert.equal(
+    (schema('AdminEvidenceAccessResponse').required ?? []).includes(
+      'ttlSeconds',
+    ),
+    false,
+  );
+  assert.ok(
+    (contract.tags ?? []).some(
+      (t) => t.name === 'Administración — Evidencia retenida',
+    ),
+    'Tag Administración — Evidencia retenida debe estar declarado en raíz',
+  );
+  assert.deepEqual(access.tags, ['Administración — Evidencia retenida']);
+  const conflict409 = access.responses['409'] as {
+    description?: string;
+    content?: {
+      'application/json'?: { examples?: Record<string, unknown> };
+    };
+  };
+  assert.match(conflict409.description ?? '', /FEATURE_NOT_ENABLED/);
+  assert.match(conflict409.description ?? '', /EVIDENCE_UNAVAILABLE/);
+  const list = operation('/admin/reports/{id}/evidences', 'get');
+  assert.deepEqual(list.tags, ['Administración — Evidencia retenida']);
+  assert.ok(list.responses['200']);
+  assert.ok(
+    (list.parameters ?? []).some((p) => p.name === 'state'),
+    'Falta filtro de estado efectivo',
+  );
 });
 
 test('contrato identidad: declarar operaciones planned no las implementa ni modifica health', async () => {

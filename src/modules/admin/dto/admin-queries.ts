@@ -131,6 +131,27 @@ export const listAdminCaseHistoryQuery = z.strictObject({
   cursor: cursorParam.optional(),
 });
 
+export const listAdminCaseEvidencesQuery = z
+  .strictObject({
+    page: intParam(1, ADMIN_MAX_PAGE, 'La página').optional(),
+    limit: intParam(1, ADMIN_MAX_LIMIT, 'El límite').optional(),
+    cursor: cursorParam.optional(),
+    state: z
+      .enum([
+        'all',
+        'pending',
+        'available',
+        'not_retained',
+        'purge_pending',
+        'purged',
+        'unavailable',
+      ])
+      .default('all'),
+    kind: z.enum(['all', 'avatar', 'match_evidence']).default('all'),
+    sortDir: z.enum(['asc', 'desc']).default('desc'),
+  })
+  .superRefine(refinePaginationAndDates);
+
 const reasonField = z
   .string()
   .transform((value) => value.trim())

@@ -30,6 +30,14 @@ export interface ProjectSafetyReportInput {
   readonly tournamentId: string | null;
   readonly matchId: string | null;
   readonly createdAt: string;
+  readonly retentionCandidate?: {
+    readonly kind: 'avatar' | 'match_evidence';
+    readonly sourceId: string;
+    readonly sourceKey: string;
+    readonly sourceVersion: string;
+    readonly contentType: string | null;
+    readonly sizeBytes: number | null;
+  };
 }
 
 export interface AdminSafetyCaseListRow {

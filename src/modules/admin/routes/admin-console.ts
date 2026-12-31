@@ -1,4 +1,5 @@
 import express from 'express';
+import { rateLimit } from 'express-rate-limit';
 import type { AdminAuthConfig } from '../../../shared/config/admin-auth.js';
 import {
   ADMIN_REFRESH_COOKIE,
@@ -11,8 +12,10 @@ import type { AdminCasesService } from '../service/admin-cases.js';
 import type { AdminConsoleService } from '../service/admin-console.js';
 import type { AdminNotificationsService } from '../service/admin-notifications.js';
 import type { AdminMeasuresService } from '../service/admin-measures.js';
+import type { AdminEvidenceService } from '../service/admin-evidence.js';
 import { adminConsoleController } from '../controller/admin-console.js';
 import { adminMeasuresController } from '../controller/admin-measures.js';
+import { adminEvidenceController } from '../controller/admin-evidence.js';
 
 export function adminConsoleRoutes(
   authService: AdminAuthService,
@@ -21,6 +24,7 @@ export function adminConsoleRoutes(
   notificationsService: AdminNotificationsService,
   config: AdminAuthConfig,
   measuresService?: AdminMeasuresService,
+  evidenceService?: AdminEvidenceService,
 ) {
   const router = express.Router();
   const csrf = createAdminCsrf(config);
@@ -32,6 +36,9 @@ export function adminConsoleRoutes(
   );
   const measuresController = measuresService
     ? adminMeasuresController(measuresService, casesService, csrf)
+    : undefined;
+  const evidenceController = evidenceService
+    ? adminEvidenceController(evidenceService, csrf)
     : undefined;
 
   const mutationGuard =
@@ -163,6 +170,35 @@ export function adminConsoleRoutes(
       '/content-actions/:measureId/restore',
       ...jsonMutation,
       measuresController.restoreContentAction,
+    );
+  }
+
+  const evidenceAccessLimit = rateLimit({
+    windowMs: 60_000,
+    limit: 30,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    handler: (_req, res) =>
+      res
+        .status(429)
+        .set('Retry-After', '60')
+        .json({
+          error: {
+            code: 'RATE_LIMITED',
+            message: 'Demasiadas solicitudes. Inténtalo más tarde.',
+            details: [],
+          },
+        }),
+  });
+
+  // Etapa 4: evidencia retenida (metadatos y acceso auditado GET de corta duración)
+  if (evidenceController) {
+    router.get('/reports/:id/evidences', evidenceController.listEvidences);
+    router.post(
+      '/reports/:id/evidences/:evidenceId/access',
+      evidenceAccessLimit,
+      ...emptyMutation,
+      evidenceController.issueAccess,
     );
   }
 

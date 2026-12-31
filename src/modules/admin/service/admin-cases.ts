@@ -10,6 +10,7 @@ import { contentVersionHash } from '../../safety/service/content-moderation.js';
 import type { AdminAuthService } from './admin-auth.js';
 import type { AdminAuditService } from './admin-audit.js';
 import type { AdminMeasuresService } from './admin-measures.js';
+import type { AdminEvidenceService } from './admin-evidence.js';
 import { formatMeasureRef } from '../dto/admin-measures.js';
 import {
   ADMIN_DEFAULT_LIMIT,
@@ -73,6 +74,7 @@ function asIntOrNull(value: unknown): number | null {
 
 export class AdminCasesService {
   private measures?: AdminMeasuresService;
+  private evidence?: AdminEvidenceService;
 
   constructor(
     private readonly repo: AdminCasesRepository,
@@ -87,6 +89,10 @@ export class AdminCasesService {
 
   setMeasuresService(measures: AdminMeasuresService): void {
     this.measures = measures;
+  }
+
+  setEvidenceService(evidence: AdminEvidenceService): void {
+    this.evidence = evidence;
   }
 
   async verifyCaseExists(client: PoolClient, caseId: string): Promise<boolean> {
@@ -107,10 +113,14 @@ export class AdminCasesService {
       )
       .catch(() => null);
     const prevTimeout = prevTimeoutRes?.rows[0]?.setting;
+    let projectedCaseId: string | null = null;
+    let projected = false;
     await client.query('SAVEPOINT admin_case_projection');
     try {
       await client.query("SET LOCAL lock_timeout = '1500ms'");
-      await this.repo.projectReportInTx(client, report, 'live');
+      const result = await this.repo.projectReportInTx(client, report, 'live');
+      projectedCaseId = result.caseId;
+      projected = result.inserted;
       if (prevTimeout) {
         await client.query('SELECT set_config($1, $2, true)', [
           'lock_timeout',
@@ -130,6 +140,51 @@ export class AdminCasesService {
       console.error(
         'No se pudo proyectar el expediente administrativo en vivo; se reconciliará en segundo plano.',
       );
+    }
+    if (
+      projected &&
+      projectedCaseId &&
+      report.retentionCandidate &&
+      this.evidence
+    ) {
+      await client.query('SAVEPOINT admin_evidence_capture');
+      try {
+        await client.query("SET LOCAL lock_timeout = '1500ms'");
+        await this.evidence.captureIntentInTx(
+          client,
+          projectedCaseId,
+          report.retentionCandidate,
+        );
+        if (prevTimeout) {
+          await client.query('SELECT set_config($1, $2, true)', [
+            'lock_timeout',
+            prevTimeout,
+          ]);
+        } else {
+          await client.query('RESET lock_timeout');
+        }
+        await client.query('RELEASE SAVEPOINT admin_evidence_capture');
+      } catch {
+        await client
+          .query('ROLLBACK TO SAVEPOINT admin_evidence_capture')
+          .catch(() => undefined);
+        await client
+          .query('RELEASE SAVEPOINT admin_evidence_capture')
+          .catch(() => undefined);
+        if (prevTimeout) {
+          await client
+            .query('SELECT set_config($1, $2, true)', [
+              'lock_timeout',
+              prevTimeout,
+            ])
+            .catch(() => undefined);
+        } else {
+          await client.query('RESET lock_timeout').catch(() => undefined);
+        }
+        console.error(
+          'No se pudo registrar la intención de conservación de evidencia; la denuncia se conserva con metadatos.',
+        );
+      }
     }
   }
 
@@ -238,6 +293,12 @@ export class AdminCasesService {
         : null,
       linkedMeasuresCount: row.linkedMeasuresCount,
       contentModeration,
+      retainedEvidence: this.evidence
+        ? await this.evidence.getCaseRetainedEvidence(client, {
+            caseId: row.id,
+            targetType: row.targetType,
+          })
+        : null,
       closedAt: row.closedAt,
     };
   }
